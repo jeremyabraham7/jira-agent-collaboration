@@ -44,7 +44,7 @@ summary.
 
 Never create an item just to say something happened.
 
-## The four rules (the tool refuses; override only when a person says so)
+## The four rules (the tool refuses; override only when a person says so; rule 4 has no override)
 
 1. People own the top level. Agents do not create Epics or focuses or edit
    their summary, description or fields. Override: `--allow-top-level`.
@@ -79,9 +79,11 @@ them before you push on.
 ## Dependencies
 
 - `jac block TEAM-141 --on TEAM-120` (or `--on-pr 99`) records a Blocks link
-  and flags the item on the board. `jac unblock TEAM-141 --from TEAM-120`.
-- `next` and `focus` show a blocked marker per open blocker, and "you are
-  blocking" for your items that hold up someone else's.
+  and flags the item on the board (a flag already there is left alone).
+  `--on-pr` adds a `Waiting on PR:` line and leaves the rest of the
+  description untouched. `jac unblock TEAM-141 --from TEAM-120`.
+- `next` and `focus` show a blocked marker per open blocker and per PR waited
+  on, and "you are blocking" for your items that hold up someone else's.
 - When a blocker closes (`done`/`decide`), the tool comments on each blocked
   item and mentions its assignee ("Unblocked: ...").
 - Closed a blocker in the Jira UI? `jac drift` finds items never pinged;
@@ -98,6 +100,9 @@ them before you push on.
 - A Need is a bounded ask of one person, not a handover of your work.
 - Dry-run first: every write takes `--dry-run`, which prints the request and
   sends nothing. Use it before any write you have not done before.
+  `jac <command> --help` prints usage and never runs the command.
+- A command that stops partway prints `written:` and `to finish:` lines. Do
+  the remaining steps; do not re-run a create (it would duplicate the item).
 - Nudges (one stderr line) are advice: long text, a repeated comment, a Decide
   with no `--with`. Heed them; they never block.
 
