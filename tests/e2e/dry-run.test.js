@@ -26,11 +26,19 @@ const COMMANDS = [
   ['note', 'TEAM-3', '--text', 'an update'],
   ['note', 'TEAM-4', '--text', 'first update'],
   ['attach', 'TEAM-7', file, '--summary', 'what I found'],
+  ['drift', '--fix'],
+  ['sync-status'],
 ];
 
 for (const argv of COMMANDS) {
   test(`dry-run sends no write: ${argv.slice(0, 2).join(' ')}${argv[0] === 'add' ? ` ${argv[4]}` : ''}`, async () => {
-    const env = boardEnv({ mutate: (seed) => { seed.workflows['Sub-task']['To Do'].push({ id: '31', name: 'Done', to: 'Done' }); } });
+    const env = boardEnv({
+      mutate: (seed) => {
+        seed.workflows['Sub-task']['To Do'].push({ id: '31', name: 'Done', to: 'Done' });
+        // drift --fix: TEAM-10 carries a stale jac flag. sync-status: TEAM-4 (To Do) has an open Dev item.
+        seed.issues.find((i) => i.key === 'TEAM-10').comments.push({ author: 'acc-alex', body: 'Flagged by jac: blocked by TEAM-16', created: '2026-11-19T10:00:00.000Z' });
+      },
+    });
     env.deps.gh = fakeGh();
     const code = await run([...argv, '--dry-run'], env.deps);
     const { stdout, stderr } = env.io.text();

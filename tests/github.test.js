@@ -40,3 +40,11 @@ test('github is unavailable when gh is missing or unauthenticated, checked once'
   assert.match(loggedOut.unavailableReason, /not authenticated/);
   await assert.rejects(() => loggedOut.listOpenPrs('example/app'), /GitHub unavailable/);
 });
+
+test('github.listRecentPrs searches all states updated since N days before now', async () => {
+  const calls = [];
+  const gh = createGithub({ exec: async (cmd, args) => { calls.push(args); return args[0] === 'auth' ? 'ok' : '[{"number":9}]'; } });
+  assert.deepEqual(await gh.listRecentPrs('example/app', 14, new Date('2026-11-23T12:00:00Z')), [{ number: 9 }]);
+  assert.deepEqual(calls[1], ['pr', 'list', '--repo', 'example/app', '--state', 'all', '--search', 'updated:>=2026-11-09',
+    '--json', 'number,title,url,author,headRefName,body,state,mergedAt', '--limit', '100']);
+});
