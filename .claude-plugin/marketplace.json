@@ -1,0 +1,11 @@
+{
+  "name": "jira-agent-collaboration",
+  "owner": { "name": "jira-agent-collaboration maintainers" },
+  "plugins": [
+    {
+      "name": "jira-agent-collaboration",
+      "description": "jac: coordinate work in Jira Cloud from the command line, with a session digest and a PR-on-the-board reminder",
+      "source": "./"
+    }
+  ]
+}

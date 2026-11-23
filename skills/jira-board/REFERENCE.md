@@ -27,10 +27,16 @@ per issue type and proposes `stages` and `actions`. Prints by default;
 `people.*.accountId`.
 
 ### doctor
-`jac doctor` is a read-only health check against the live site: credentials,
-project, issue types, the "Blocks" link direction, whether the
-`issueLinkType` and epic-children JQL are accepted, and the configured fields.
-Run it after setup and after any config change.
+`jac doctor` is a read-only health check against the live site. It prints one
+`ok`, `warn` or `fail` line per check: the config file; credentials source and
+file permissions; `/myself`; the project and that `project.id` matches Jira;
+each configured issue type exists and matches `issueTypeIds`; every status named
+in `stages` exists in the project; each initiative's Epic resolves; a sample
+search; that the Blocks link type exists (and, if an existing Blocks link is
+found, which side is the blocker); that the `issueLinkType` and epic-children
+JQL forms are accepted (a 400 is a warning); and that `gh` is available.
+Exit code 1 only when something `fail`s; `warn` does not fail. Run it after
+setup and after any config change.
 
 ## Read commands
 
@@ -183,7 +189,7 @@ Keys omitted take the defaults shown.
 | `people` | alias to `{ accountId, name, github }` |
 | `labels.kindPrefix` | label prefix for kinds (`kind-`) |
 | `links.review`, `links.blocks` | link type names (`Relates`, `Blocks`) |
-| `links.swapDirection` | `true` when `doctor` reports the link direction reversed on your site |
+| `links.swapDirection` | `true` when `jac block` warns that link direction is reversed on your site; skips the read-back and repair round trip on each link |
 | `fields.startDate`, `fields.flagged` | custom field ids (e.g. `customfield_10015`), or `null` |
 | `github.repos`, `github.defaultRepo` | repos `gh` reads; default for bare `PR #n` links |
 | `holidays` | `YYYY-MM-DD` dates skipped as working days |
@@ -221,8 +227,11 @@ hook markers (default: the OS temp dir).
   own comments" permission. Ask a Jira admin.
 - `users find` returns nothing: Jira returns an empty list, not an error,
   without the "Browse users" permission or when the query is too narrow.
-- Link direction looks reversed (blockers shown as blocked): run `jac doctor`;
-  if it reports a reversal set `links.swapDirection` to `true`.
+- Link direction: after each link is created (`block`, `link-pr --hand-to`) the
+  tool reads it back and, if Jira stored it reversed, deletes and recreates it
+  swapped, then warns `link direction on this site is reversed - set
+  links.swapDirection: true`. Set that key to stop the extra round trip.
+  `jac doctor` only prints which side is the blocker for an existing Blocks link.
 - A command says no transition is available: the item is in a status the
   configured action cannot leave. Fix `actions` (rerun `workflow discover`) or
   move it in Jira.

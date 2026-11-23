@@ -58,7 +58,7 @@ author has an API token.
 - Node ≥ 20, **zero runtime dependencies** (global `fetch`), tests with
   `node --test`.
 - GitHub access is optional and goes through the `gh` CLI if present.
-- Private repo `jeremyabraham7/jira-agent-collaboration`.
+- A private repository.
 
 ## Approaches considered
 
@@ -445,8 +445,13 @@ design above.
   direction), `github.listRecentPrs` and `github.prsForBranch`.
 - Jira timestamps (`...+0000`) are normalized by `parseJiraTime`; created,
   updated and comment times go through it.
-- `links.swapDirection` config key added for sites where `doctor` reports the
-  Blocks direction reversed; the transport also detects it at run time.
+- Link direction is detected in the API layer (`jira.linkIssues`), not by
+  `doctor`: after the POST it reads the link back, deletes and recreates a
+  reversed one, and warns once to set the new `links.swapDirection` key, which
+  skips that round trip. `doctor` only prints the blocker side of an existing
+  Blocks link. The first `block` or `link-pr --hand-to` surfaces the warning.
+- `.claude-plugin/marketplace.json` added so the clone can be installed as a
+  one-plugin marketplace.
 - An empty Markdown description is omitted from create and edit calls rather
   than sent as empty ADF (acceptance unverified).
 - `Waiting on PR:` lines render as `text (url)` or `PR #12 (url)` after ADF to
