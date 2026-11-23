@@ -61,7 +61,8 @@ your PATH (`npm link`); otherwise run `node <path-to-your-clone>/bin/jac.js next
    ```
 
    Run `chmod 600` on that file; `jac` warns when it is group or world
-   readable. The token is never printed.
+   readable. The token is never printed. If `.jira-agent.json` names a
+   `site`, `jac` refuses to run with credentials for a different site.
 
 ## First run
 
@@ -134,9 +135,23 @@ once on your real site:
   `links.swapDirection: true` (which skips the repair round trip). `jac doctor`
   prints which side is the blocker for an existing Blocks link, so you can
   compare it with the Jira UI.
-- JQL acceptance: `doctor` runs one bounded query with `issueLinkType` and
-  one epic-children query (`hierarchyLevel`); a warning means the drift
-  and block features need attention.
+- JQL acceptance: `doctor` runs the epic-children query
+  (`parent in (...) AND type in (<focus types>)`), which every command depends
+  on, so a rejection there is a `fail`. It also runs one bounded
+  `issueLinkType` query; a `warn` there means `drift` and the link-direction
+  check need attention.
+- Permissions: `doctor` warns for each of `MANAGE_WATCHERS`,
+  `VIEW_VOTERS_AND_WATCHERS`, `LINK_ISSUES` and `TRANSITION_ISSUES` you lack on
+  the project. Without the watcher permissions (admin-only on many schemes),
+  `add --with` and Review items still work but other people are not added as
+  watchers; jac warns each time.
+- Transition screens: if a configured close action has a screen with a
+  required field (a "Resolve" screen asking for a resolution), `done` posts its
+  note and then stops with `written:` / `to finish:` lines. Pick an action
+  without a required screen, or finish the move in Jira.
+- Stop-hook reminder: it is printed as a `systemMessage`, which Claude Code
+  shows to the user. Open a PR on an initiative branch without `link-pr` and
+  confirm the reminder appears after the next turn.
 - Plugin hooks load: `plugin.json` deliberately has no `hooks` field, since
   installed plugins auto-load `hooks/hooks.json`. After installing, start a
   session in a configured repo and confirm the digest line appears; if the

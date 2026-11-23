@@ -275,7 +275,7 @@ One of `--approved` / `--changes` is required on a Review item.
 Refused while a linked Review is open (rule 3).
 
 `block <key> --on <key,…>` creates "Blocks" links; `--on-pr <n>` adds a
-`Waiting on PR:` line; `next`/`focus` show ⛔ until merged.
+`Waiting on PR:` line; `next`/`focus` show ⛔ while the line is there.
 
 ### Dependencies (a must-have)
 
@@ -347,9 +347,10 @@ transport and the fake.
   removed): `nextPageToken` pagination, no `total`, returns only `id` unless
   `fields` is given, rejects unbounded JQL. Every query the tool emits is
   bounded (project + parent/assignee/etc.).
-- **JQL relative dates are quoted** (`updated >= "-7d"`). Sub-task filtering uses
-  `hierarchyLevel = -1` (documented) rather than `subTaskIssueTypes()` (renamed
-  in the docs; unverified).
+- **JQL relative dates are quoted** (`updated >= "-7d"`). Issue types are
+  selected by name with `type in (...)` (the Type field's documented name),
+  using the configured type names; neither `subTaskIssueTypes()` (renamed in
+  the docs) nor `hierarchyLevel` (no JQL reference lists it) is used.
 - **Create with ids, not names.** `workflow discover`/`init` resolve project id
   and issue type ids (`GET /project/{key}`, per-project createmeta
   `/issue/createmeta/{project}/issuetypes/{id}`) into config; createmeta also
@@ -431,15 +432,55 @@ design above.
 - `plugin.json` has no `hooks` field. Installed plugins auto-load
   `hooks/hooks.json`, and naming the standard path reportedly loads it twice.
   Verify on a real install (README, "Verify on your site").
-- SessionStart runs on `startup` only. The Stop hook is advisory: Claude Code
-  generally does not feed Stop-hook stdout to the model on exit 0. Its
-  once-a-day and recently-checked markers live in the OS temp dir.
+- SessionStart runs on `startup` only. The Stop hook prints its reminder as
+  `{"systemMessage": "…"}`, which Claude Code shows to the user (plain Stop-hook
+  stdout is shown to no one). It settles an unmapped branch from the local
+  config with no request, and a branch with no open PR or with every PR on the
+  board sets a 30-minute "checked" marker. Its once-a-day and recently-checked
+  markers live in the OS temp dir.
 - `npm test` is `node --test` (auto-discovery); the `node --test tests/` form
   fails on Node 24.
-- Epic children are fetched with the documented `hierarchyLevel = 0` filter and
-  the focus types are filtered client-side by name, instead of
-  `issuetype in (...)`. `issueLinkType` JQL acceptance is unverified, so
-  `doctor` exercises one bounded query with each and reports ok or warn.
+- Epic children (and drift's focuses outside any initiative) are fetched with
+  `type in (<configured focus types>)`. `hierarchyLevel` was dropped: no JQL
+  reference lists it, and every command depends on this query, so `doctor`
+  reports a rejected epic-children query as a failure. `issueLinkType` JQL
+  acceptance is unverified; `doctor` runs one bounded query and reports ok or
+  warn.
+- Rewrites never round-trip text. `block --on-pr` reads the description's raw
+  ADF and inserts one `Waiting on PR:` paragraph after the leading metadata
+  paragraphs, sending every other node back untouched (media, tables, smart
+  links, formatting). `note` appends a list item to the Updates comment's own
+  ADF. `adfToText` renders smart links (`inlineCard`, `blockCard`,
+  `embedCard`) as their URL, so a `Waiting on PR:` link pasted in the Jira
+  editor parses.
+- `block` leaves an existing flag alone (no `setFlag`, no jac marker), so a
+  person's manual flag is never taken over and later cleared.
+- `next` and `focus` show `⛔ PR #n` per `Waiting on PR:` line; `next` lists
+  such items under Waiting on. jac does not check whether the PR merged: the
+  wait shows until someone removes the line. `focus` shows one ⛔ per open
+  blocker; both judge blockers by the snapshot (`deps.openBlockers`).
+- Watchers are best-effort (`lib/watchers.js`): a permission refusal (400,
+  401, 403) on adding or listing watchers warns and the command goes on, since
+  adding others needs "Manage watcher list". `doctor` checks
+  `MANAGE_WATCHERS`, `VIEW_VOTERS_AND_WATCHERS`, `LINK_ISSUES` and
+  `TRANSITION_ISSUES` through `/mypermissions` and warns on each missing one.
+- `add` and `done` use the PR flow's partial-progress report: a failure after
+  the first write prints `written: …` and `to finish: …` (and `add` drops the
+  snapshot cache right after the create), so nobody re-runs into a duplicate.
+- `done <review>` on a Review with no Dev item (sync-prs places one under the
+  focus when the PR names only the focus key) comments the verdict on the
+  focus, @mentioning the `Asked by` person when configured, then closes the
+  Review. Once the PR is merged or closed, neither verdict flag is needed.
+- `drift`'s never-pinged check compares a ping with when the blocker closed
+  (`statuscategorychangedate`, in the snapshot fields as `statusChangedAt`),
+  not its `updated`.
+- An item's `due` is its duedate field, else its description's `Due:` line.
+- `<command> --help` prints the command's usage from `lib/cli/help.js` and
+  returns before any context is built: no config, credentials or network.
+- When `.jira-agent.json` names a `site` whose host differs from the
+  credentials' site, every command (and `doctor`) refuses before any request.
+- The snapshot cache file is written 0600 and stores a hash of the config; a
+  config edit makes it stale.
 - Added JQL helpers and `gh` wrappers the spec implied: `focusesOutside`
   (drift, items outside any initiative), `withLinkType` (doctor link
   direction), `github.listRecentPrs` and `github.prsForBranch`.
@@ -454,8 +495,9 @@ design above.
   one-plugin marketplace.
 - An empty Markdown description is omitted from create and edit calls rather
   than sent as empty ADF (acceptance unverified).
-- `Waiting on PR:` lines render as `text (url)` or `PR #12 (url)` after ADF to
-  text; the parser accepts both, a bare URL and `owner/repo#n`.
+- `Waiting on PR:` lines render as `text (url)`, `PR #12 (url)` or a bare URL
+  (smart link) after ADF to text; the parser accepts all three and
+  `owner/repo#n`.
 - The snapshot makes a third search (epics by key) to fill each initiative's
   Epic; one extra request per snapshot.
 - `resolveFocus` prefers an exact case-insensitive summary match over
