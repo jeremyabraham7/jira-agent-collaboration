@@ -21,7 +21,9 @@ const closableFromTodo = (seed) => {
 };
 
 test('done comments the note and closes the item', async () => {
-  const r = await jac(['done', 'TEAM-11', '--note', 'merged #41']);
+  // TEAM-12 (the open Review of TEAM-11) is done, so rule 3 lets TEAM-11 close.
+  const reviewed = (seed) => { seed.issues.find((i) => i.key === 'TEAM-12').status = 'Done'; };
+  const r = await jac(['done', 'TEAM-11', '--note', 'merged #41'], { mutate: reviewed });
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^done TEAM-11\b/);
   assert.equal(r.env.state.issueByKey('TEAM-11').status, 'Done');
@@ -35,13 +37,6 @@ test('done refuses decide items and focuses', async () => {
     assert.match(r.stderr, pattern);
     assert.equal(writes(r.env).length, 0);
   }
-});
-
-test('done on a Review item is not available until the PR flow lands', async () => {
-  const r = await jac(['done', 'TEAM-12', '--note', 'x']);
-  assert.equal(r.code, 1);
-  assert.match(r.stderr, /review items close with --approved or --changes/);
-  assert.equal(writes(r.env).length, 0);
 });
 
 test('done needs --note', async () => {

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { run } = require('../../lib/cli/main');
 const { boardEnv, tmpDir } = require('../helpers');
+const { fakeGh } = require('../commands/pr-helpers');
 
 const READ_POSTS = new Set(['/rest/api/3/search/jql', '/rest/api/3/search/approximate-count']);
 
@@ -15,7 +16,9 @@ fs.writeFileSync(file, '# findings');
 const COMMANDS = [
   ['add', 'TEAM-3', '--kind', 'decide', '--name', 'Pick a font', '--with', 'sam', '--assignee', 'alex', '--notes', 'two options'],
   ['add', 'TEAM-3', '--kind', 'need', '--name', 'Logo files', '--assignee', 'sam', '--notes', 'SVGs please'],
-  ['done', 'TEAM-11', '--note', 'merged'],
+  ['done', 'TEAM-15', '--note', 'merged'],
+  ['done', 'TEAM-12', '--note', 'looks good', '--approved'],
+  ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--hand-to', 'jo'],
   ['decide', 'TEAM-7', '--by', 'alex', '--answer', 'Use the hosted checkout'],
   ['assign', 'TEAM-9', '--to', 'sam'],
   ['assign', 'TEAM-9', '--to', 'none'],
@@ -28,6 +31,7 @@ const COMMANDS = [
 for (const argv of COMMANDS) {
   test(`dry-run sends no write: ${argv.slice(0, 2).join(' ')}${argv[0] === 'add' ? ` ${argv[4]}` : ''}`, async () => {
     const env = boardEnv({ mutate: (seed) => { seed.workflows['Sub-task']['To Do'].push({ id: '31', name: 'Done', to: 'Done' }); } });
+    env.deps.gh = fakeGh();
     const code = await run([...argv, '--dry-run'], env.deps);
     const { stdout, stderr } = env.io.text();
     assert.equal(code, 0, stderr);
