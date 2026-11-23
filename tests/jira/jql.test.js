@@ -16,6 +16,8 @@ const SAMPLES = {
   blockedLinks: ['TEAM-2'],
   focusesOutside: ['TEAM', ['TEAM-1'], ['Task', 'Bug']],
   withLinkType: ['TEAM', 'Blocks'],
+  openOfType: ['TEAM', 'Task', 'To Do'],
+  inProject: ['TEAM'],
 };
 
 test('every jql builder output is accepted by the fake parser', async () => {
