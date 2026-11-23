@@ -42,6 +42,18 @@ test('search returns all pages', async () => {
   assert.equal(calls[1].body.nextPageToken, '100');
 });
 
+test('search with a limit sends one page of that size', async () => {
+  const { jira, calls } = make({
+    seed: (seed) => {
+      for (let n = 6; n <= 30; n += 1) seed.issues.push({ key: `TEAM-${n}`, type: 'Task', summary: `Bulk ${n}`, status: 'To Do' });
+    },
+  });
+  const issues = await jira.search('project = "TEAM"', ['summary'], { limit: 1 });
+  assert.equal(issues.length, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.maxResults, 1);
+});
+
 test('getIssue passes fields and expand', async () => {
   const { jira, calls } = make();
   const issue = await jira.getIssue('TEAM-2', { fields: ['summary', 'labels'], expand: 'names' });
