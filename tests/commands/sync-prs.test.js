@@ -66,6 +66,24 @@ test('sync-prs files Reviews owned by the PR author and skips unknown keys/autho
   assert.match(drafts.stdout, /^#53: created TEAM-\d+ for Jo Lindqvist$/m);
 });
 
+test('sync-prs goes on when watchers cannot be listed or added (non-admin site)', async () => {
+  const { JiraError } = require('../../lib/errors');
+  const env = board({ gh: fakeGh({ list: OPEN_PRS.slice(0, 1) }) });
+  const real = env.deps.transport;
+  env.deps.transport = {
+    request(method, route, opts) {
+      if (route.endsWith('/watchers')) return Promise.reject(new JiraError(403, 'You do not have permission.'));
+      return real.request(method, route, opts);
+    },
+  };
+  const r = await env.jac(['sync-prs']);
+  assert.equal(r.code, 0, r.stderr);
+  // Jo's Review is created; Alex's existing TEAM-12 is reused although its watchers cannot be read.
+  assert.match(r.stdout, /^#41: created TEAM-\d+ for Jo Lindqvist; TEAM-12 already open for Alex Rivera; reviewer stranger not in people$/m);
+  assert.match(r.stderr, /could not add Sam Okafor as a watcher/);
+  assert.equal(reviewsFor(env, 'acc-jo').length, 1);
+});
+
 test('sync-prs needs GitHub', async () => {
   const env = board({ gh: fakeGh({ prs: null }) });
   const r = await env.jac(['sync-prs']);
