@@ -191,3 +191,55 @@ test('doctor never prints credentials', async () => {
   assert.match(stdout, /^ok   credentials \(env\)/m);
   assert.doesNotMatch(stdout + stderr, /sekrit-token/);
 });
+
+test('discover --write keeps a hand-set action over a guess and unions stage names', async () => {
+  const env = boardEnv();
+  const config = configOf(env);
+  config.actions.item['request-changes'] = 'Send back';
+  config.actions.item['submit-review'] = 'Ready for review';
+  config.stages.testing = ['Testing', 'UAT'];
+  fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify(config));
+  const code = await run(['workflow', 'discover', '--write'], env.deps);
+  const { stdout } = env.io.text();
+  assert.equal(code, 0);
+  const after = configOf(env);
+  // The To Do probe cannot see review transitions, so both are guesses and must not win.
+  assert.equal(after.actions.item['request-changes'], 'Send back');
+  assert.equal(after.actions.item['submit-review'], 'Ready for review');
+  assert.deepEqual(after.stages.testing, ['Testing', 'UAT']);
+  assert.match(stdout, /skipped as guess: .*actions\.item\.request-changes/);
+  assert.match(stdout, /kept \(already set\): .*actions\.item\.start/);
+});
+
+test('discover --write fills an empty key from a verified transition and not over a guess', async () => {
+  const env = boardEnv();
+  const config = configOf(env);
+  config.actions.item.start = null;
+  config.actions.item.close = 'Old name';
+  config.stages.done = [];
+  fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify(config));
+  assert.equal(await run(['workflow', 'discover', '--write'], env.deps), 0);
+  const after = configOf(env);
+  assert.equal(after.actions.item.start, 'Start');
+  assert.equal(after.actions.item.close, 'Old name');
+  assert.deepEqual(after.stages.done, ['Done']);
+});
+
+test('doctor prints credential warnings once, on stdout', async () => {
+  const env = boardEnv();
+  delete env.deps.transport;
+  const home = tmpDir('jac-home-');
+  fs.mkdirSync(path.join(home, '.config', 'jira-agent'), { recursive: true });
+  const file = path.join(home, '.config', 'jira-agent', 'credentials.json');
+  fs.writeFileSync(file, JSON.stringify({ site: 'x.atlassian.net', email: 'me@example.com', token: 'sekrit-token' }));
+  fs.chmodSync(file, 0o644);
+  env.deps.home = home;
+  env.deps.env = { JAC_TODAY: '2026-11-23' };
+  env.deps.fetch = async () => ({
+    ok: false, status: 401, statusText: 'Unauthorized', headers: new Headers(), text: async () => '{}', json: async () => ({}),
+  });
+  await run(['doctor'], env.deps);
+  const { stdout, stderr } = env.io.text();
+  assert.equal(stdout.match(/readable by other users/g).length, 1);
+  assert.doesNotMatch(stderr, /readable by other users/);
+});
