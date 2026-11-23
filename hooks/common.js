@@ -34,14 +34,23 @@ function processDeps() {
   };
 }
 
+// What a hook prints for its line. SessionStart stdout is added to the
+// session's context as is. Stop stdout on exit 0 is not shown to the model or
+// the user, so a Stop hook prints {"systemMessage": line} (`json`), which
+// Claude Code shows to the user.
+function hookOutput(line, { json = false } = {}) {
+  if (!line) return '';
+  return `${json ? JSON.stringify({ systemMessage: line }) : line}\n`;
+}
+
 // Run a hook as a script: print its line (if any), then exit 0 regardless.
-async function runAsScript(hook) {
+async function runAsScript(hook, options = {}) {
   let line = null;
   try {
     line = await hook(processDeps());
   } catch { /* a hook never fails the session */ }
-  if (line) process.stdout.write(`${line}\n`);
+  process.stdout.write(hookOutput(line, options));
   process.exit(0);
 }
 
-module.exports = { TIMEOUT_MS, sink, boundedBy, runAsScript };
+module.exports = { TIMEOUT_MS, sink, boundedBy, runAsScript, hookOutput };

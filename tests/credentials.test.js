@@ -61,3 +61,29 @@ test('loadCredentials names the file when its JSON is invalid', () => {
   fs.writeFileSync(file, '{ nope', { mode: 0o600 });
   assert.throws(() => loadCredentials({ env: {}, home }), (e) => e.message.includes(file));
 });
+
+test('a command refuses credentials for another site than .jira-agent.json names, before any request', async () => {
+  const { run } = require('../lib/cli/main');
+  const { capture } = require('./helpers');
+  const cwd = tmpDir();
+  fs.writeFileSync(path.join(cwd, '.jira-agent.json'), JSON.stringify({ site: 'https://b.atlassian.net', project: { key: 'WEB', id: '1' } }));
+  const io = capture();
+  const fetched = [];
+  const env = { JIRA_SITE: 'a.atlassian.net', JIRA_EMAIL: 'x@example.com', JIRA_API_TOKEN: 'leaky-token', JAC_CACHE_DIR: tmpDir() };
+  const code = await run(['next'], { env, cwd, stdout: io.stdout, stderr: io.stderr, fetch: async (url) => { fetched.push(url); throw new Error('no network'); } });
+  const { stderr } = io.text();
+  assert.equal(code, 1);
+  assert.match(stderr, /\.jira-agent\.json is for b\.atlassian\.net but your Jira credentials \(env\) are for a\.atlassian\.net/);
+  assert.ok(!stderr.includes('leaky-token'));
+  assert.deepEqual(fetched, []);
+
+  const doctor = capture();
+  assert.equal(await run(['doctor'], { env, cwd, stdout: doctor.stdout, stderr: doctor.stderr, fetch: async (url) => { fetched.push(url); throw new Error('no network'); } }), 1);
+  assert.match(doctor.text().stdout, /^fail site: \.jira-agent\.json is for b\.atlassian\.net/m);
+  assert.deepEqual(fetched, []);
+
+  const same = capture();
+  env.JIRA_SITE = 'https://B.atlassian.net/';
+  await run(['next'], { env, cwd, stdout: same.stdout, stderr: same.stderr, fetch: async () => { throw new Error('no network'); } });
+  assert.doesNotMatch(same.text().stderr, /is for/);
+});
