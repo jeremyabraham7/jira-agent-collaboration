@@ -28,6 +28,10 @@ const COMMANDS = [
   ['attach', 'TEAM-7', file, '--summary', 'what I found'],
   ['drift', '--fix'],
   ['sync-status'],
+  ['block', 'TEAM-9', '--on', 'TEAM-10'],
+  ['block', 'TEAM-9', '--on-pr', '57'],
+  ['unblock', 'TEAM-15', '--from', 'TEAM-16'],
+  ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--self-review', '--note', 'small fix'],
 ];
 
 for (const argv of COMMANDS) {
@@ -47,6 +51,6 @@ for (const argv of COMMANDS) {
       const ok = c.method === 'GET' || (c.method === 'POST' && READ_POSTS.has(c.path));
       assert.ok(ok, `${argv[0]} leaked ${c.method} ${c.path}`);
     }
-    assert.match(stdout, /DRY RUN (POST|PUT)/);
+    assert.match(stdout, /DRY RUN (POST|PUT|DELETE)/);
   });
 }

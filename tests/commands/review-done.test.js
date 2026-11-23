@@ -74,7 +74,8 @@ test('done --changes that fails partway prints what was written and the step lef
 
 test('done on a review whose PR is merged only closes the Review', async () => {
   const env = board({ gh: fakeGh({ prs: [{ ...PR41, state: 'MERGED' }] }), mutate: reviewing('In Progress') });
-  const r = await env.jac(['done', 'TEAM-12', '--note', 'merged before I got to it', '--changes']);
+  // No verdict flag needed once the PR is merged.
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'merged before I got to it']);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(env.state.issueByKey('TEAM-12').status, 'Done');
   assert.deepEqual(commentTexts(env, 'TEAM-12'), ['merged before I got to it']);
