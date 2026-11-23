@@ -59,6 +59,54 @@ test('block --on-pr adds one Waiting on PR line (idempotent)', async () => {
   assert.equal(env.state.issueByKey('TEAM-9').flagged, false);
 });
 
+// A description a person wrote in the Jira editor: a meta line, a smart link,
+// a table and an image. None of it survives a text round trip.
+const RICH = {
+  version: 1,
+  type: 'doc',
+  content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'With: Alex Rivera' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: 'Spec: ' }, { type: 'inlineCard', attrs: { url: 'https://example.com/spec' } }] },
+    { type: 'table', attrs: { isNumberColumnEnabled: false, layout: 'default' }, content: [{ type: 'tableRow', content: [{ type: 'tableCell', attrs: {}, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'cell', marks: [{ type: 'em' }] }] }] }] }] },
+    { type: 'mediaSingle', attrs: { layout: 'center' }, content: [{ type: 'media', attrs: { id: 'abc-123', type: 'file', collection: 'jira-1-attachments', width: 640, height: 480 } }] },
+  ],
+};
+
+test('block --on-pr inserts one paragraph and leaves every other node byte-for-byte', async () => {
+  const env = boardEnv();
+  env.state.issueByKey('TEAM-9').description = JSON.parse(JSON.stringify(RICH));
+  assert.equal(await run(['block', 'TEAM-9', '--on-pr', '57'], env.deps), 0, env.io.text().stderr);
+  const after = JSON.parse(JSON.stringify(env.state.issueByKey('TEAM-9').description));
+  assert.equal(after.content.length, RICH.content.length + 1);
+  const [inserted] = after.content.splice(1, 1);
+  assert.equal(adfToText({ type: 'doc', content: [inserted] }), 'Waiting on PR: https://github.com/example/app/pull/57');
+  assert.equal(JSON.stringify(after), JSON.stringify(RICH));
+  // The UI-pasted smart link form is read back as a Waiting on PR line.
+  assert.match(descriptionOf(env, 'TEAM-9'), /Waiting on PR: https:\/\/github\.com\/example\/app\/pull\/57/);
+});
+
+test('block --on-pr recognizes a Waiting on PR line pasted as a smart link', async () => {
+  const env = boardEnv();
+  env.state.issueByKey('TEAM-9').description = {
+    version: 1,
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Waiting on PR: ' }, { type: 'inlineCard', attrs: { url: 'https://github.com/example/app/pull/57' } }] }],
+  };
+  assert.equal(await run(['block', 'TEAM-9', '--on-pr', '57'], env.deps), 0, env.io.text().stderr);
+  assert.equal(puts(env).length, 0);
+  assert.match(env.io.text().stdout, /already up to date/);
+});
+
+test('block leaves a flag a person set by hand alone (no setFlag, no jac marker)', async () => {
+  const r = await jac(['block', 'TEAM-9', '--on', 'TEAM-10'], {
+    mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-9').flagged = true; },
+  });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(puts(r.env).length, 0);
+  assert.deepEqual(commentTexts(r.env, 'TEAM-9'), []);
+  assert.equal(r.env.state.issueByKey('TEAM-9').flagged, true);
+});
+
 test('block --on-pr honors --repo', async () => {
   const r = await jac(['block', 'TEAM-9', '--on-pr', '8', '--repo', 'other/lib']);
   assert.equal(r.code, 0, r.stderr);
