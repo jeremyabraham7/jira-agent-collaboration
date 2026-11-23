@@ -49,9 +49,19 @@ test('focus resolves a fuzzy name, honors --initiative and the branch, and print
   const fuzzy = await jac(['focus', 'checkout']);
   assert.match(fuzzy.stdout, /^TEAM-3 Checkout redesign/);
 
-  const byBranch = await jac(['focus', 'in'], { branch: 'feat/platform/x' });
-  assert.equal(byBranch.code, 1, 'two Platform focuses match');
-  assert.match(byBranch.stderr, /ambiguous/i);
+  // "ing" matches TEAM-4, 5 and 6 across initiatives; the branch narrows it.
+  const unscoped = await jac(['focus', 'ing']);
+  assert.equal(unscoped.code, 1);
+  assert.match(unscoped.stderr, /ambiguous/i);
+  const byLaunch = await jac(['focus', 'ing'], { branch: 'feat/launch-x' });
+  assert.equal(byLaunch.code, 0, byLaunch.stderr);
+  assert.match(byLaunch.stdout, /^TEAM-4 Onboarding emails/);
+  const byPlatform = await jac(['focus', 'ing'], { branch: 'feat/platform/x' });
+  assert.equal(byPlatform.code, 1);
+  assert.match(byPlatform.stderr, /ambiguous/i);
+  assert.match(byPlatform.stderr, /TEAM-5/);
+  assert.match(byPlatform.stderr, /TEAM-6/);
+  assert.doesNotMatch(byPlatform.stderr, /TEAM-4/, 'only the branch initiative is listed');
 
   const scoped = await jac(['focus', 'ind', '--initiative', 'Platform']);
   assert.match(scoped.stdout, /^TEAM-5 Search indexing — In Review \(Platform\)/);
