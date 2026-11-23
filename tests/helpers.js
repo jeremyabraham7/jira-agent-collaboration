@@ -18,4 +18,10 @@ function tmpDir(prefix = 'jac-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-module.exports = { capture, tmpDir };
+// A deep copy of tests/fixtures/<name>.json, safe to mutate.
+function loadFixture(name) {
+  const file = path.join(__dirname, 'fixtures', `${name}.json`);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+module.exports = { capture, tmpDir, loadFixture };
