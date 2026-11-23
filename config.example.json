@@ -1,0 +1,32 @@
+{
+  "site": "example.atlassian.net",
+  "project": { "key": "TEAM", "id": "10000" },
+  "hierarchy": { "initiative": "Epic", "focus": ["Story", "Task"], "item": "Subtask" },
+  "issueTypeIds": { "Epic": "10001", "Story": "10002", "Task": "10003", "Subtask": "10004" },
+  "initiatives": {
+    "checkout": { "epic": "TEAM-12", "branches": ["feat/checkout*"] }
+  },
+  "stages": {
+    "backlog": ["To Do", "Backlog"],
+    "developing": ["In Progress"],
+    "in-review": ["In Review"],
+    "testing": ["Testing"],
+    "done": ["Done"]
+  },
+  "actions": {
+    "item": { "start": "In Progress", "submit-review": "In Review", "request-changes": "In Progress", "approve": "Approve", "close": "Done" },
+    "focus": { "start": "In Progress", "close": "Done", "submit-review": "In Review" }
+  },
+  "people": {
+    "alex": { "accountId": "replace-with-account-id", "name": "Alex Doe", "github": "alexd" },
+    "sam": { "accountId": "replace-with-account-id", "name": "Sam Roe", "github": "samr" }
+  },
+  "labels": { "kindPrefix": "kind-" },
+  "links": { "review": "Relates", "blocks": "Blocks" },
+  "fields": { "startDate": null, "flagged": null },
+  "github": { "repos": ["example-org/example-repo"], "defaultRepo": "example-org/example-repo" },
+  "holidays": ["2026-12-25"],
+  "decideByWeekdays": [2, 4],
+  "nudges": { "commentChars": 700, "descriptionChars": 1500, "duplicateMinutes": 30, "duplicateMinChars": 80, "farOutWorkingDays": 5 },
+  "cacheMinutes": 5
+}
