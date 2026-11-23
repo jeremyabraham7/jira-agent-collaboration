@@ -45,7 +45,8 @@ test('sync-prs files Reviews owned by the PR author and skips unknown keys/autho
   assert.equal(reviewsFor(env, 'acc-jo').length, 1);
 
   assert.equal(r.stdout, [
-    `#41: created ${jo.key} for Jo Lindqvist; TEAM-12 already open for Alex Rivera; reviewer stranger not in people`,
+    // TEAM-12 predates jac and lacks the owner as watcher: the sync heals that.
+    `#41: created ${jo.key} for Jo Lindqvist; TEAM-12 already open for Alex Rivera (healed: Sam Okafor watching); reviewer stranger not in people`,
     `#50: created ${sam.key} for Sam Okafor`,
     'skipped #51: no issue key for this project',
     'skipped #52: author ghost not in people',
@@ -57,6 +58,7 @@ test('sync-prs files Reviews owned by the PR author and skips unknown keys/autho
   const again = await env.jac(['sync-prs']);
   assert.equal(again.code, 0, again.stderr);
   assert.match(again.stdout, new RegExp(`^#41: ${jo.key} already open for Jo Lindqvist; TEAM-12 already open`, 'm'));
+  assert.ok(!again.stdout.includes('healed'), 'nothing left to heal');
   assert.equal(reviewsFor(env, 'acc-jo').length, 1);
   assert.equal(reviewsFor(env, 'acc-sam').length, 1);
 

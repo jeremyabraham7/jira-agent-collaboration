@@ -48,6 +48,22 @@ function board({ gh = fakeGh(), ...opts } = {}) {
   return env;
 }
 
+// Makes the board's transport throw (like a dropped connection) on the first
+// request `match(method, path)` accepts; later requests go through.
+function failOnce(env, match) {
+  const inner = env.deps.transport;
+  let failed = false;
+  env.deps.transport = {
+    request: async (method, path, opts) => {
+      if (!failed && match(String(method).toUpperCase(), String(path))) {
+        failed = true;
+        throw new Error('socket hang up');
+      }
+      return inner.request(method, path, opts);
+    },
+  };
+}
+
 const isWrite = (c) => c.method !== 'GET' && !c.path.endsWith('/search/jql');
 const writes = (env) => env.calls.filter(isWrite);
 const commentTexts = (env, key) => env.state.issueByKey(key).comments.map((c) => adfToText(c.body));
@@ -56,4 +72,4 @@ const issue = (seed, key) => seed.issues.find((i) => i.key === key);
 const reviewsFor = (env, accountId) => [...env.state.issues.values()]
   .filter((r) => r.summary.startsWith('Review:') && r.assignee === accountId);
 
-module.exports = { PR41, fakeGh, board, writes, commentTexts, descriptionText, issue, reviewsFor };
+module.exports = { PR41, fakeGh, board, failOnce, writes, commentTexts, descriptionText, issue, reviewsFor };
