@@ -329,3 +329,9 @@ test('unimplemented endpoint is a plain Error naming it', async () => {
   const { req } = make();
   await assert.rejects(req('GET', '/nothing/here'), (err) => !(err instanceof JiraError) && /nothing\/here/.test(err.message));
 });
+
+test('jql: issueLinkType matches issues carrying a link of that type', async () => {
+  const { req } = make();
+  assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "Blocks"'), ['TEAM-2', 'TEAM-3']);
+  assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "Relates"'), []);
+});
