@@ -28,9 +28,19 @@ npm link
 jac --help
 ```
 
-For Claude Code, install it as a plugin from the local clone (`/plugin`, add
-the clone's directory as a marketplace or install from path, per your Claude
-Code version). The plugin provides the `jira-board` skill and two hooks.
+For Claude Code, install it as a plugin from the local clone. The repo carries
+a one-plugin marketplace (`.claude-plugin/marketplace.json`), so inside Claude
+Code run:
+
+```
+/plugin marketplace add <path-to-your-clone>
+/plugin install jira-agent-collaboration@jira-agent-collaboration
+```
+
+(verify on first install; the command forms follow the current Claude Code
+plugin docs). The plugin provides the `jira-board` skill and two hooks. The
+session digest line says `run: jac next --for me`, which assumes `jac` is on
+your PATH (`npm link`); otherwise run `node <path-to-your-clone>/bin/jac.js next --for me`.
 
 ## Credentials
 
@@ -119,8 +129,11 @@ short rules agents follow are in
 The build was tested offline against an in-memory fake of Jira. Check these
 once on your real site:
 
-- Link direction: `jac doctor` prints how "Blocks" resolves. If blockers show
-  as blocked, set `links.swapDirection` to `true`.
+- Link direction: the first `jac block` or `link-pr --hand-to` reads the new
+  link back, repairs it if Jira stored it reversed, and warns to set
+  `links.swapDirection: true` (which skips the repair round trip). `jac doctor`
+  prints which side is the blocker for an existing Blocks link, so you can
+  compare it with the Jira UI.
 - JQL acceptance: `doctor` runs one bounded query with `issueLinkType` and
   one epic-children query (`hierarchyLevel`); a warning means the drift
   and block features need attention.
