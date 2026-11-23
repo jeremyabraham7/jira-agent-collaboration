@@ -91,6 +91,23 @@ test('chooseDates: explicit date wins, reason "given"', () => {
   assert.equal(d.chooseDates({ ...base, kind: 'deploy', dueFlag: '2026-12-01', focusDue: '2026-12-15' }).due, '2026-12-01');
 });
 
+test('chooseDates: impossible calendar dates are JacErrors, on a Need and a Decide', () => {
+  for (const kind of ['need', 'decide']) {
+    for (const dueFlag of ['2026-13-45', '2026-02-30']) {
+      assert.throws(() => d.chooseDates({ ...base, kind, dueFlag }),
+        (e) => e instanceof JacError && e.message === `invalid date "${dueFlag}" for --due (use YYYY-MM-DD)`);
+    }
+    assert.throws(() => d.chooseDates({ ...base, kind, dueFlag: '2026-12-01', startFlag: '2026-02-30' }),
+      (e) => e instanceof JacError && e.message === 'invalid date "2026-02-30" for --start (use YYYY-MM-DD)');
+  }
+  assert.equal(d.chooseDates({ ...base, kind: 'need', dueFlag: '2028-02-29' }).due, '2028-02-29');
+});
+
+test('chooseDates: an invalid focusDue is treated as absent', () => {
+  assert.throws(() => d.chooseDates({ ...base, kind: 'deploy', focusDue: '2026-02-30' }),
+    (e) => e instanceof JacError && e.message === '--due is required: the focus has no due date');
+});
+
 test('chooseDates: a malformed due flag is an error', () => {
   assert.throws(() => d.chooseDates({ ...base, kind: 'need', dueFlag: 'tomorrow' }), JacError);
 });
