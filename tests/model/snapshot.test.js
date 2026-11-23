@@ -180,6 +180,13 @@ test('resolveFocus: key, unique fuzzy, ambiguous error, no-match error', async (
   assert.throws(() => resolveFocus(snap, ''), JacError);
 });
 
+test('resolveFocus: an exact summary match beats longer substring matches', async () => {
+  const env = boardEnv({ mutate: (seed) => seed.issues.push({ key: 'TEAM-30', type: 'Task', summary: 'Search', status: 'To Do', parent: 'TEAM-2' }) });
+  const snap = await (await ctxFor(env)).snapshot();
+  assert.equal(resolveFocus(snap, 'search').key, 'TEAM-30');
+  assert.throws(() => resolveFocus(snap, 'sear'), /ambiguous/i);
+});
+
 test('isInMotion: developing stages or an open assigned Dev item', async () => {
   const config = boardConfig();
   const snap = await (await ctxFor(boardEnv())).snapshot();
