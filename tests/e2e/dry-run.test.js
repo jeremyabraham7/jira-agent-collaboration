@@ -1,0 +1,40 @@
+'use strict';
+// Review Focus 4: under --dry-run no write reaches the transport; searches still do.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { run } = require('../../lib/cli/main');
+const { boardEnv, tmpDir } = require('../helpers');
+
+const READ_POSTS = new Set(['/rest/api/3/search/jql', '/rest/api/3/search/approximate-count']);
+
+const file = path.join(tmpDir('jac-e2e-'), 'findings.md');
+fs.writeFileSync(file, '# findings');
+
+const COMMANDS = [
+  ['add', 'TEAM-3', '--kind', 'decide', '--name', 'Pick a font', '--with', 'sam', '--assignee', 'alex', '--notes', 'two options'],
+  ['add', 'TEAM-3', '--kind', 'need', '--name', 'Logo files', '--assignee', 'sam', '--notes', 'SVGs please'],
+  ['done', 'TEAM-11', '--note', 'merged'],
+  ['decide', 'TEAM-7', '--by', 'alex', '--answer', 'Use the hosted checkout'],
+  ['assign', 'TEAM-9', '--to', 'sam'],
+  ['assign', 'TEAM-9', '--to', 'none'],
+  ['comment', 'TEAM-7', '--text', 'a comment'],
+  ['note', 'TEAM-3', '--text', 'an update'],
+  ['note', 'TEAM-4', '--text', 'first update'],
+  ['attach', 'TEAM-7', file, '--summary', 'what I found'],
+];
+
+for (const argv of COMMANDS) {
+  test(`dry-run sends no write: ${argv.slice(0, 2).join(' ')}${argv[0] === 'add' ? ` ${argv[4]}` : ''}`, async () => {
+    const env = boardEnv({ mutate: (seed) => { seed.workflows['Sub-task']['To Do'].push({ id: '31', name: 'Done', to: 'Done' }); } });
+    const code = await run([...argv, '--dry-run'], env.deps);
+    const { stdout, stderr } = env.io.text();
+    assert.equal(code, 0, stderr);
+    for (const c of env.calls) {
+      const ok = c.method === 'GET' || (c.method === 'POST' && READ_POSTS.has(c.path));
+      assert.ok(ok, `${argv[0]} leaked ${c.method} ${c.path}`);
+    }
+    assert.match(stdout, /DRY RUN (POST|PUT)/);
+  });
+}
