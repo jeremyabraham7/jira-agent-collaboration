@@ -67,6 +67,17 @@ test('next shows blockers and a Dev item waiting on a linked open Review', async
   assert.ok(sectionKeys(stdout, 'Waiting on').includes('TEAM-15'));
 });
 
+test('next shows a Waiting on PR line as ⛔ PR #n and lists the item under Waiting on', async () => {
+  const waiting = (seed) => { issue(seed, 'TEAM-13').description = 'Waiting on PR: https://github.com/example/app/pull/57\n\nShip it.'; };
+  const { code, stdout, stderr } = await jac(['next', '--for', 'alex'], { mutate: waiting });
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /TEAM-13 \[deploy\] .*⛔ PR #57/);
+  assert.ok(sectionKeys(stdout, 'Waiting on').includes('TEAM-13'));
+  const json = JSON.parse((await jac(['next', '--for', 'alex', '--json'], { mutate: waiting })).stdout);
+  const row = json.sections.waitingOn.find((r) => r.key === 'TEAM-13');
+  assert.deepEqual(row.waitingOnPrs, [{ repo: 'example/app', number: 57, url: 'https://github.com/example/app/pull/57' }]);
+});
+
 test('next lists "you are blocking"', async () => {
   const { stdout } = await jac(['next', '--for', 'sam']);
   assert.deepEqual(sectionKeys(stdout, 'You are blocking'), ['TEAM-16']);

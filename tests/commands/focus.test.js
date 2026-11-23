@@ -45,6 +45,18 @@ test('focus prints items in kind order with blockers and summaries', async () =>
   ]);
 });
 
+test('focus shows one ⛔ per open blocker and per Waiting on PR line', async () => {
+  const { code, stdout, stderr } = await jac(['focus', 'TEAM-3'], {
+    mutate: (seed) => {
+      seed.issues.find((i) => i.key === 'TEAM-15').links.push({ type: 'Blocks', inward: 'TEAM-10' });
+      seed.issues.find((i) => i.key === 'TEAM-13').description = 'Waiting on PR: https://github.com/example/app/pull/57';
+    },
+  });
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /TEAM-15 \[dev\] .*⛔ TEAM-16 To Do, Sam Okafor · ⛔ TEAM-10 /);
+  assert.match(stdout, /TEAM-13 \[deploy\] .* · ⛔ PR #57\n/);
+});
+
 test('focus resolves a fuzzy name, honors --initiative and the branch, and prints --json', async () => {
   const fuzzy = await jac(['focus', 'checkout']);
   assert.match(fuzzy.stdout, /^TEAM-3 Checkout redesign/);

@@ -97,6 +97,34 @@ test('done on a review treats the PR as open when GitHub is unavailable, and fin
   assert.deepEqual(commentTexts(env, 'TEAM-11'), ['Approved by Alex Rivera: ship it — merge when checks are green. (TEAM-12)']);
 });
 
+// sync-prs files a Review under the focus (no Dev item, no link) when the PR names only the focus key.
+const focusPlaced = (seed) => {
+  reviewing()(seed);
+  issue(seed, 'TEAM-11').links = [];
+  issue(seed, 'TEAM-12').description = 'Asked by Sam Okafor, 2026-11-20.\nPR: https://github.com/example/app/pull/41\n\nReview the form PR.';
+};
+
+test('done --approved on a focus-placed Review comments the verdict on the focus with an @mention', async () => {
+  const env = board({ mutate: focusPlaced });
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'looks good', '--approved']);
+  assert.equal(r.code, 0, r.stderr);
+  const [comment] = env.state.issueByKey('TEAM-3').comments.slice(-1);
+  assert.deepEqual(commentTexts(env, 'TEAM-3').slice(-1), ['@Sam Okafor Approved by Alex Rivera: looks good — merge when checks are green. (TEAM-12)']);
+  assert.match(JSON.stringify(comment.body), /"type":"mention".*acc-sam/);
+  assert.equal(env.state.issueByKey('TEAM-12').status, 'Done');
+  assert.match(r.stdout, /^approved TEAM-12 \(PR #41\)$/m);
+  assert.match(r.stdout, /^notified: Sam Okafor$/m);
+});
+
+test('done --changes on a focus-placed Review comments on the focus and closes the Review', async () => {
+  const env = board({ mutate: focusPlaced });
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'rename the field', '--changes']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-3').slice(-1), ['@Sam Okafor Changes requested by Alex Rivera: rename the field (TEAM-12)']);
+  assert.equal(env.state.issueByKey('TEAM-12').status, 'Done');
+  assert.match(r.stdout, /^changes requested on TEAM-3; closed TEAM-12$/m);
+});
+
 test('done on a Dev item with an open Review is refused unless --force', async () => {
   const env = board();
   const refused = await env.jac(['done', 'TEAM-11', '--note', 'merged #41']);
