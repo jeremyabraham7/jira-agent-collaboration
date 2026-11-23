@@ -81,6 +81,30 @@ test('stop is silent when the PR is on the board (comment or description, number
   }
 });
 
+test('stop finds a PR mentioned only in a focus comment', async () => {
+  const e = hookEnv({ prs: [pr], mutate: comment('TEAM-3', 'Linked PR #57 to the focus') });
+  assert.equal(await stop(e.deps), null);
+});
+
+test('stop skips all network work while the on-board check is fresh', async () => {
+  const ghCalls = [];
+  const e = hookEnv({ prs: [pr], ghCalls, mutate: comment('TEAM-11', 'PR #57 is up') });
+  assert.equal(await stop(e.deps), null);
+  const requests = e.calls.length;
+  const gh = ghCalls.length;
+  assert.ok(requests > 0 && gh > 0);
+  assert.equal(await stop(e.deps), null);
+  assert.equal(e.calls.length, requests, 'no Jira requests on the second stop');
+  assert.equal(ghCalls.length, gh, 'no gh calls on the second stop');
+});
+
+test('stop survives one failed comment read', async () => {
+  const e = hookEnv({ prs: [pr], mutate: comment('TEAM-12', 'PR #57 is up') });
+  const real = e.deps.transport.request;
+  e.deps.transport = { ...e.deps.transport, request: (req) => (/TEAM-11\/comment/.test(JSON.stringify(req)) ? Promise.reject(new Error('boom')) : real(req)) };
+  assert.equal(await stop(e.deps), null);
+});
+
 test('stop does not mistake PR #57 for PR #5', async () => {
   const five = { number: 5, title: 't', url: 'https://github.com/example/app/pull/5' };
   const e = hookEnv({ prs: [five], mutate: comment('TEAM-11', 'PR #57 is up') });

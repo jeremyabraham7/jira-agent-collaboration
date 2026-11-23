@@ -3,6 +3,5 @@
   "version": "0.1.0",
   "description": "jac: coordinate work in Jira Cloud from the command line, with a session digest and a PR-on-the-board reminder",
   "license": "MIT",
-  "keywords": ["jira", "coordination", "hooks"],
-  "hooks": "./hooks/hooks.json"
+  "keywords": ["jira", "coordination", "hooks"]
 }
