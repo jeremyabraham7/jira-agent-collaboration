@@ -1,0 +1,5 @@
+node_modules/
+.jira-agent.local.json
+credentials.json
+*.log
+.DS_Store
