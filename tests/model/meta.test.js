@@ -79,3 +79,11 @@ test('buildDescriptionMd → parseMeta round-trip', () => {
   assert.equal(buildDescriptionMd({ body: 'Only body' }), 'Only body');
   assert.equal(buildDescriptionMd({ meta: { with: ['A'] } }), 'With: A');
 });
+
+test('stripMeta drops the leading metadata lines and keeps the body', () => {
+  const { stripMeta } = require('../../lib/model/meta');
+  assert.equal(stripMeta('With: sam\nOpens: 2026-11-24\n\nPick one.\nMore.'), 'Pick one.\nMore.');
+  assert.equal(stripMeta('With: sam'), '');
+  assert.equal(stripMeta('No meta here'), 'No meta here');
+  assert.equal(stripMeta(undefined), '');
+});

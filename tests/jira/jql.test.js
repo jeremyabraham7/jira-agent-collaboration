@@ -36,7 +36,7 @@ test('jql builders quote values and bound every query', () => {
   assert.equal(jql.byKeys(['TEAM-1', 'TEAM-3']), 'key in ("TEAM-1", "TEAM-3")');
   assert.equal(jql.childrenOf(['TEAM-1']), 'parent in ("TEAM-1")');
   assert.equal(jql.assignedOpen('TEAM', 'acc-alex'), 'project = "TEAM" AND assignee = "acc-alex" AND statusCategory != "Done"');
-  assert.equal(jql.epicChildren(['TEAM-1'], ['Task', 'Sub task']), 'parent in ("TEAM-1") AND issuetype in ("Task", "Sub task")');
+  assert.equal(jql.epicChildren(['TEAM-1'], ['Task', 'Sub task']), 'parent in ("TEAM-1") AND hierarchyLevel = 0');
   assert.equal(jql.assignedOpen('TEAM', 'a"b'), 'project = "TEAM" AND assignee = "a\\"b" AND statusCategory != "Done"');
 });
 
