@@ -23,7 +23,7 @@ test('github lists and views PRs with the documented gh arguments', async () => 
   assert.deepEqual(calls, [
     ['gh', 'auth', 'status'],
     ['gh', 'pr', 'list', '--repo', 'example/app', '--state', 'open', '--json', 'number,title,url,author,headRefName,isDraft,reviewRequests,body', '--limit', '100'],
-    ['gh', 'pr', 'view', '41', '--repo', 'example/app', '--json', 'number,title,url,author,state,mergedAt,body,headRefName'],
+    ['gh', 'pr', 'view', '41', '--repo', 'example/app', '--json', 'number,title,url,author,state,isDraft,mergedAt,body,headRefName'],
   ]);
 });
 
