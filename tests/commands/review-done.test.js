@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { PR41, fakeGh, board, writes, commentTexts, issue } = require('./pr-helpers');
+const { PR41, fakeGh, board, failOnce, writes, commentTexts, issue } = require('./pr-helpers');
 
 // TEAM-12 is Alex's Review of Sam's Dev item TEAM-11 (PR 41). This board's
 // Sub-task workflow only reaches Done from In Progress, so the Review starts there.
@@ -58,6 +58,18 @@ test('done --approved writes nothing when the Review cannot be approved or close
   assert.equal(r.code, 1);
   assert.match(r.stderr, /is not available on TEAM-12 from "To Do"/);
   assert.deepEqual(writes(env), []);
+});
+
+test('done --changes that fails partway prints what was written and the step left', async () => {
+  const env = board({ mutate: reviewing() });
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-12/transitions'));
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'rename the field', '--changes']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: commented on TEAM-11; TEAM-11 → In Progress$/m);
+  assert.match(r.stdout, /^to finish: move TEAM-12 to Done in Jira \(transition "Done"\)$/m);
+  assert.match(r.stderr, /error: stopped partway: socket hang up/);
+  assert.equal(env.state.issueByKey('TEAM-12').status, 'In Progress');
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
 });
 
 test('done on a review whose PR is merged only closes the Review', async () => {

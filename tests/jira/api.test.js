@@ -193,6 +193,7 @@ test('unlink, linkTypes, watchers, assign, myself, users', async () => {
 
   await jira.addWatcher('TEAM-3', 'acc-sam');
   assert.equal(calls.find((c) => c.method === 'POST' && c.path.endsWith('/watchers')).body, 'acc-sam');
+  assert.ok((await jira.listWatchers('TEAM-3')).includes('acc-sam'));
 
   await jira.assign('TEAM-3', 'acc-sam');
   assert.equal((await jira.getIssue('TEAM-3', { fields: ['assignee'] })).fields.assignee.accountId, 'acc-sam');
