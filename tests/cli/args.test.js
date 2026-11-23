@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseArgs } = require('../../lib/cli/args');
+const { parseArgs, BOOLEAN_FLAGS } = require('../../lib/cli/args');
 
 test('parseArgs splits command, sub, positionals and flags', () => {
   assert.deepEqual(
@@ -24,6 +24,21 @@ test('parseArgs treats a trailing flag as boolean and handles no command', () =>
   assert.deepEqual(parseArgs(['--help']), { command: null, sub: null, positionals: [], flags: { help: true } });
   assert.deepEqual(parseArgs([]), { command: null, sub: null, positionals: [], flags: {} });
   assert.equal(parseArgs(['next', '--json']).flags.json, true);
+});
+
+test('boolean flags never swallow the next positional', () => {
+  for (const flag of ['dry-run', 'json', 'fresh', 'force', 'help', 'self-review', 'approved', 'changes',
+    'include-drafts', 'write', 'keep-open', 'allow-top-level', 'allow-others-item', 'fix']) {
+    const a = parseArgs(['done', `--${flag}`, 'TEAM-1', '--note', 'ok']);
+    assert.equal(a.flags[flag], true, flag);
+    assert.deepEqual(a.positionals, ['TEAM-1'], flag);
+    assert.equal(a.flags.note, 'ok');
+  }
+  assert.equal(parseArgs(['done', 'TEAM-1', '--dry-run']).flags['dry-run'], true);
+  assert.equal(parseArgs(['done', 'TEAM-1', '--json']).flags.json, true);
+  assert.equal(parseArgs(['done', '--dry-run=true', 'TEAM-1']).flags['dry-run'], 'true');
+  assert.deepEqual(parseArgs(['done', '--dry-run=true', 'TEAM-1']).positionals, ['TEAM-1']);
+  assert.ok(BOOLEAN_FLAGS.has('dry-run'));
 });
 
 test('parseArgs keeps values that start with a single dash', () => {
