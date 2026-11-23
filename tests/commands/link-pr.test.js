@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { PR41, fakeGh, board, writes, commentTexts, descriptionText, issue, reviewsFor } = require('./pr-helpers');
+const { PR41, fakeGh, board, failOnce, writes, commentTexts, descriptionText, issue, reviewsFor } = require('./pr-helpers');
 const { reviewItemName, parseReviewName, PURPOSE } = require('../../lib/commands/link-pr');
 const { rereadLines } = require('../../lib/reread');
 const { createContext } = require('../../lib/cli/context');
@@ -72,6 +72,30 @@ test('hand-to is idempotent: second run comments "Asked again"', async () => {
   assert.equal(alex.code, 0, alex.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-12'), ['Asked again by Sam Okafor, 2026-11-23']);
   assert.equal(reviewsFor(env, 'acc-alex').length, 2); // TEAM-12 and TEAM-22, nothing new
+});
+
+test('hand-to that fails partway prints what was written and the command to finish; the re-run heals', async () => {
+  const env = board({ mutate: asSam });
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issueLink'));
+  const argv = ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--hand-to', 'jo'];
+  const broken = await env.jac(argv);
+  assert.equal(broken.code, 1);
+  const [review] = reviewsFor(env, 'acc-jo');
+  assert.ok(review, 'the Review was created before the failure');
+  assert.match(broken.stdout, new RegExp(`^written: commented on TEAM-11; commented on TEAM-3; TEAM-11 → In Review; created ${review.key}; set ${review.key} description$`, 'm'));
+  assert.match(broken.stdout, /^to finish: jac link-pr TEAM-3 --pr 41 --item TEAM-11 --hand-to jo --for review$/m);
+  assert.match(broken.stderr, /error: stopped partway: socket hang up/);
+  const relates = env.state.linkTypes.find((t) => t.name === 'Relates');
+  const linked = () => env.state.links.some((l) => l.typeId === relates.id && l.from === 'TEAM-11' && l.to === review.key);
+  assert.equal(linked(), false);
+  assert.deepEqual(env.state.issueByKey(review.key).watchers, []);
+
+  const again = await env.jac(argv);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(reviewsFor(env, 'acc-jo').length, 1);
+  assert.ok(linked(), 'the re-run adds the missing link');
+  assert.deepEqual(env.state.issueByKey(review.key).watchers, ['acc-sam']);
+  assert.match(again.stdout, new RegExp(`^asked again on ${review.key} .*; healed: linked to TEAM-11, Sam Okafor watching$`, 'm'));
 });
 
 test('hand-to writes nothing when submit-review is unavailable', async () => {
