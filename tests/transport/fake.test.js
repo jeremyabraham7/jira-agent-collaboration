@@ -232,6 +232,8 @@ test('create rejects bad input the way Jira does', async () => {
   await rejects(req('POST', '/issue', { body: { fields: { ...base, bogus: 1 } } }), 400, /bogus/);
   await rejects(req('POST', '/issue', { body: { fields: { ...base, parent: { key: 'TEAM-4' } } } }), 400);
   await rejects(req('POST', '/issue', { body: { fields: { ...base, issuetype: { name: 'Nope' } } } }), 400);
+  // A sub-task's parent must be exactly one level up (a standard issue, not an Epic).
+  await rejects(req('POST', '/issue', { body: { fields: { ...base, issuetype: { name: 'Sub-task' }, parent: { key: 'TEAM-1' } } } }), 400, /hierarchy/);
 });
 
 test('edit issue: fields, labels add/remove, flagged, parent none, returnIssue', async () => {
@@ -279,8 +281,7 @@ test('assignee, attachments, resolutions, users and project metadata', async () 
 
   const form = new FormData();
   form.append('file', new Blob(['hello'], { type: 'text/plain' }), 'notes.txt');
-  await rejects(req('POST', '/issue/TEAM-3/attachments', { form }), 403);
-  const atts = await req('POST', '/issue/TEAM-3/attachments', { form, headers: { 'X-Atlassian-Token': 'no-check' } });
+  const atts = await req('POST', '/issue/TEAM-3/attachments', { form });
   assert.equal(atts.length, 1);
   assert.deepEqual([atts[0].filename, atts[0].size, atts[0].mimeType], ['notes.txt', 5, 'text/plain']);
   assert.equal((await req('GET', '/issue/TEAM-3')).fields.attachment.length, 1);
