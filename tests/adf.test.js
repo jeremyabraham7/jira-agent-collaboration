@@ -73,3 +73,27 @@ test('adfToText handles null/undefined/empty doc', () => {
   assert.equal(adfToText({ type: 'doc', content: [] }), '');
   assert.equal(mdToAdf('', opts).content.length, 0);
 });
+
+test('code never shares a node with other marks', () => {
+  const check = (nodes) => nodes.forEach((n) => {
+    const types = (n.marks || []).map((m) => m.type);
+    if (types.includes('code')) assert.deepEqual(types, ['code']);
+  });
+  const bold = inline('**`x`**');
+  assert.deepEqual(bold, [{ type: 'text', text: 'x', marks: [{ type: 'code' }] }]);
+  check(bold);
+  const prBold = inline('**see PR #1**');
+  assert.deepEqual(prBold[1].marks.map((m) => m.type), ['strong', 'link']);
+  check(prBold);
+});
+
+test('adfToText tolerates null and non-object children', () => {
+  const doc = { type: 'doc', content: [
+    { type: 'paragraph', content: [null, 'x', { type: 'text', text: 'ok' }, 5] },
+    null,
+    { type: 'bulletList', content: [null, { type: 'listItem', content: 'bad' }] },
+    { type: 'panel', content: null },
+  ] };
+  assert.doesNotThrow(() => adfToText(doc));
+  assert.ok(adfToText(doc).startsWith('ok'));
+});
