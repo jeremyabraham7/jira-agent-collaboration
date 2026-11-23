@@ -79,6 +79,26 @@ test('drift prints groups with counts, or says there is none', async () => {
   assert.equal((await clean.jac(['drift'])).stdout, 'No drift.\n');
 });
 
+test('a later edit or comment on a closed blocker does not make an earlier ping look stale', async () => {
+  const touched = (seed) => {
+    mutate(seed);
+    // TEAM-17 closed 11-19 (before the 11-21 ping on TEAM-13) but was edited on 11-22.
+    Object.assign(issue(seed, 'TEAM-17'), { updated: '2026-11-22T10:00:00.000Z', statuscategorychangedate: '2026-11-19T10:00:00.000Z' });
+  };
+  const g = await report(board({ gh: fakeGh({ list: prs }), mutate: touched }));
+  assert.deepEqual(keysOf(g['never-pinged']), ['TEAM-14']);
+});
+
+test('items whose due date lives in a Due: line are dated like any other', async () => {
+  const dueLine = (seed) => {
+    mutate(seed);
+    Object.assign(issue(seed, 'TEAM-20'), { description: 'Due: 2026-11-20\n\nTalk it through.' });
+  };
+  const g = await report(board({ gh: fakeGh({ list: prs }), mutate: dueLine }));
+  assert.ok(!keysOf(g.undated).includes('TEAM-20'));
+  assert.ok(keysOf(g.overdue).includes('TEAM-20'));
+});
+
 test('drift only reads; drift --fix pings missed unblocks and clears stale flags', async () => {
   const env = board({ gh: fakeGh({ list: prs }), mutate });
   const plain = await env.jac(['drift']);
