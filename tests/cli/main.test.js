@@ -88,6 +88,31 @@ test('unknown errors print the stack only when JAC_DEBUG=1', async () => {
   assert.match(loud.io.text().stderr, /at /);
 });
 
+test('<command> --help prints usage and never touches Jira or GitHub, for every command', async () => {
+  const { boardEnv } = require('../helpers');
+  const { USAGE } = require('../../lib/cli/help');
+  for (const name of Object.keys(COMMANDS)) {
+    assert.ok(USAGE[name], `no help entry for ${name}`);
+    const env = boardEnv();
+    const ghCalls = [];
+    env.deps.exec = (cmd, args, opts, cb) => { ghCalls.push(cmd); cb(new Error('no exec under --help')); };
+    const argv = name === 'done' ? ['done', 'TEAM-9', '--note', 'x', '--help'] : [name, '--help'];
+    assert.equal(await run(argv, env.deps), 0, `${name}: ${env.io.text().stderr}`);
+    assert.match(env.io.text().stdout, new RegExp(`Usage: jac ${name}`));
+    assert.equal(env.calls.length, 0, `${name} --help made ${env.calls.length} Jira calls`);
+    assert.deepEqual(ghCalls, [], `${name} --help ran ${ghCalls.join(', ')}`);
+  }
+});
+
+test('sync-status --help and sync-prs --help make zero transport calls', async () => {
+  const { boardEnv } = require('../helpers');
+  for (const name of ['sync-status', 'sync-prs']) {
+    const env = boardEnv();
+    assert.equal(await run([name, '--help'], env.deps), 0);
+    assert.deepEqual(env.calls, []);
+  }
+});
+
 test('a command whose module is not built yet reports it and exits 1', async () => {
   const { io, deps: d } = deps();
   COMMANDS.__missing = '../commands/__missing';
