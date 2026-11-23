@@ -22,7 +22,7 @@
     "sam": { "accountId": "replace-with-account-id", "name": "Sam Roe", "github": "samr" }
   },
   "labels": { "kindPrefix": "kind-" },
-  "links": { "review": "Relates", "blocks": "Blocks" },
+  "links": { "review": "Relates", "blocks": "Blocks", "swapDirection": false },
   "fields": { "startDate": null, "flagged": null },
   "github": { "repos": ["example-org/example-repo"], "defaultRepo": "example-org/example-repo" },
   "holidays": ["2026-12-25"],

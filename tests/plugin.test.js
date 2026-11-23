@@ -16,6 +16,14 @@ test('plugin.json is valid and does not declare hooks (hooks/hooks.json is auto-
   assert.ok(fs.existsSync(path.join(root, 'hooks', 'hooks.json')));
 });
 
+test('marketplace.json is valid JSON and lists this plugin from the repo root', () => {
+  const market = readJson('.claude-plugin/marketplace.json');
+  assert.ok(market.name);
+  const entry = market.plugins.find((p) => p.name === readJson('.claude-plugin/plugin.json').name);
+  assert.ok(entry, 'plugin is listed');
+  assert.equal(entry.source, './');
+});
+
 test('hooks.json wires SessionStart and Stop to existing scripts via CLAUDE_PLUGIN_ROOT', () => {
   const { hooks } = readJson('hooks/hooks.json');
   for (const [event, script] of [['SessionStart', 'session-start.js'], ['Stop', 'stop.js']]) {
