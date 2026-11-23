@@ -1,0 +1,27 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+
+test('plugin.json is valid and points at an existing hooks file', () => {
+  const plugin = readJson('.claude-plugin/plugin.json');
+  assert.equal(plugin.name, 'jira-agent-collaboration');
+  assert.match(plugin.version, /^\d+\.\d+\.\d+$/);
+  assert.ok(plugin.description);
+  assert.ok(fs.existsSync(path.join(root, plugin.hooks)), `${plugin.hooks} exists`);
+});
+
+test('hooks.json wires SessionStart and Stop to existing scripts via CLAUDE_PLUGIN_ROOT', () => {
+  const { hooks } = readJson('hooks/hooks.json');
+  for (const [event, script] of [['SessionStart', 'session-start.js'], ['Stop', 'stop.js']]) {
+    const commands = hooks[event].flatMap((g) => g.hooks);
+    assert.equal(commands.length, 1, event);
+    assert.equal(commands[0].type, 'command');
+    assert.equal(commands[0].command, `node "\${CLAUDE_PLUGIN_ROOT}/hooks/${script}"`);
+    assert.ok(fs.existsSync(path.join(root, 'hooks', script)), script);
+  }
+});
