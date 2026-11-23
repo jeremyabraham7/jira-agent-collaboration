@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mdToAdf, adfToText } = require('../lib/adf');
+const { mdToAdf, adfToText, insertAfterLeading, appendListItem } = require('../lib/adf');
 
 const people = { alex: { accountId: 'acc-alex', name: 'Alex Doe', github: 'alexd' } };
 const opts = { people, defaultRepoUrl: 'https://github.com/o/r' };
@@ -96,4 +96,35 @@ test('adfToText tolerates null and non-object children', () => {
   ] };
   assert.doesNotThrow(() => adfToText(doc));
   assert.ok(adfToText(doc).startsWith('ok'));
+});
+
+test('smart links render as their URL', () => {
+  const doc = {
+    type: 'doc', version: 1, content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Waiting on PR: ' }, { type: 'inlineCard', attrs: { url: 'https://github.com/o/r/pull/5' } }] },
+      { type: 'blockCard', attrs: { url: 'https://example.com/spec' } },
+    ],
+  };
+  assert.equal(adfToText(doc), 'Waiting on PR: https://github.com/o/r/pull/5\n\nhttps://example.com/spec');
+});
+
+test('insertAfterLeading adds one node and leaves every other node untouched', () => {
+  const doc = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }, { type: 'table', content: [] }] };
+  const before = JSON.stringify(doc);
+  const node = { type: 'paragraph', content: [{ type: 'text', text: 'new' }] };
+  const out = insertAfterLeading(doc, node, (n) => n.type === 'paragraph');
+  assert.equal(JSON.stringify(doc), before, 'input not mutated');
+  assert.deepEqual(out.content, [doc.content[0], node, doc.content[1]]);
+  assert.deepEqual(insertAfterLeading(null, node, () => true), { type: 'doc', version: 1, content: [node] });
+});
+
+test('appendListItem adds a bullet to a trailing list, else starts one', () => {
+  const item = { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'new' }] }] };
+  const withList = mdToAdf('Head\n\n- one', opts);
+  const before = JSON.stringify(withList);
+  const out = appendListItem(withList, item);
+  assert.equal(JSON.stringify(withList), before, 'input not mutated');
+  assert.deepEqual(out.content[1].content, [withList.content[1].content[0], item]);
+  const noList = mdToAdf('Head', opts);
+  assert.deepEqual(appendListItem(noList, item).content[1], { type: 'bulletList', content: [item] });
 });

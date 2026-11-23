@@ -119,11 +119,19 @@ test('comments: add, list as plain text oldest first, update', async () => {
   const list = await jira.listComments('TEAM-2');
   assert.equal(list.length, 2);
   assert.deepEqual(list.map((c) => c.text), ['Started on this.', 'Second bold note']);
-  assert.deepEqual(Object.keys(list[0]).sort(), ['authorId', 'authorName', 'created', 'id', 'text']);
+  assert.deepEqual(Object.keys(list[0]).sort(), ['authorId', 'authorName', 'body', 'created', 'id', 'text']);
   assert.equal(list[0].authorId, 'acc-sam');
   assert.equal(list[0].authorName, 'Sam Okafor');
-  await jira.updateComment('TEAM-2', id, 'Edited');
+  assert.equal(list[1].body.type, 'doc');
+  await jira.putComment('TEAM-2', id, jira.toAdf('Edited'));
   assert.equal((await jira.listComments('TEAM-2'))[1].text, 'Edited');
+});
+
+test('description: read raw ADF and put an edited document back', async () => {
+  const { jira } = make();
+  const doc = jira.toAdf('Body with **bold**');
+  await jira.putDescription('TEAM-2', doc);
+  assert.deepEqual(await jira.getDescription('TEAM-2'), doc);
 });
 
 test('listComments follows pages', async () => {

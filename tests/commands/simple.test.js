@@ -122,6 +122,19 @@ test('note appends to my Updates comment, creates it when missing, recovers from
   assert.equal(all.pop(), 'Updates (Alex Rivera)\n\n- 2026-11-23: Second try');
 });
 
+test('repeated notes never re-render earlier bullets (links and mentions stay as they were)', async () => {
+  const env = boardEnv();
+  for (const text of ['Opened PR #12 with @sam', 'Second', 'Third']) {
+    const r = await jacIn(env, ['note', 'TEAM-4', '--text', text]);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  const [only] = env.state.issueByKey('TEAM-4').comments;
+  const text = adfToText(only.body);
+  assert.equal(text.split('https://github.com/example/app/pull/12').length - 1, 1, text);
+  assert.equal(JSON.stringify(only.body).split('"type":"mention"').length - 1, 1);
+  assert.match(text, /- 2026-11-23: Third$/);
+});
+
 test('note works on a focus only and needs --text', async () => {
   const item = await jac(['note', 'TEAM-7', '--text', 'x']);
   assert.equal(item.code, 1);

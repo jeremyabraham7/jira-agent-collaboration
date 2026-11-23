@@ -30,6 +30,23 @@ test('done comments the note and closes the item', async () => {
   assert.deepEqual(commentTexts(r.env, 'TEAM-11'), ['merged #41']);
 });
 
+test('done reports a half-done close when the transition fails after the note posted', async () => {
+  const env = boardEnv({ mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-12').status = 'Done'; } });
+  const real = env.deps.transport;
+  env.deps.transport = {
+    request(method, route, opts) {
+      if (method === 'POST' && route.endsWith('/transitions')) return Promise.reject(new JacError('Field resolution is required.'));
+      return real.request(method, route, opts);
+    },
+  };
+  const code = await run(['done', 'TEAM-11', '--note', 'merged #41'], env.deps);
+  const { stdout, stderr } = env.io.text();
+  assert.equal(code, 1);
+  assert.match(stdout, /^written: commented on TEAM-11$/m);
+  assert.match(stdout, /^to finish: move TEAM-11 to Done in Jira/m);
+  assert.match(stderr, /stopped partway: Field resolution is required/);
+});
+
 test('done refuses decide items and focuses', async () => {
   for (const [key, pattern] of [['TEAM-7', /use decide/], ['TEAM-8', /use decide/], ['TEAM-3', /focus/], ['TEAM-1', /Epic|initiative/]]) {
     const r = await jac(['done', key, '--note', 'x'], { mutate: closableFromTodo });
