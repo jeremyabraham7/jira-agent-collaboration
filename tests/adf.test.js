@@ -1,0 +1,75 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mdToAdf, adfToText } = require('../lib/adf');
+
+const people = { alex: { accountId: 'acc-alex', name: 'Alex Doe', github: 'alexd' } };
+const opts = { people, defaultRepoUrl: 'https://github.com/o/r' };
+const inline = (md, o = opts) => mdToAdf(md, o).content[0].content;
+
+test('paragraphs, hard breaks and lists', () => {
+  const doc = mdToAdf('a\nb\n\n- x\n- y', opts);
+  assert.equal(doc.version, 1);
+  assert.equal(doc.type, 'doc');
+  assert.ok(doc.content[0].content.some((n) => n.type === 'hardBreak'));
+  assert.equal(doc.content[1].type, 'bulletList');
+  assert.equal(doc.content[1].content.length, 2);
+  assert.equal(doc.content[1].content[0].type, 'listItem');
+});
+
+test('links become link marks', () => {
+  const [n] = inline('[site](https://x)');
+  assert.deepEqual(n, { type: 'text', text: 'site', marks: [{ type: 'link', attrs: { href: 'https://x' } }] });
+});
+
+test('bold and code marks', () => {
+  const nodes = inline('a **b** `c`');
+  assert.deepEqual(nodes[1], { type: 'text', text: 'b', marks: [{ type: 'strong' }] });
+  assert.deepEqual(nodes[3], { type: 'text', text: 'c', marks: [{ type: 'code' }] });
+});
+
+test('@alias becomes a mention with accountId', () => {
+  const nodes = inline('hi @alex!');
+  assert.deepEqual(nodes[1], { type: 'mention', attrs: { id: 'acc-alex', text: '@Alex Doe' } });
+  assert.equal(nodes[2].text, '!');
+});
+
+test('unknown @word stays text', () => {
+  assert.deepEqual(inline('hi @nobody'), [{ type: 'text', text: 'hi @nobody' }]);
+});
+
+test('bare PR #12 links to the default repo', () => {
+  const nodes = inline('see PR #12 now');
+  assert.deepEqual(nodes[1], {
+    type: 'text', text: 'PR #12', marks: [{ type: 'link', attrs: { href: 'https://github.com/o/r/pull/12' } }],
+  });
+});
+
+test('PR #12 stays text without a default repo', () => {
+  assert.deepEqual(inline('PR #12', { people }), [{ type: 'text', text: 'PR #12' }]);
+});
+
+test('PR #12 already inside a link is not double-linked', () => {
+  const nodes = inline('[PR #12](https://example.com/x)');
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].marks[0].attrs.href, 'https://example.com/x');
+});
+
+test('adfToText round-trips the metadata lines', () => {
+  const text = adfToText(mdToAdf('With: Alex, Sam\nAsked by Sam, 2026-11-23.\n\nBody', opts));
+  assert.equal(text, 'With: Alex, Sam\nAsked by Sam, 2026-11-23.\n\nBody');
+});
+
+test('adfToText renders lists, links, mentions and unknown nodes', () => {
+  const text = adfToText(mdToAdf('- [a](https://x) @alex\n- [https://y](https://y)', opts));
+  assert.equal(text, '- a (https://x) @Alex Doe\n- https://y');
+  const unknown = { type: 'doc', content: [{ type: 'panel', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hi' }] }] }] };
+  assert.equal(adfToText(unknown), 'hi');
+});
+
+test('adfToText handles null/undefined/empty doc', () => {
+  assert.equal(adfToText(null), '');
+  assert.equal(adfToText(undefined), '');
+  assert.equal(adfToText({ type: 'doc', content: [] }), '');
+  assert.equal(mdToAdf('', opts).content.length, 0);
+});
