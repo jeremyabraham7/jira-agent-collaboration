@@ -74,6 +74,20 @@ test('snapshot caches for cacheMinutes and --fresh bypasses', async () => {
   assert.equal(later.calls.filter((c) => c.path.endsWith('/search/jql')).length, 3, 'a stale cache is refetched');
 });
 
+test('the snapshot cache is private (0600) and a config edit makes it stale', async () => {
+  const env = boardEnv();
+  await (await ctxFor(env)).snapshot();
+  const file = path.join(env.cacheDir, 'jac-fake.atlassian.net-TEAM-snapshot.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const cfgFile = path.join(env.cwd, '.jira-agent.json');
+  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  cfg.initiatives.Launch.branches.push('feat/new-*');
+  fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+  const before = env.calls.filter((c) => c.path.endsWith('/search/jql')).length;
+  await (await ctxFor(env)).snapshot();
+  assert.equal(env.calls.filter((c) => c.path.endsWith('/search/jql')).length, before + 3, 'refetched after the config changed');
+});
+
 test('invalidate deletes the cache; a dry run leaves it alone', async () => {
   const env = boardEnv();
   const ctx = await ctxFor(env);

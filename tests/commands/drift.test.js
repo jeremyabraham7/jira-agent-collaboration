@@ -120,6 +120,15 @@ test('drift only reads; drift --fix pings missed unblocks and clears stale flags
   assert.equal(commentTexts(env, 'TEAM-14').length, 1);
 });
 
+test('drift --json --fix keeps stdout valid JSON and reports the fixes on stderr', async () => {
+  const env = board({ gh: fakeGh({ list: prs }), mutate });
+  const r = await env.jac(['drift', '--json', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(JSON.parse(r.stdout)['never-pinged']);
+  assert.match(r.stderr, /unblocked: pinged TEAM-14/);
+  assert.match(r.stderr, /cleared stale flag on TEAM-10/);
+});
+
 test('drift --fix leaves a flag a person set by hand', async () => {
   const env = board({ gh: fakeGh({ list: prs }), mutate: (seed) => { mutate(seed); issue(seed, 'TEAM-9').flagged = true; } });
   const r = await env.jac(['drift', '--fix']);

@@ -87,3 +87,14 @@ test('sync-status counts an open PR as developing, and warns when gh is unavaila
   const r = await noGh.jac(['sync-status']);
   assert.match(r.stderr, /stages derived without PRs/);
 });
+
+test('sync-status survives a gh error and marks dry-run moves as such', async () => {
+  const { createGithub } = require('../../lib/github');
+  const failing = createGithub({ exec: async (cmd, args) => { if (args[0] === 'auth') return 'ok'; throw new Error('HTTP 502'); } });
+  const env = board({ gh: failing, mutate: (seed) => { issue(seed, 'TEAM-19').status = 'In Progress'; } });
+  const r = await env.jac(['sync-status', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /GitHub error \(.*HTTP 502.*\): stages derived without PRs/);
+  assert.match(r.stdout, /^TEAM-4: To Do → In Progress \(dry run\)$/m);
+  assert.equal(env.state.issueByKey('TEAM-4').status, 'To Do');
+});

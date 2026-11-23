@@ -67,10 +67,16 @@ test('gives up after 4 attempts with RateLimit-Reason', async () => {
     assert.ok(err instanceof JiraError);
     assert.equal(err.status, 429);
     assert.equal(err.reason, 'jira-burst-based');
-    assert.equal(err.message, 'rate limited by Jira');
+    assert.equal(err.message, 'rate limited by Jira after 4 attempts (RateLimit-Reason: jira-burst-based)');
     return true;
   });
   assert.equal(calls.length, 4);
+});
+
+test('503 exhaustion keeps its own status and says so', async () => {
+  const r = () => json(503, {}, { 'retry-after': '1' });
+  const { transport } = harness([r(), r(), r(), r()]);
+  await assert.rejects(transport.request('GET', '/p'), (err) => err.status === 503 && err.message === 'Jira unavailable (503) after 4 attempts');
 });
 
 test('maps errorMessages/errors into JiraError', async () => {

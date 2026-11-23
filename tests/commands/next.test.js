@@ -153,6 +153,14 @@ test('next prints a single notice when gh is unavailable', async () => {
   assert.equal(team.stdout.split('(GitHub unavailable:').length - 1, 1);
 });
 
+test('next labels a failing gh call as a GitHub error, not unavailable', async () => {
+  const failing = createGithub({ exec: async (cmd, args) => { if (args[0] === 'auth') return 'ok'; throw new Error('HTTP 502'); } });
+  const { code, stdout } = await jac(['next'], { gh: failing });
+  assert.equal(code, 0);
+  assert.match(stdout, /\(GitHub error: .*HTTP 502.*\)/);
+  assert.ok(!stdout.includes('GitHub unavailable'));
+});
+
 test('next skips the PR section silently when the person has no github login', async () => {
   const env = boardEnv();
   const file = path.join(env.cwd, '.jira-agent.json');

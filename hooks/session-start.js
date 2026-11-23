@@ -17,7 +17,8 @@ async function compute(deps) {
   const blocking = sections.blocking.length;
   if (assigned + reviews + blocking === 0) return null;
   const overdue = sections.assigned.filter((i) => i.overdue).length;
-  return `jac: ${assigned} items on you (${overdue} overdue), ${reviews} reviews waiting, ${blocking} blocking others — run: jac next --for me`;
+  const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  return `jac: ${n(assigned, 'item', 'items')} on you (${overdue} overdue), ${n(reviews, 'review', 'reviews')} waiting, ${blocking} blocking others — run: jac next --for me`;
 }
 
 // sessionStart(deps, { timeoutMs }) -> the line to print, or null for silence.
