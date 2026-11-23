@@ -1,6 +1,7 @@
 ---
-status: planned
+status: implemented
 created: 2026-11-23
+implemented_by: feat/initial-build
 ---
 
 # jira-agent-collaboration — design
@@ -57,7 +58,7 @@ author has an API token.
 - Node ≥ 20, **zero runtime dependencies** (global `fetch`), tests with
   `node --test`.
 - GitHub access is optional and goes through the `gh` CLI if present.
-- Private repo `jeremyabraham7/jira-agent-collaboration`.
+- A private repository.
 
 ## Approaches considered
 
@@ -420,3 +421,50 @@ to an initiative and a PR was opened without `link-pr`, it reminds once.
 File/module split inside `lib/`, exact JQL strings, output formatting details,
 fixture contents, the precise fuzzy-match algorithm, how the fake parses JQL
 (only the shapes the tool emits).
+
+## As built
+
+Shipped as `feat/initial-build`. Durable knowledge now lives in `README.md` and
+`skills/jira-board/`; this section records where the build differs from the
+design above.
+
+- `plugin.json` has no `hooks` field. Installed plugins auto-load
+  `hooks/hooks.json`, and naming the standard path reportedly loads it twice.
+  Verify on a real install (README, "Verify on your site").
+- SessionStart runs on `startup` only. The Stop hook is advisory: Claude Code
+  generally does not feed Stop-hook stdout to the model on exit 0. Its
+  once-a-day and recently-checked markers live in the OS temp dir.
+- `npm test` is `node --test` (auto-discovery); the `node --test tests/` form
+  fails on Node 24.
+- Epic children are fetched with the documented `hierarchyLevel = 0` filter and
+  the focus types are filtered client-side by name, instead of
+  `issuetype in (...)`. `issueLinkType` JQL acceptance is unverified, so
+  `doctor` exercises one bounded query with each and reports ok or warn.
+- Added JQL helpers and `gh` wrappers the spec implied: `focusesOutside`
+  (drift, items outside any initiative), `withLinkType` (doctor link
+  direction), `github.listRecentPrs` and `github.prsForBranch`.
+- Jira timestamps (`...+0000`) are normalized by `parseJiraTime`; created,
+  updated and comment times go through it.
+- Link direction is detected in the API layer (`jira.linkIssues`), not by
+  `doctor`: after the POST it reads the link back, deletes and recreates a
+  reversed one, and warns once to set the new `links.swapDirection` key, which
+  skips that round trip. `doctor` only prints the blocker side of an existing
+  Blocks link. The first `block` or `link-pr --hand-to` surfaces the warning.
+- `.claude-plugin/marketplace.json` added so the clone can be installed as a
+  one-plugin marketplace.
+- An empty Markdown description is omitted from create and edit calls rather
+  than sent as empty ADF (acceptance unverified).
+- `Waiting on PR:` lines render as `text (url)` or `PR #12 (url)` after ADF to
+  text; the parser accepts both, a bare URL and `owner/repo#n`.
+- The snapshot makes a third search (epics by key) to fill each initiative's
+  Epic; one extra request per snapshot.
+- `resolveFocus` prefers an exact case-insensitive summary match over
+  substring matches.
+- `next --with a,b` treats the assignee as in the room (`With:` plus assignee).
+  A Decide with no `Opens:` counts as open now. `next --for X` narrows "due to
+  be decided" to decisions with X in `With:` or assigned to X; the team view
+  shows all. `next --days` is accepted and reserved.
+- `actions` is keyed by level (`actions.item`, `actions.focus`), as the
+  per-issue-type note above says.
+- `drift` and `sync-status` were built in a parallel change; their behavior is
+  as in the Commands and Dependencies sections.
