@@ -1,14 +1,17 @@
 'use strict';
 // Stop hook: if the current branch belongs to an initiative and has an open PR
 // that nothing on the board mentions, remind once per branch per day. When every
-// PR is already on the board, a 30-minute "checked" marker skips all network
-// work, since this hook runs after every assistant turn.
+// PR is already on the board, or the branch has no open PR, a 30-minute
+// "checked" marker skips all network work, since this hook runs after every
+// assistant turn. An unmapped branch is settled from the local config alone.
+// The reminder is printed as {"systemMessage": …}, which Claude Code shows
+// to the user.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { findConfigPath } = require('../lib/config');
+const { findConfigPath, loadConfig } = require('../lib/config');
 const { createContext, currentBranch, localDate } = require('../lib/cli/context');
 const { initiativeForBranch, isInMotion } = require('../lib/model/initiative');
 const { TIMEOUT_MS, sink, boundedBy, runAsScript } = require('./common');
@@ -71,18 +74,28 @@ async function compute(deps) {
   const checkedFile = markerFile(deps, `jac-stop-ok-${hash}`);
   if (fs.existsSync(remindedFile) || isFresh(checkedFile, new Date())) return null;
 
-  const ctx = await createContext({ ...deps, stdout: sink, stderr: sink }, {});
-  const name = initiativeForBranch(branch, ctx.config);
+  const markChecked = () => {
+    try { fs.writeFileSync(checkedFile, today); } catch { /* costs only a repeat check */ }
+  };
+
+  // The config is local: an unmapped branch or no repo costs no request.
+  const { config } = loadConfig({ cwd: deps.cwd });
+  const name = initiativeForBranch(branch, config);
   if (!name) return null;
-  const repo = ctx.config.github.defaultRepo || (ctx.config.github.repos || [])[0];
+  const repo = config.github.defaultRepo || (config.github.repos || [])[0];
   if (!repo) return null;
+
+  const ctx = await createContext({ ...deps, stdout: sink, stderr: sink }, {});
   if (!(await ctx.gh.available())) return null;
   const prs = await ctx.gh.prsForBranch(repo, branch);
-  if (!prs.length) return null;
+  if (!prs.length) {
+    markChecked();
+    return null;
+  }
   const texts = await boardTexts(ctx, name);
   const missing = prs.filter((pr) => !texts.some((t) => mentions(t, pr)));
   if (!missing.length) {
-    try { fs.writeFileSync(checkedFile, today); } catch { /* costs only a repeat check */ }
+    markChecked();
     return null;
   }
   try { fs.writeFileSync(remindedFile, today); } catch { /* costs only a repeat reminder */ }
@@ -102,6 +115,8 @@ async function stop(deps, { timeoutMs = TIMEOUT_MS } = {}) {
   }
 }
 
-if (require.main === module) runAsScript((deps) => stop(deps));
+// Plain stdout from a Stop hook is not shown to anyone; a systemMessage is
+// shown to the user (see hookOutput in ./common.js).
+if (require.main === module) runAsScript((deps) => stop(deps), { json: true });
 
 module.exports = { stop };

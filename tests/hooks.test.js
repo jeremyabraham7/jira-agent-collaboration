@@ -125,6 +125,31 @@ test('stop is silent for an unmapped branch, no PR, no git branch, no config, JA
   assert.equal(await stop(ghDown.deps), null);
 });
 
+test('stop does no network work on a branch that maps to no initiative', async () => {
+  const ghCalls = [];
+  const e = hookEnv({ branch: 'main', prs: [pr], ghCalls });
+  assert.equal(await stop(e.deps), null);
+  assert.deepEqual(e.calls, [], 'no Jira requests');
+  assert.deepEqual(ghCalls, [], 'no gh calls');
+});
+
+test('stop with no open PR marks the branch checked, so the next turns skip gh', async () => {
+  const ghCalls = [];
+  const e = hookEnv({ prs: [], ghCalls });
+  assert.equal(await stop(e.deps), null);
+  const gh = ghCalls.length;
+  assert.ok(gh > 0);
+  assert.equal(await stop(e.deps), null);
+  assert.equal(ghCalls.length, gh, 'no gh calls on the second stop');
+});
+
+test('the Stop hook prints its reminder as a systemMessage JSON object (shown to the user)', () => {
+  const { hookOutput } = require('./../hooks/common');
+  assert.equal(hookOutput('jac: PR #5 isn\'t on the board', { json: true }), '{"systemMessage":"jac: PR #5 isn\'t on the board"}\n');
+  assert.equal(hookOutput('3 items due', {}), '3 items due\n');
+  assert.equal(hookOutput(null, { json: true }), '');
+});
+
 test('hook scripts exit 0 and print nothing when run with no config', () => {
   for (const script of ['session-start.js', 'stop.js']) {
     const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'hooks', script)], {
