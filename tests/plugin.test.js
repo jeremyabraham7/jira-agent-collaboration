@@ -7,12 +7,13 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
 
-test('plugin.json is valid and points at an existing hooks file', () => {
+test('plugin.json is valid and does not declare hooks (hooks/hooks.json is auto-loaded)', () => {
   const plugin = readJson('.claude-plugin/plugin.json');
   assert.equal(plugin.name, 'jira-agent-collaboration');
   assert.match(plugin.version, /^\d+\.\d+\.\d+$/);
   assert.ok(plugin.description);
-  assert.ok(fs.existsSync(path.join(root, plugin.hooks)), `${plugin.hooks} exists`);
+  assert.equal('hooks' in plugin, false, 'declaring the standard hooks path loads it twice');
+  assert.ok(fs.existsSync(path.join(root, 'hooks', 'hooks.json')));
 });
 
 test('hooks.json wires SessionStart and Stop to existing scripts via CLAUDE_PLUGIN_ROOT', () => {
