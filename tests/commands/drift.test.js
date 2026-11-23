@@ -99,3 +99,50 @@ test('drift only reads; drift --fix pings missed unblocks and clears stale flags
   assert.doesNotMatch(again.stdout, /never pinged|Flagged by jac|cleared stale/);
   assert.equal(commentTexts(env, 'TEAM-14').length, 1);
 });
+
+test('drift --fix leaves a flag a person set by hand', async () => {
+  const env = board({ gh: fakeGh({ list: prs }), mutate: (seed) => { mutate(seed); issue(seed, 'TEAM-9').flagged = true; } });
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-9').flagged, true);
+  assert.ok(!commentTexts(env, 'TEAM-9').some((t) => t.startsWith('Flag cleared by jac')));
+  assert.doesNotMatch(r.stdout, /TEAM-9.*flagged, but nothing/);
+});
+
+test('drift --fix --dry-run applies neither the flag clear nor the ping', async () => {
+  const env = board({ gh: fakeGh({ list: prs }), mutate });
+  const r = await env.jac(['drift', '--fix', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
+  assert.deepEqual(commentTexts(env, 'TEAM-14'), []);
+  assert.match(r.stdout, /DRY RUN PUT .*TEAM-10/);
+  assert.match(r.stdout, /DRY RUN POST .*TEAM-14\/comment/);
+  assert.ok(!env.calls.some((c) => c.method !== 'GET' && !c.path.endsWith('/search/jql')));
+});
+
+test('drift keeps open PRs that have been quiet, and skips PR groups when gh fails mid-run', async () => {
+  const seen = [];
+  const quiet = { number: 70, title: 'TEAM-3 quiet work', url: 'https://github.com/example/app/pull/70', author: { login: 'sam-o' }, headRefName: 'q', body: '' };
+  const { createGithub } = require('../../lib/github');
+  const gh = createGithub({
+    exec: async (cmd, args) => {
+      seen.push(args);
+      if (args[0] === 'auth') return 'ok';
+      return JSON.stringify(args.includes('--search') ? [] : [quiet]); // the recent search misses it
+    },
+  });
+  const g = await report(board({ gh, mutate }));
+  assert.deepEqual(g['developing-no-pr'], []);
+  assert.ok(seen.some((a) => a.includes('open')) && seen.some((a) => a.includes('--search')));
+
+  const broken = createGithub({ exec: async (cmd, args) => (args[0] === 'auth' ? 'ok' : 'not json') });
+  const env = board({ gh: broken, mutate });
+  const r = await env.jac(['drift', '--json']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /could not read PRs/);
+  assert.deepEqual(JSON.parse(r.stdout)['developing-no-pr'], []);
+
+  const full = createGithub({ exec: async (cmd, args) => (args[0] === 'auth' ? 'ok' : JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: 200 + i, title: 'x', state: 'OPEN' })))) });
+  const warned = await board({ gh: full, mutate }).jac(['drift', '--json']);
+  assert.match(warned.stderr, /may be truncated/);
+});
