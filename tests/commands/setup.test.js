@@ -153,23 +153,45 @@ test('doctor reports ok/warn/fail lines and exits 1 on a missing epic', async ()
   assert.match(stdout, /^ok   epic TEAM-1/m);
 });
 
-test('doctor turns a rejected link-type or epic-children query into a warn', async () => {
-  const env = boardEnv();
+// Answers 400 to every search whose JQL includes `fragment`.
+function rejectingJql(env, fragment) {
   const real = env.deps.transport.request;
   env.deps.transport = {
     request: async (method, p, opts) => {
       const jql = opts && opts.body && opts.body.jql;
-      if (jql && (jql.includes('issueLinkType') || jql.includes('hierarchyLevel'))) {
-        throw new JiraError(400, 'Error in the JQL Query: unsupported field');
-      }
+      if (jql && jql.includes(fragment)) throw new JiraError(400, 'Error in the JQL Query: unsupported field');
       return real(method, p, opts);
     },
   };
+}
+
+test('doctor turns a rejected issueLinkType query into a warn', async () => {
+  const env = boardEnv();
+  rejectingJql(env, 'issueLinkType');
   const code = await run(['doctor'], env.deps);
   const { stdout } = env.io.text();
   assert.equal(code, 0, stdout);
   assert.match(stdout, /^warn issueLinkType query: .*unsupported field/m);
-  assert.match(stdout, /^warn epic-children query: .*unsupported field/m);
+});
+
+test('doctor fails on a rejected epic-children query (every command runs it)', async () => {
+  const env = boardEnv();
+  rejectingJql(env, 'type in');
+  const code = await run(['doctor'], env.deps);
+  const { stdout } = env.io.text();
+  assert.equal(code, 1, stdout);
+  assert.match(stdout, /^fail epic-children query: .*unsupported field/m);
+});
+
+test('doctor warns about each missing project permission', async () => {
+  const env = boardEnv({ mutate: (seed) => { seed.deniedPermissions = ['MANAGE_WATCHERS', 'VIEW_VOTERS_AND_WATCHERS']; } });
+  const code = await run(['doctor'], env.deps);
+  const { stdout } = env.io.text();
+  assert.equal(code, 0, stdout);
+  assert.match(stdout, /^warn permission MANAGE_WATCHERS: missing on TEAM: .*watchers/m);
+  assert.match(stdout, /^warn permission VIEW_VOTERS_AND_WATCHERS: /m);
+  assert.match(stdout, /^ok   permission LINK_ISSUES$/m);
+  assert.match(stdout, /^ok   permission TRANSITION_ISSUES$/m);
 });
 
 test('doctor fails without a config file', async () => {

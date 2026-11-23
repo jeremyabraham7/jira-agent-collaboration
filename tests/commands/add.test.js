@@ -80,6 +80,47 @@ test('add prints the date and reason, nudges go to stderr', async () => {
   assert.match(r.stderr, /small call/);
 });
 
+// Fails POST /watchers for other people with `error` (the caller may still watch).
+function failingWatchers(env, error) {
+  const real = env.deps.transport;
+  env.deps.transport = {
+    request(method, route, opts) {
+      if (method === 'POST' && route.endsWith('/watchers') && opts.rawJsonString !== JSON.stringify('acc-alex')) return Promise.reject(error);
+      return real.request(method, route, opts);
+    },
+  };
+}
+
+test('add warns and continues when Jira refuses adding a watcher (403)', async () => {
+  const { JiraError } = require('../../lib/errors');
+  const { boardEnv } = require('../helpers');
+  const env = boardEnv();
+  failingWatchers(env, new JiraError(403, 'You do not have the permission to manage the watcher list.'));
+  const code = await run(['add', 'TEAM-3', '--kind', 'decide', '--name', 'Ship behind a flag', '--with', 'sam'], env.deps);
+  const { stdout, stderr } = env.io.text();
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /^created TEAM-\d+ Decide: Ship behind a flag/);
+  assert.match(stderr, /could not add Sam Okafor as a watcher of TEAM-\d+.*Manage watcher list/);
+  assert.deepEqual(created(env, keyOf(stdout)).rec.watchers, ['acc-alex']);
+});
+
+test('add reports what was written when a later write fails, and drops the snapshot cache', async () => {
+  const fs = require('node:fs');
+  const { boardEnv } = require('../helpers');
+  const env = boardEnv();
+  assert.equal(await run(['next'], env.deps), 0); // writes the snapshot cache
+  const cached = () => fs.readdirSync(env.cacheDir).some((f) => f.endsWith('-snapshot.json'));
+  assert.ok(cached());
+  failingWatchers(env, new Error('socket hang up'));
+  const code = await run(['add', 'TEAM-3', '--kind', 'decide', '--name', 'Ship behind a flag', '--with', 'sam'], env.deps);
+  const { stdout, stderr } = env.io.text();
+  assert.equal(code, 1);
+  assert.match(stdout, /^written: created TEAM-\d+/m);
+  assert.match(stdout, /^to finish: add Sam Okafor as a watcher of TEAM-\d+/m);
+  assert.match(stderr, /stopped partway: socket hang up/);
+  assert.ok(!cached(), 'snapshot cache dropped after the create');
+});
+
 test('add refuses an Epic as the target and unknown kinds', async () => {
   const epic = await jac(['add', 'TEAM-1', '--kind', 'dev', '--name', 'x']);
   assert.equal(epic.code, 3);

@@ -41,7 +41,7 @@ test('snapshot groups focuses under initiatives and items under focuses', async 
   // One search for the epics, one for the focuses, one for the items (4 focuses < 50).
   const searches = env.calls.filter((c) => c.path.endsWith('/search/jql'));
   assert.equal(searches.length, 3);
-  assert.match(searches[1].body.jql, /^parent in \("TEAM-1", "TEAM-2"\) AND hierarchyLevel = 0$/);
+  assert.match(searches[1].body.jql, /^parent in \("TEAM-1", "TEAM-2"\) AND type in \("Task", "Bug"\)$/);
   assert.match(searches[2].body.jql, /^parent in \("TEAM-3", "TEAM-4", "TEAM-5", "TEAM-6"\)$/);
   assert.match(searches[2].body.fields.join(','), /customfield_10021/);
 });

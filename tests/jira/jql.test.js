@@ -11,9 +11,7 @@ const SAMPLES = {
   epicChildren: [['TEAM-1'], ['Task', 'Bug']],
   assignedOpen: ['TEAM', 'acc-alex'],
   watchedOrReportedOpen: ['TEAM', 'acc-alex'],
-  openSubtasksUpdatedSince: ['TEAM', 7],
   byKeys: [['TEAM-1', 'TEAM-3']],
-  blockedLinks: ['TEAM-2'],
   focusesOutside: ['TEAM', ['TEAM-1'], ['Task', 'Bug']],
   withLinkType: ['TEAM', 'Blocks'],
   openOfType: ['TEAM', 'Task', 'To Do'],
@@ -30,15 +28,12 @@ test('every jql builder output is accepted by the fake parser', async () => {
   }
 });
 
-test('jql relative dates are quoted', () => {
-  assert.ok(jql.openSubtasksUpdatedSince('TEAM', 7).includes('updated >= "-7d"'));
-});
-
 test('jql builders quote values and bound every query', () => {
   assert.equal(jql.byKeys(['TEAM-1', 'TEAM-3']), 'key in ("TEAM-1", "TEAM-3")');
   assert.equal(jql.childrenOf(['TEAM-1']), 'parent in ("TEAM-1")');
   assert.equal(jql.assignedOpen('TEAM', 'acc-alex'), 'project = "TEAM" AND assignee = "acc-alex" AND statusCategory != "Done"');
-  assert.equal(jql.epicChildren(['TEAM-1'], ['Task', 'Sub task']), 'parent in ("TEAM-1") AND hierarchyLevel = 0');
+  assert.equal(jql.epicChildren(['TEAM-1'], ['Task', 'Sub task']), 'parent in ("TEAM-1") AND type in ("Task", "Sub task")');
+  assert.doesNotMatch(Object.values(SAMPLES).map((args, i) => jql[Object.keys(SAMPLES)[i]](...args)).join('\n'), /hierarchyLevel/i);
   assert.equal(jql.assignedOpen('TEAM', 'a"b'), 'project = "TEAM" AND assignee = "a\\"b" AND statusCategory != "Done"');
 });
 
