@@ -28,7 +28,7 @@ spec: docs/superpowers/specs/2026-11-23-jira-agent-collaboration-design.md
 - Repo config file name: `.jira-agent.json`, found by walking up from cwd.
 - Snapshot cache: `os.tmpdir()/jac-<site-host>-<projectKey>-snapshot.json`, 5 minutes (`config.cacheMinutes`); `--fresh` bypasses; any real write deletes it.
 - Today is injectable: `JAC_TODAY=YYYY-MM-DD` env (tests), else local date.
-- Commit after each task; messages `feat: …` / `test: …` / `docs: …` ending with the two attribution lines from the session (`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and the `Claude-Session:` line).
+- Commit after each task; messages `feat: …` / `test: …` / `docs: …`. Commits carry the repository owner's git identity only: no `Co-Authored-By` or session-link trailers.
 
 ## Review Focus
 
