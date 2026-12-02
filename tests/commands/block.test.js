@@ -464,3 +464,13 @@ test('block and unblock read only the board and the code host', () => {
     assert.doesNotMatch(source, /snapshot|model\/meta|findIssue\b|ctx\.gh\b|putDescription|defaultRepo/, file);
   }
 });
+
+test('a wait on a change request in another project is titled with its short ref, and the flag reason names it', async () => {
+  const env = epicEnv({ codeHost: fakeHost([PR57, cr({ id: 57, project: 'other/lib', title: 'Shared change' })]) });
+  const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,other/lib#57']);
+  assert.equal(r.code, 0, r.stderr);
+  const [wait] = await waitsOf(env, 'TEAM-10');
+  assert.equal(wait.title, 'PR other/lib#57: Shared change');
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13, PR other/lib#57']);
+  assert.match(r.stdout, /^TEAM-10: blocked by TEAM-13; waiting on PR other\/lib#57; flagged$/m);
+});

@@ -133,6 +133,21 @@ function runConformance(name, makeHost) {
     assert.equal(host.label(12), `${host.noun.short} ${sigil}12`);
     assert.equal(host.shortRef(project, 12), `${project}${sigil}12`);
   });
+
+  test(`${name}: nameOf gives noun and number in the default project, noun and short ref elsewhere`, () => {
+    const { host, project } = setup(makeHost);
+    const { short } = NOUNS[host.provider];
+    const sigil = host.provider === 'gitlab' ? '!' : '#';
+    assert.equal(host.nameOf(project, 41, project), `${short} ${sigil}41`);
+    // Case-variant default project: still the default.
+    assert.equal(host.nameOf(project.toUpperCase(), 41, project), `${short} ${sigil}41`);
+    assert.equal(host.nameOf(project, 41, project.toUpperCase()), `${short} ${sigil}41`);
+    // Another project (a nested GitLab group too) keeps the case it was given.
+    assert.equal(host.nameOf('Other/Lib', 41, project), `${short} Other/Lib${sigil}41`);
+    assert.equal(host.nameOf('group/sub/other', 12, project), `${short} group/sub/other${sigil}12`);
+    // No default known: the short ref, which is never ambiguous.
+    assert.equal(host.nameOf(project, 41, null), `${short} ${project}${sigil}41`);
+  });
 }
 
 module.exports = { runConformance };

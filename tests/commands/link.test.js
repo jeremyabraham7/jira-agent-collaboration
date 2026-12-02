@@ -714,3 +714,36 @@ test('rereadLines falls back to the last 7 days and says when there is nothing n
     'Task read through: 2026-11-23T12:00:00.000Z',
   ]);
 });
+
+test('two change requests with the same number in different projects each get their outcome and notify comments', async () => {
+  const other = cr({ id: 41, project: 'other/lib', title: 'TEAM-10 shared helper' });
+  const env = epicEnv({
+    codeHost: fakeHost([PR41, other]),
+    mutate: (seed, config) => { config.codeHost.projects = ['example/app', 'other/lib']; },
+  });
+  const flags = ['--reviewed', 'pr-review', '--notify', 'jo', '--note', 'copy changed'];
+  for (const ref of ['example/app#41', 'other/lib#41', 'example/app#41', 'other/lib#41']) {
+    const r = await env.jac(['link', 'TEAM-10', ref, ...flags]);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [
+    '@Jo Lindqvist PR #41 changed: copy changed', 'PR #41 reviewed with pr-review.',
+    '@Jo Lindqvist PR other/lib#41 changed: copy changed', 'PR other/lib#41 reviewed with pr-review.',
+  ]);
+  const titles = remoteLinks(env, 'TEAM-10').map((l) => l.object.title).sort();
+  assert.deepEqual(titles, ['PR #41: TEAM-10 build the form', 'PR other/lib#41: TEAM-10 shared helper']);
+});
+
+test('a hand-off and a Verify step for a change request in another project name it by its short ref', async () => {
+  const other = cr({ id: 41, project: 'other/lib', title: 'TEAM-10 shared helper' });
+  const env = epicEnv({ codeHost: fakeHost([other]) });
+  const r = await env.jac(['link', 'TEAM-10', 'other/lib#41', '--hand-to', 'jo']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [
+    '@Jo Lindqvist please review PR other/lib#41: TEAM-10 shared helper (https://github.com/other/lib/pull/41)',
+  ]);
+  const v = await env.jac(['link', 'TEAM-10', 'other/lib#41', '--hand-to', 'sam', '--for', 'verify']);
+  assert.equal(v.code, 0, v.stderr);
+  const [step] = stepsOf(env, 'TEAM-10').filter(isVerify);
+  assert.match(descriptionText(env, step.key), /Change: PR other\/lib#41: TEAM-10 shared helper/);
+});
