@@ -12,6 +12,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { emptyChangeRequest, keysOf, NOUNS } = require('../../lib/codehost/core');
+const { JacError } = require('../../lib/errors');
 
 const PROJECTS = { github: 'example/app', gitlab: 'group/sub/app' };
 const STATES = ['open', 'merged', 'closed'];
@@ -117,6 +118,11 @@ function runConformance(name, makeHost) {
     assert.deepEqual(ids(found), [12, 13, 14]);
     assert.deepEqual(found.map((cr) => cr.state).sort(), ['closed', 'merged', 'open']);
     assert.deepEqual(await host.listUpdatedSince(project, '2026-11-24T00:00:00.000Z'), []);
+  });
+
+  test(`${name}: get rejects an unknown id with a JacError`, async () => {
+    const { host, project } = setup(makeHost);
+    await assert.rejects(host.get(project, 99), (err) => err instanceof JacError);
   });
 
   test(`${name}: label and noun match the provider`, () => {
