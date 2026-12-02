@@ -56,15 +56,16 @@ setup and after any config change.
 ## Read commands
 
 ### next
-`jac next [--for <person|me>] [--with a,b] [--json]`. Sections: assigned to the
-person (overdue first, blockers, linked open reviews on their Dev items),
-decisions open now or due, unassigned Dev items ready to pick up, what they
-wait on (Waiting on items, open blockers, and `⛔ PR #n` for each
-`Waiting on PR:` line), PRs waiting on them (via `gh`), "you are blocking", focuses in
-motion. Grouped by initiative. Without `--for` it is the team view. With
-`--for X`, "due to be decided" is limited to decisions with X in `With:` or
-assigned to X. `--with a,b` treats the assignee as in the room. `--days` is
-accepted and reserved.
+`jac next [--for <person|me>] [--with a,b] [--json]`. One person's view (the
+caller without `--for`). Sections: Late; Waiting on you (Verify steps, needs and
+decisions assigned to them, and change requests asking them for review that
+name a board item); Yours (in an active sprint first); Waiting on others (with
+who); Ready to pick up; their open change requests with one hint (draft,
+conflict, failing checks, approved). `--with a,b` keeps issues every named
+person is in on (assignee, reporter or watcher). When the code host cannot be
+read, the Jira sections print and one `... unavailable: <reason>` line replaces
+the code-host parts. `--json` keys: `late`, `waitingOnYou`, `yours`,
+`waitingOnOthers`, `ready`, `changeRequests`, `codeHostUnavailable`.
 
 ### open-loops
 `jac open-loops [--for <person|me>] [--days 7] [--json]` lists comments by
@@ -230,8 +231,10 @@ hook markers (default: the OS temp dir).
 ## Hooks (Claude Code plugin)
 
 - SessionStart runs on `startup` only (not resume, clear or compact). If the
-  directory has a `.jira-agent.json` and credentials load, it prints one line:
-  `jac: 3 items on you (1 overdue), 1 review waiting, 0 blocking others — run: jac next --for me`.
+  directory has a `.jira-agent.json` and credentials load, it prints
+  `jac: 1 late, 2 waiting on you, 3 yours — jac next` and, when you have open
+  change requests, `open pull requests: PR #41 — re-read the task before you
+  open, mark ready or merge (jac open-loops)`.
   Silent on any failure, on zeros, and with `JAC_QUIET` set. It reads with a
   4-second limit.
 - Stop is advisory. If the branch maps to an initiative and an open PR

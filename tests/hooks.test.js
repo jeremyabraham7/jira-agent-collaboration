@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { boardEnv, tmpDir } = require('./helpers');
+const { boardEnv, epicEnv, cr, fakeHost, tmpDir } = require('./helpers');
 const { sessionStart } = require('./../hooks/session-start');
 const { stop } = require('./../hooks/stop');
 
@@ -31,25 +31,45 @@ function hookEnv({ branch = 'feat/launch-checkout', prs = [], ghCalls, ...opts }
 const quiet = (deps) => ({ ...deps, env: { ...deps.env, JAC_QUIET: '1' } });
 const down = { request: async () => { throw new Error('network down'); } };
 
-test('session-start prints one line from next --json', async () => {
-  const e = hookEnv({ mutate: (seed) => { issue(seed, 'TEAM-13').duedate = '2026-11-20'; } });
-  const line = await sessionStart(e.deps);
-  // alex: 5 assigned (TEAM-13 overdue), 2 reviews, nothing blocking others
-  assert.equal(line, 'jac: 5 items on you (1 overdue), 2 reviews waiting, 0 blocking others — run: jac next --for me');
+// SessionStart reads `next --for me --json` on the Epic board. alex (the
+// caller) has two decisions waiting (TEAM-14, TEAM-20).
+test('session-start prints counts and the re-read pointer', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 41, title: 'TEAM-11 Address autocomplete', reviewers: [{ login: 'alex-r', state: 'requested' }] }),
+    cr({ id: 60, title: 'TEAM-14 Provider notes', author: { login: 'alex-r' } }),
+    cr({ id: 61, title: 'TEAM-20 Vendor', author: { login: 'alex-r' }, draft: true }),
+  ]);
+  const e = epicEnv({ codeHost, mutate: (seed) => { issue(seed, 'TEAM-12').assignee = 'acc-alex'; issue(seed, 'TEAM-13').assignee = 'acc-alex'; } });
+  assert.equal(await sessionStart(e.deps), [
+    'jac: 1 late, 3 waiting on you, 1 yours — jac next',
+    'open pull requests: PR #60, PR #61 — re-read the task before you open, mark ready or merge (jac open-loops)',
+  ].join('\n'));
+  // No open change requests of the caller: the counts line alone.
+  const plain = epicEnv();
+  assert.equal(await sessionStart(plain.deps), 'jac: 0 late, 2 waiting on you, 0 yours — jac next');
+  // GitLab says merge requests.
+  const mr = epicEnv({ codeHost: fakeHost([cr({ provider: 'gitlab', host: 'gitlab.com', project: 'example/app', id: 12, title: 'TEAM-10 Form', author: { login: 'alex-r' } })], { provider: 'gitlab' }) });
+  assert.match(await sessionStart(mr.deps), /\nopen merge requests: MR !12 — re-read the task/);
+});
+
+test('session-start prints the Jira counts when the code host is unavailable or hangs', async () => {
+  for (const codeHost of [fakeHost([], { unavailable: 'gh is not installed' }), fakeHost([], { hang: true })]) {
+    assert.equal(await sessionStart(epicEnv({ codeHost }).deps), 'jac: 0 late, 2 waiting on you, 0 yours — jac next');
+  }
 });
 
 test('session-start is silent without config, with JAC_QUIET, when all zero, and on errors', async () => {
-  const e = hookEnv();
+  const e = epicEnv();
   assert.equal(await sessionStart({ ...e.deps, cwd: tmpDir('jac-noconfig-') }), null);
   assert.equal(await sessionStart(quiet(e.deps)), null);
   assert.equal(e.calls.length, 0, 'JAC_QUIET makes no requests');
   assert.equal(await sessionStart({ ...e.deps, transport: down }), null);
-  const empty = hookEnv({ mutate: (seed) => { for (const i of seed.issues) i.assignee = null; } });
+  const empty = epicEnv({ mutate: (seed) => { for (const i of seed.issues) delete i.assignee; } });
   assert.equal(await sessionStart(empty.deps), null);
 });
 
 test('session-start gives up after the timeout and stays silent', async () => {
-  const e = hookEnv();
+  const e = epicEnv();
   const hang = { request: () => new Promise(() => {}) };
   const started = Date.now();
   assert.equal(await sessionStart({ ...e.deps, transport: hang }, { timeoutMs: 50 }), null);
