@@ -217,8 +217,9 @@ test('project, statuses, createmeta, editmeta, resolutions', async () => {
   const { jira } = make();
   assert.equal((await jira.project('TEAM')).style, 'next-gen');
   assert.equal((await jira.projectStatuses('TEAM')).length, 4);
-  const ids = await jira.createmeta('TEAM', '10002');
-  assert.ok(ids.includes('summary') && ids.includes('customfield_10021'));
+  const meta = await jira.createMeta('10002');
+  assert.ok(meta.some((f) => f.fieldId === 'summary' && f.required === true));
+  assert.ok(meta.some((f) => f.fieldId === 'customfield_10021'));
   assert.ok((await jira.editmeta('TEAM-2')).fields.summary);
   assert.ok((await jira.resolutions()).some((r) => r.name === 'Done'));
 });
@@ -262,4 +263,146 @@ test('doTransition sends fields beside the transition and comment in one request
   assert.equal(body.update.comment[0].add.body.type, 'doc');
   await jira.doTransition('TEAM-11', '23', { fields: {} });
   assert.equal('fields' in lastCall(fake.calls).body, false);
+});
+
+// ---- Task 9: remote links, versions, boards, fields, create metadata ----------
+
+const PR = 'https://github.com/example/app/pull/41';
+const epicJira = (options) => {
+  const fake = createFakeJira(loadFixture('epic-board'));
+  return { ...fake, jira: createJira(fake.transport, epicConfig(), options) };
+};
+
+test('upsertRemoteLink creates once and updates after', async () => {
+  const { jira, calls } = epicJira();
+  const a = await jira.upsertRemoteLink('TEAM-10', { globalId: PR, url: PR, title: 'PR #41: form', relationship: 'change request' });
+  const b = await jira.upsertRemoteLink('TEAM-10', { globalId: PR, url: PR, title: 'PR #41: form v2', relationship: 'change request' });
+  assert.deepEqual([a.created, b.created], [true, false]);
+  assert.equal(a.id, b.id);
+  const links = await jira.listRemoteLinks('TEAM-10');
+  assert.equal(links.length, 1);
+  assert.deepEqual(links[0], { id: a.id, globalId: PR, url: PR, title: 'PR #41: form v2', relationship: 'change request' });
+  const writes = calls.filter((c) => c.path.endsWith('/remotelink') || /remotelink\/\d+$/.test(c.path)).filter((c) => c.method !== 'GET');
+  assert.deepEqual(writes.map((c) => c.method), ['POST', 'PUT']);
+  assert.equal(writes[0].body.application.name, 'jac');
+  assert.equal(writes[0].body.globalId, PR);
+  assert.equal(writes[1].path, `/rest/api/3/issue/TEAM-10/remotelink/${a.id}`);
+});
+
+test('upsertRemoteLink never sends a globalId query and keeps other links', async () => {
+  const { jira, calls } = epicJira();
+  await jira.upsertRemoteLink('TEAM-10', { globalId: 'other', url: 'https://github.com/example/app/pull/7', title: 'PR #7', relationship: 'change request' });
+  const made = await jira.upsertRemoteLink('TEAM-10', { globalId: PR, url: PR, title: 'PR #41', relationship: 'change request' });
+  assert.equal(made.created, true);
+  assert.equal((await jira.listRemoteLinks('TEAM-10')).length, 2);
+  assert.equal(calls.every((c) => !(c.query && c.query.globalId)), true);
+});
+
+test('deleteRemoteLink removes one link by id', async () => {
+  const { jira } = epicJira();
+  const a = await jira.upsertRemoteLink('TEAM-10', { globalId: PR, url: PR, title: 'PR #41', relationship: 'change request' });
+  await jira.deleteRemoteLink('TEAM-10', a.id);
+  assert.deepEqual(await jira.listRemoteLinks('TEAM-10'), []);
+});
+
+test('versions lists a project\'s versions with their release state', async () => {
+  const { jira } = epicJira();
+  const versions = await jira.versions('TEAM');
+  assert.deepEqual(versions.map((v) => [v.id, v.name, v.released, v.releaseDate]), [
+    ['10200', '1.4', false, '2026-11-20'],
+    ['10201', '1.5', false, '2026-12-10'],
+  ]);
+});
+
+test('boards calls the agile path', async () => {
+  const { jira, calls } = epicJira();
+  assert.deepEqual(await jira.boards('TEAM'), [{ id: 1, name: 'TEAM board', type: 'scrum' }]);
+  const call = lastCall(calls);
+  assert.equal(call.path, '/rest/agile/1.0/board');
+  assert.equal(call.query.projectKeyOrId, 'TEAM');
+});
+
+test('fieldCatalog returns id, name, custom and schema', async () => {
+  const { jira } = epicJira();
+  const catalog = await jira.fieldCatalog();
+  const sprint = catalog.find((f) => f.id === 'customfield_10020');
+  assert.equal(sprint.custom, true);
+  assert.equal(sprint.schema.custom, 'com.pyxis.greenhopper.jira:gh-sprint');
+  assert.ok(catalog.some((f) => f.id === 'summary' && f.custom === false));
+});
+
+test('createMeta maps fields and is fetched once per type within 24 hours', async () => {
+  const cacheDir = tmpDir('jac-cache-');
+  const t0 = new Date('2026-11-23T12:00:00.000Z');
+  const metaCalls = (calls) => calls.filter((c) => /createmeta/.test(c.path)).length;
+  const first = epicJira({ cacheDir, now: t0 });
+  const meta = await first.jira.createMeta('10004');
+  assert.deepEqual(meta.find((f) => f.fieldId === 'parent'), { fieldId: 'parent', name: meta.find((f) => f.fieldId === 'parent').name, required: true, hasDefaultValue: false });
+  assert.equal(meta.find((f) => f.fieldId === 'summary').required, true);
+  assert.equal(metaCalls(first.calls), 1);
+  await first.jira.createMeta('10004');
+  assert.equal(metaCalls(first.calls), 1, 'same instance reuses the cache');
+
+  const second = epicJira({ cacheDir, now: new Date(t0.getTime() + 23 * 3600e3) });
+  assert.deepEqual(await second.jira.createMeta('10004'), meta);
+  assert.equal(metaCalls(second.calls), 0, 'a second jira instance reads the cache file');
+
+  const other = await second.jira.createMeta('10002');
+  assert.ok(other.length > 0);
+  assert.equal(metaCalls(second.calls), 1, 'another type id is its own entry');
+
+  const later = epicJira({ cacheDir, now: new Date(t0.getTime() + 25 * 3600e3) });
+  await later.jira.createMeta('10004');
+  assert.equal(metaCalls(later.calls), 1, 'refetched after 24 hours');
+
+  const file = path.join(cacheDir, 'jac-fake.atlassian.net-TEAM-createmeta.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+});
+
+test('createMeta without a cacheDir always asks Jira', async () => {
+  const { jira, calls } = epicJira();
+  await jira.createMeta('10004');
+  await jira.createMeta('10004');
+  assert.equal(calls.filter((c) => /createmeta/.test(c.path)).length, 2);
+});
+
+test('createIssue sets reporter, start date, fix versions and a type id', async () => {
+  const { jira, calls } = epicJira();
+  const made = await jira.createIssue({
+    typeId: '10002', parentKey: 'TEAM-1', summary: 'Wire the form', descriptionMd: 'Body.',
+    assigneeId: 'acc-sam', reporterId: 'acc-alex', labels: ['jac-x'], due: '2026-12-01', start: '2026-11-24',
+    fixVersionIds: ['10200'], extraFields: { customfield_10021: [{ value: 'Impediment' }] },
+  });
+  const post = calls.find((c) => c.method === 'POST' && c.path === '/rest/api/3/issue');
+  assert.equal(post.body.fields.issuetype.id, '10002');
+  assert.deepEqual(post.body.fields.reporter, { accountId: 'acc-alex' });
+  assert.equal(post.body.fields.customfield_10015, '2026-11-24');
+  assert.deepEqual(post.body.fields.fixVersions, [{ id: '10200' }]);
+  assert.equal(post.body.fields.duedate, '2026-12-01');
+  assert.deepEqual(post.body.fields.customfield_10021, [{ value: 'Impediment' }]);
+  const stored = (await jira.getIssue(made.key, { fields: ['reporter', 'fixVersions'] })).fields;
+  assert.equal(stored.reporter.accountId, 'acc-alex');
+  assert.deepEqual(stored.fixVersions.map((v) => v.name), ['1.4']);
+});
+
+test('createIssue still resolves typeName through issueTypeIds and rejects an unknown one', async () => {
+  const { jira, calls } = make();
+  await jira.createIssue({ typeName: 'Task', summary: 'By name' });
+  assert.equal(calls.find((c) => c.method === 'POST' && c.path === '/rest/api/3/issue').body.fields.issuetype.id, '10002');
+  await assert.rejects(() => jira.createIssue({ typeName: 'Nope', summary: 'x' }), /unknown issue type/);
+});
+
+test('linkIssues takes a link type id and prefers it in the POST body', async () => {
+  const { jira, calls } = epicJira();
+  await jira.linkIssues({ id: '10000', name: 'Blocks' }, 'TEAM-10', 'TEAM-11');
+  const post = calls.find((c) => c.method === 'POST' && c.path === '/rest/api/3/issueLink');
+  assert.deepEqual(post.body.type, { id: '10000' });
+  const links = (await jira.getIssue('TEAM-10', { fields: ['issuelinks'] })).fields.issuelinks;
+  assert.ok(links.some((l) => l.outwardIssue && l.outwardIssue.key === 'TEAM-11'));
+});
+
+test('linkIssues with a name string still posts the name', async () => {
+  const { jira, calls } = epicJira();
+  await jira.linkIssues('Blocks', 'TEAM-10', 'TEAM-11');
+  assert.deepEqual(calls.find((c) => c.path === '/rest/api/3/issueLink').body.type, { name: 'Blocks' });
 });

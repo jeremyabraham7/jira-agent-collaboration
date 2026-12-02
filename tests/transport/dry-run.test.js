@@ -59,3 +59,17 @@ test('dry-run blocks PUT, DELETE and attachments', async () => {
   assert.ok(printed.includes('"acc-1"'));
   assert.ok(printed.some((l) => l.startsWith('DRY RUN DELETE')));
 });
+
+test('dry-run prints remote-link writes and lets the list through', async () => {
+  const { calls, printed, t } = setup();
+  assert.equal(await t.request('GET', '/rest/api/3/issue/TEAM-1/remotelink'), 'real');
+  await t.request('POST', '/rest/api/3/issue/TEAM-1/remotelink', { body: { globalId: 'g', object: { url: 'u', title: 't' } } });
+  await t.request('PUT', '/rest/api/3/issue/TEAM-1/remotelink/5', { body: { object: { url: 'u', title: 't2' } } });
+  await t.request('DELETE', '/rest/api/3/issue/TEAM-1/remotelink/5');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(printed.filter((l) => l.startsWith('DRY RUN')), [
+    'DRY RUN POST /rest/api/3/issue/TEAM-1/remotelink',
+    'DRY RUN PUT /rest/api/3/issue/TEAM-1/remotelink/5',
+    'DRY RUN DELETE /rest/api/3/issue/TEAM-1/remotelink/5',
+  ]);
+});
