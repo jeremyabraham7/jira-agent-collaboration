@@ -1,7 +1,7 @@
 'use strict';
 // Review Focus 4 on the Epic board: under --dry-run no write reaches the
 // transport; reads (GET and the search POSTs) still do. Each ported command adds
-// its entries here (and removes them from dry-run.test.js).
+// its entries here (the old dry-run.test.js went with drift, its last command).
 //
 // An entry is { argv, mutate?, codeHost?, before?, expect? }: `mutate(seed,
 // config)` and `codeHost` go to epicEnv, `before(env)` runs (and may write)
@@ -49,6 +49,14 @@ const statusMode = (seed, config) => {
   config.fields.reviewer = 'customfield_10030';
   seed.createmetaFields.Story.push('customfield_10030');
 };
+// drift --fix: the wait on #57 is over (merged), and TEAM-17 carries an orphan jac.flag mark.
+const pr57Merged = () => fakeHost([cr({ id: 57, title: 'API change', state: 'merged' })]);
+const orphan17 = (seed) => {
+  waitingOn57(seed);
+  const t17 = seed.issues.find((i) => i.key === 'TEAM-17');
+  t17.flagged = false;
+  t17.properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
+};
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -82,6 +90,12 @@ const ENTRIES = [
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'], mutate: statusMode, codeHost: pr41(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\n/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'ux-check', '--hold', 'copy check'], codeHost: pr41(), expect: [PROPERTY_PUT] },
   { argv: ['link', 'TEAM-10', '41', '--notify', 'jo', '--note', 'cents now', '--self-review', 'copy only'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/] },
+  {
+    argv: ['drift', '--fix'],
+    mutate: orphan17,
+    codeHost: pr57Merged(),
+    expect: [/DRY RUN DELETE \/rest\/api\/3\/issue\/TEAM-10\/remotelink\//, PROPERTY_DELETE('TEAM-10'), PROPERTY_DELETE('TEAM-17')],
+  },
   { argv: ['done', 'TEAM-11', '--changes', 'the total is wrong'], mutate: (seed, config) => { statusMode(seed, config); seed.issues.find((i) => i.key === 'TEAM-11').status = 'Verifying'; } },
 ];
 
