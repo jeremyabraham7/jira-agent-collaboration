@@ -149,16 +149,17 @@ else is skipped and reported. The owner is the PR author's person
 (`people.*.github`); an author not in config is skipped and reported.
 
 ### block / unblock
-`jac block <key> --on <key[,key]> [--on-pr <n> [--repo owner/name]]` creates
-Blocks links (any two issues), adds a `Waiting on PR:` line for `--on-pr`, and
-flags the item when it gains its first open blocker (needs `fields.flagged`;
-skipped with a note if absent). The `Waiting on PR:` paragraph is inserted
-after the description's leading metadata lines; the rest of the description
-(images, tables, links, formatting) is left exactly as it was. The wait shows
-in `next`/`focus` until someone removes the line. `jac unblock <key> --from
-<key>` removes the link. The tool sets a flag only on an unflagged item and
-clears only flags it set, recorded in a `Flagged by jac:` comment, so a manual
-flag survives.
+`jac block <key> --on <ref>[,<ref>...] [--reason "<text>"]`: an issue key of
+the project becomes a Blocks link (by link type id); a pull or merge request
+reference (`#12`, `!12`, `example/app#12`, a URL) becomes a remote link with
+globalId `jac-wait:<url>` and relationship `waits on`, titled `PR #12: <title>`.
+`--reason` is required when no ref is an issue key. A change request is checked
+on the code host first, so with the code host unavailable it is refused (issue
+keys still work). The item gets Flagged with one comment, `Flagged by jac:
+<reason or "blocked by <refs>">`, when it is not flagged already. Re-running
+writes nothing. `jac unblock <key> --from <ref>` removes the link or the wait;
+Flagged is cleared, with no comment, only when no open blocker and no wait
+remains. The flag follows the blockers, not who set it; no comment is read.
 
 ### sync-status
 `jac sync-status [--dry-run]` derives each focus's stage from its items

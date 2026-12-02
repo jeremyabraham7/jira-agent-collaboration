@@ -247,21 +247,28 @@ test('done prints comments by others since my last read before closing', async (
   assert.ok(lines.indexOf('done TEAM-12') > header + 2, r.stdout);
 });
 
-test('closing the last blocker clears the jac flag and pings the blocked assignee', async () => {
-  const env = epicEnv({
-    mutate: (seed) => {
-      issue(seed, 'TEAM-17').comments = [{ author: 'acc-alex', body: 'Flagged by jac: blocked by TEAM-13', created: '2026-11-19T10:00:00.000Z' }];
-    },
-  });
+// The flag is derived, not owned (Task 16): it goes when nothing blocks the
+// issue any more, whoever set it, and stays while a wait remains. No comment
+// text is read to decide, and clearing posts no comment (spec section 14).
+test('closing the last blocker clears the flag and pings the blocked assignee', async () => {
+  const env = epicEnv();
   const r = await env.jac(['done', 'TEAM-13', '--note', 'sent the SVGs']);
   assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-17').slice(1), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.', 'Flag cleared by jac']);
+  assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);
   assert.ok(!env.state.issueByKey('TEAM-17').flagged);
   assert.match(r.stdout, /^unblocked: pinged TEAM-17$/m);
 });
 
-test('a flag a person set by hand stays when the blocker closes', async () => {
-  const env = epicEnv();
+test('the flag stays when the blocker closes while a wait remains', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-17').remoteLinks = [{
+        globalId: 'jac-wait:https://github.com/example/app/pull/57',
+        relationship: 'waits on',
+        object: { url: 'https://github.com/example/app/pull/57', title: 'PR #57: API change' },
+      }];
+    },
+  });
   const r = await env.jac(['done', 'TEAM-13']);
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);

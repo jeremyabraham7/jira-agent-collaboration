@@ -79,3 +79,71 @@ test('openBlockers and blocking read a Board, matching the Blocks link by id whe
   const byName = { ...ctx.config, links: { ...ctx.config.links, blocks: { id: null, name: 'Blocks' } } };
   assert.deepEqual(blocking(board.byKey['TEAM-13'], byName).map((l) => l.key), ['TEAM-17']);
 });
+
+test('setFlag comments the caller-supplied reason when it sets, and nothing when it clears', async () => {
+  const { epicEnv, commentTexts, writes } = require('./helpers');
+  const env = epicEnv();
+  const ctx = await createContext(env.deps, {});
+  assert.equal(await setFlag(ctx, 'TEAM-10', true, 'needs the API change'), true);
+  assert.equal(await setFlag(ctx, 'TEAM-10', false), true);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: needs the API change']);
+  assert.deepEqual(writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`), [
+    'PUT /issue/TEAM-10', 'POST /issue/TEAM-10/comment', 'PUT /issue/TEAM-10',
+  ]);
+});
+
+test('waits are remote links with the jac-wait: globalId; other remote links are not waits', async () => {
+  const { epicEnv } = require('./helpers');
+  const { WAIT_PREFIX, waitGlobalId, listWaits, addWait, removeWait } = require('../lib/waits');
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.issues.find((i) => i.key === 'TEAM-10').remoteLinks = [
+        { globalId: 'other:1', relationship: 'mentioned in', object: { url: 'https://example.com/doc', title: 'Doc' } },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  assert.equal(WAIT_PREFIX, 'jac-wait:');
+  assert.equal(waitGlobalId('https://github.com/example/app/pull/57'), 'jac-wait:https://github.com/example/app/pull/57');
+  assert.deepEqual(await listWaits(ctx, 'TEAM-10'), []);
+
+  // A change request from the code host is titled `<label>: <title>`.
+  const { cr } = require('./helpers');
+  const made = await addWait(ctx, 'TEAM-10', cr({ id: 57, title: 'API change' }));
+  assert.equal(made.created, true);
+  // A plain { url, title } is stored as given.
+  await addWait(ctx, 'TEAM-10', { url: 'https://github.com/example/app/pull/58', title: 'example/app#58' });
+  const waits = await listWaits(ctx, 'TEAM-10');
+  assert.deepEqual(waits.map((w) => [w.url, w.title]), [
+    ['https://github.com/example/app/pull/57', 'PR #57: API change'],
+    ['https://github.com/example/app/pull/58', 'example/app#58'],
+  ]);
+  const stored = env.state.issueByKey('TEAM-10').remoteLinks.find((l) => l.globalId === 'jac-wait:https://github.com/example/app/pull/57');
+  assert.equal(stored.relationship, 'waits on');
+
+  await removeWait(ctx, 'TEAM-10', waits[0].id);
+  assert.deepEqual((await listWaits(ctx, 'TEAM-10')).map((w) => w.url), ['https://github.com/example/app/pull/58']);
+  assert.equal(env.state.issueByKey('TEAM-10').remoteLinks.length, 2, 'the other remote link stays');
+});
+
+test('stillBlocked: an open Blocks link or a wait keeps an issue blocked; closed blockers and exceptions do not', async () => {
+  const { epicEnv } = require('./helpers');
+  const { stillBlocked } = require('../lib/deps');
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.issues.find((i) => i.key === 'TEAM-12').remoteLinks = [
+        { globalId: 'jac-wait:https://github.com/example/app/pull/57', relationship: 'waits on', object: { url: 'https://github.com/example/app/pull/57', title: 'PR #57' } },
+      ];
+      seed.issues.find((i) => i.key === 'TEAM-16').links = [{ type: 'Blocks', outward: 'TEAM-10' }];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const board = await ctx.board();
+  assert.equal(await stillBlocked(ctx, board.byKey['TEAM-17'], board), true);
+  assert.equal(await stillBlocked(ctx, board.byKey['TEAM-17'], board, { exceptKey: 'TEAM-13' }), false);
+  assert.equal(await stillBlocked(ctx, board.byKey['TEAM-10'], board), false, 'TEAM-16 is closed');
+  const t12 = board.byKey['TEAM-12'];
+  assert.equal(await stillBlocked(ctx, t12, board), true);
+  const [wait] = await require('../lib/waits').listWaits(ctx, 'TEAM-12');
+  assert.equal(await stillBlocked(ctx, t12, board, { exceptWaitId: wait.id }), false);
+});
