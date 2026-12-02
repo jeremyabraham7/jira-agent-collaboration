@@ -54,3 +54,28 @@ test('setFlag writes the Impediment value and comments; off writes null', async 
   const puts = env.calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/issue/TEAM-15'));
   assert.deepEqual(puts.map((c) => c.body.fields[config.fields.flagged]), [[{ value: 'Impediment' }], null]);
 });
+
+test('openBlockers and blocking read a Board, matching the Blocks link by id when the link carries one', async () => {
+  const { epicEnv } = require('./helpers');
+  const env = epicEnv();
+  const ctx = await createContext(env.deps, {});
+  const board = await ctx.board();
+  assert.deepEqual(openBlockers(board.byKey['TEAM-17'], board, ctx.config).map((l) => l.key), ['TEAM-13']);
+  assert.deepEqual(blocking(board.byKey['TEAM-13'], ctx.config).map((l) => l.key), ['TEAM-17']);
+  assert.deepEqual(openBlockers(board.byKey['TEAM-2'], board, ctx.config).map((l) => l.key), ['TEAM-20']);
+
+  // The board knows TEAM-13 is closed: no longer an open blocker.
+  const closed = { ...board, byKey: { ...board.byKey, 'TEAM-13': { ...board.byKey['TEAM-13'], open: false } } };
+  assert.deepEqual(openBlockers(board.byKey['TEAM-17'], closed, ctx.config), []);
+
+  // By id: a renamed link type still matches; a name match with another id does not.
+  const renamed = { ...ctx.config, links: { ...ctx.config.links, blocks: { id: '10000', name: 'Depends' } } };
+  assert.deepEqual(openBlockers(board.byKey['TEAM-17'], board, renamed).map((l) => l.key), ['TEAM-13']);
+  assert.deepEqual(blocking(board.byKey['TEAM-13'], renamed).map((l) => l.key), ['TEAM-17']);
+  const otherId = { ...ctx.config, links: { ...ctx.config.links, blocks: { id: '10001', name: 'Blocks' } } };
+  assert.deepEqual(openBlockers(board.byKey['TEAM-17'], board, otherId), []);
+  assert.deepEqual(blocking(board.byKey['TEAM-13'], otherId), []);
+  // No id configured: the name decides.
+  const byName = { ...ctx.config, links: { ...ctx.config.links, blocks: { id: null, name: 'Blocks' } } };
+  assert.deepEqual(blocking(board.byKey['TEAM-13'], byName).map((l) => l.key), ['TEAM-17']);
+});

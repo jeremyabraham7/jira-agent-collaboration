@@ -28,3 +28,21 @@ test('assertTopLevelAllowed refuses editing a focus or Epic unless --allow-top-l
   }
   assert.doesNotThrow(() => assertTopLevelAllowed(item, ctxOf()));
 });
+
+test('isTopLevel reads a board issue by type id: an Epic is top level, an item of a focus-named type is not', async () => {
+  const { isTopLevel } = require('../lib/guards');
+  const { epicConfig } = require('./helpers');
+  const config = epicConfig();
+  assert.equal(isTopLevel({ key: 'TEAM-1', typeId: '10001', issueType: 'Epic' }, config), true);
+  assert.equal(isTopLevel({ key: 'TEAM-1', typeId: 10001, issueType: 'Renamed' }, config), true);
+  // Task is in the old default hierarchy.focus names; by id it is an item.
+  assert.equal(isTopLevel({ key: 'TEAM-12', typeId: '10003', issueType: 'Task' }, config), false);
+  assert.equal(isTopLevel({ key: 'TEAM-18', typeId: '10004', issueType: 'Sub-task' }, config), false);
+  // A board Focus carries items; so does an old snapshot focus.
+  assert.equal(isTopLevel({ key: 'TEAM-2', typeId: '10001', items: [] }, config), true);
+  // No types.focus configured: the old name rules still apply, and nothing throws.
+  const old = boardConfig();
+  assert.equal(isTopLevel({ key: 'TEAM-1', typeId: '10001', issueType: 'Epic' }, old), true);
+  assert.equal(isTopLevel({ key: 'TEAM-7', typeId: '10004', issueType: 'Sub-task' }, old), false);
+  assert.equal(isTopLevel({ key: 'TEAM-7', typeId: '10004', issueType: 'Sub-task' }, { ...old, types: undefined }), false);
+});
