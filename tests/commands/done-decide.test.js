@@ -111,6 +111,47 @@ test('done lists every transition it cannot resolve in one refusal', async () =>
   assert.equal(writes(env).length, 0);
 });
 
+// An item off the board (no parent Epic) with an open and a closed sub-task.
+const offBoard = (status = 'In Progress') => (seed) => {
+  const base = { reporter: 'acc-alex', labels: [], created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z' };
+  seed.issues.push(
+    { ...base, key: 'TEAM-40', type: 'Story', summary: 'Loose story', status, assignee: 'acc-sam', ...(status === 'Done' ? { resolution: 'Done' } : {}) },
+    { ...base, key: 'TEAM-41', type: 'Sub-task', parent: 'TEAM-40', summary: 'Wire the form', status: 'To Do', assignee: 'acc-jo' },
+    { ...base, key: 'TEAM-42', type: 'Sub-task', parent: 'TEAM-40', summary: 'Old check', status: 'Done', resolution: 'Done' },
+  );
+};
+
+test('done on an off-board item with an open sub-task is refused, and --force closes the step then the item', async () => {
+  const env = epicEnv({ mutate: offBoard() });
+  const r = await env.jac(['done', 'TEAM-40']);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /TEAM-40 has open steps: TEAM-41 \(Wire the form\)/);
+  assert.doesNotMatch(r.stderr, /TEAM-42/);
+  assert.match(r.stderr, /--force/);
+  assert.equal(writes(env).length, 0);
+
+  const forced = await env.jac(['done', 'TEAM-40', '--force']);
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-41/transitions', 'POST /issue/TEAM-40/transitions']);
+  // Both transitions were read before the first write.
+  const order = env.calls.map((c) => `${c.method} ${c.path.replace('/rest/api/3', '').split('?')[0]}`);
+  const firstWrite = order.indexOf('POST /issue/TEAM-41/transitions');
+  assert.ok(order.indexOf('GET /issue/TEAM-40/transitions') < firstWrite, order.join('\n'));
+  assert.ok(order.indexOf('GET /issue/TEAM-41/transitions') < firstWrite, order.join('\n'));
+  assert.equal(categoryOf(env, 'TEAM-41'), 'done');
+  assert.equal(categoryOf(env, 'TEAM-40'), 'done');
+});
+
+test('done on an already closed off-board item reports its open step', async () => {
+  const env = epicEnv({ mutate: offBoard('Done') });
+  const r = await env.jac(['done', 'TEAM-40']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^TEAM-40 is already closed \(Done\)$/m);
+  assert.match(r.stdout, /^ {2}open step: TEAM-41 Wire the form — Jo Lindqvist$/m);
+  assert.doesNotMatch(r.stdout, /TEAM-42/);
+  assert.equal(writes(env).length, 0);
+});
+
 test('done refuses an Epic and a decision, and --changes on anything but a Verify step', async () => {
   const env = epicEnv();
   const epic = await env.jac(['done', 'TEAM-1']);

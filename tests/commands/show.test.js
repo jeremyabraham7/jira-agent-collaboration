@@ -81,6 +81,39 @@ test('unavailableText and changeRequestText use the code host noun and label', a
   assert.equal(show.unavailableText({}, 'no code host configured'), 'change requests unavailable: no code host configured');
 });
 
+test('findBoardIssue gives an off-board item its sub-tasks as steps; a board hit and a sub-task make no step search', async () => {
+  const sub = (key, extra) => ({ type: 'Sub-task', parent: 'TEAM-40', reporter: 'acc-alex', labels: [], ...extra, key });
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.issues.push(
+        { key: 'TEAM-40', type: 'Story', summary: 'Loose story', status: 'In Progress', reporter: 'acc-alex', assignee: 'acc-sam', labels: [] },
+        sub('TEAM-42', { summary: 'Check copy', status: 'Done', resolution: 'Done', labels: ['jac-verify'] }),
+        sub('TEAM-41', { summary: 'Wire the form', status: 'To Do', assignee: 'acc-jo' }),
+      );
+    },
+  });
+  const { ctx } = await boardOf(env);
+  const searches = () => env.calls.filter((c) => c.path.endsWith('/search/jql')).length;
+
+  let before = searches();
+  const loose = await findBoardIssue(ctx, 'TEAM-40');
+  assert.equal(searches(), before + 1);
+  assert.deepEqual(loose.steps.map((s) => [s.key, s.kind, s.open, s.parentKey]), [
+    ['TEAM-41', 'step', true, 'TEAM-40'],
+    ['TEAM-42', 'verify', false, 'TEAM-40'],
+  ]);
+  assert.equal(loose.steps[0].assignee.displayName, 'Jo Lindqvist');
+
+  before = env.calls.length;
+  await findBoardIssue(ctx, 'TEAM-11');
+  assert.equal(env.calls.length, before, 'a board hit makes no request');
+
+  before = searches();
+  const step = await findBoardIssue(ctx, 'TEAM-41');
+  assert.equal(searches(), before, 'a sub-task gets no step search');
+  assert.equal(step.steps, undefined);
+});
+
 test('findBoardIssue reads the board first and falls back to Jira; findIssue is unchanged', async () => {
   const env = epicEnv({
     mutate: (seed) => {
