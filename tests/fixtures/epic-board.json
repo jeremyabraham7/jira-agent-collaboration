@@ -6,6 +6,7 @@
     "types": "Epic 10001 (level 1), Story 10002, Task 10003, Bug 10005 (level 0), Sub-task 10004 (level -1).",
     "statuses": "To Do 10100 (new), In Progress 10101, In Review 10102, Verifying 10104 (indeterminate), Done 10103 (done), Parked 10199 (indeterminate; not in config).",
     "transitions": "Story/Task/Bug: Start 11 -> In Progress (from To Do, Parked); Request review 21 -> In Review (from In Progress); Verify 24 -> Verifying (from In Progress, In Review); Back to work 23 -> In Progress (from In Review, Verifying); Done 31 -> Done (from every open status; screen requires resolution). Sub-task: Start 11, Done 41 (no screen; resolution set automatically). Epic: Start 11, Done 31. validators: none (tests seed seed.validators[<transition id>]).",
+    "transitionIds": "Transition ids, screens and validators are global in the fake (not per workflow as in real Jira), so Epic Done 31 also requires a resolution.",
     "sprints": "Sprint 7 (id 7) closed, ended 2026-11-20; Sprint 8 (id 8) active, ends 2026-12-04. Field customfield_10020.",
     "versions": "1.4 (id 10200, releaseDate 2026-11-20, unreleased); 1.5 (id 10201, releaseDate 2026-12-10, unreleased).",
     "fields": "Flagged customfield_10021, Start date customfield_10015, Sprint customfield_10020; the catalog also has a Reviewer user picker customfield_10030 that no screen shows and config does not name.",

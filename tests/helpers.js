@@ -2,6 +2,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createFakeJira } = require('../lib/transport/fake');
+const { run } = require('../lib/cli/main');
+const { adfToText } = require('../lib/adf');
+const { emptyChangeRequest, keysOf, refTools } = require('../lib/codehost/core');
+const { createFakeCodeHost } = require('../lib/codehost/fake');
 
 // A pair of writable streams that record what was written.
 function capture() {
@@ -127,7 +132,6 @@ function boardEnv({ branch = null, env = {}, mutate } = {}) {
 // by sam-o, then `overrides`; `url` and `keys` (project key TEAM) are computed
 // when not given, because the code-host fake does not derive keys.
 function cr(overrides = {}) {
-  const { emptyChangeRequest, keysOf, refTools } = require('./../lib/codehost/core');
   const made = {
     ...emptyChangeRequest(),
     provider: 'github', host: 'github.com', project: 'example/app', state: 'open',
@@ -141,7 +145,6 @@ function cr(overrides = {}) {
 
 // The code-host fake for example/app with me = alex-r.
 function fakeHost(changeRequests = [], options = {}) {
-  const { createFakeCodeHost } = require('./../lib/codehost/fake');
   return createFakeCodeHost({ project: 'example/app', me: { login: 'alex-r' }, changeRequests, ...options });
 }
 
@@ -151,8 +154,6 @@ function fakeHost(changeRequests = [], options = {}) {
 // `remote` (null makes either fail), and deps.codeHost = `codeHost` or an empty
 // fakeHost. `jac(argv)` runs one command with fresh output streams.
 function epicEnv({ branch = null, remote = 'git@github.com:example/app.git', env = {}, mutate, codeHost } = {}) {
-  const { createFakeJira } = require('./../lib/transport/fake');
-  const { run } = require('./../lib/cli/main');
   const seed = loadFixture('epic-board');
   const config = JSON.parse(JSON.stringify(EPIC_CONFIG));
   if (mutate) mutate(seed, config);
@@ -200,14 +201,8 @@ function failOnce(env, match) {
 const isWrite = (c) => c.method !== 'GET' && !c.path.endsWith('/search/jql');
 // Every request the fake received that changes something (searches are reads).
 const writes = (env) => env.calls.filter(isWrite);
-const commentTexts = (env, key) => {
-  const { adfToText } = require('./../lib/adf');
-  return env.state.issueByKey(key).comments.map((c) => adfToText(c.body));
-};
-const descriptionText = (env, key) => {
-  const { adfToText } = require('./../lib/adf');
-  return adfToText(env.state.issueByKey(key).description);
-};
+const commentTexts = (env, key) => env.state.issueByKey(key).comments.map((c) => adfToText(c.body));
+const descriptionText = (env, key) => adfToText(env.state.issueByKey(key).description);
 
 // A stored fake record as a plain copy: account ids for people, the type by
 // name, `start` from the start-date field, fixVersions as { id, name }.
