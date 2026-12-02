@@ -20,6 +20,12 @@ const withUpdates = (seed) => {
     { author: 'acc-alex', body: 'Updates (Alex Rivera)\n\n- 2026-11-20: Form wired', created: '2026-11-20T10:00:00.000Z' },
   ];
 };
+// done TEAM-13 unblocks TEAM-17, whose flag jac set: the ping and the flag clear stay dry too.
+const flaggedByJac = (seed) => {
+  seed.issues.find((i) => i.key === 'TEAM-17').comments = [
+    { author: 'acc-alex', body: 'Flagged by jac: blocked by TEAM-13', created: '2026-11-19T10:00:00.000Z' },
+  ];
+};
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -34,6 +40,13 @@ const ENTRIES = [
   { argv: ['note', 'TEAM-2', '--text', 'first update'] },
   { argv: ['attach', 'TEAM-10', file, '--summary', 'what I found'] },
   { argv: ['release', '1.5', 'TEAM-10', 'TEAM-13'] },
+  { argv: ['done', 'TEAM-12', '--note', 'merged'] },
+  { argv: ['done', 'TEAM-10', '--force'] },
+  { argv: ['done', 'TEAM-13'], mutate: flaggedByJac },
+  { argv: ['done', 'TEAM-18', '--note', 'checked'] },
+  { argv: ['done', 'TEAM-18', '--changes', 'rename the field'] },
+  { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Use the hosted checkout'] },
+  { argv: ['decide', 'TEAM-20', '--by', 'alex', '--answer', 'Not needed', '--wont-do'] },
 ];
 
 for (const entry of ENTRIES) {

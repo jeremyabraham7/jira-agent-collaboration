@@ -10,10 +10,7 @@ const { fakeGh } = require('../commands/pr-helpers');
 const READ_POSTS = new Set(['/rest/api/3/search/jql', '/rest/api/3/search/approximate-count']);
 
 const COMMANDS = [
-  ['done', 'TEAM-15', '--note', 'merged'],
-  ['done', 'TEAM-12', '--note', 'looks good', '--approved'],
   ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--hand-to', 'jo'],
-  ['decide', 'TEAM-7', '--by', 'alex', '--answer', 'Use the hosted checkout'],
   ['drift', '--fix'],
   ['sync-status'],
   ['block', 'TEAM-9', '--on', 'TEAM-10'],
