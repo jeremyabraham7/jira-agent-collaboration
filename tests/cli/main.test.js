@@ -120,26 +120,44 @@ test('a command whose module is not built yet reports it and exits 1', async () 
   assert.match(io.text().stderr, /not implemented/);
 });
 
-test('createContext sends requests to config.baseUrl, else the credentials baseUrl, else the site', async () => {
+test('createContext takes the request base only from JIRA_BASE_URL or the credentials file', async () => {
   const { createContext } = require('../../lib/cli/context');
+  const { ConfigError } = require('../../lib/errors');
   const fs = require('node:fs');
   const path = require('node:path');
-  const { tmpDir, EPIC_CONFIG, capture } = require('../helpers');
+  const { tmpDir, EPIC_CONFIG } = require('../helpers');
   const urls = [];
   const fetch = async (url) => { urls.push(url); return new Response(JSON.stringify({ accountId: 'acc-alex', displayName: 'Alex Rivera' }), { status: 200 }); };
-  const attempt = async (config, extraEnv) => {
+  const ENV = { JIRA_SITE: 'fake.atlassian.net', JIRA_EMAIL: 'a@example.com', JIRA_API_TOKEN: 't' };
+  const attempt = async ({ config = EPIC_CONFIG, env = ENV, file } = {}) => {
     const cwd = tmpDir('jac-repo-');
     fs.writeFileSync(path.join(cwd, '.jira-agent.json'), JSON.stringify(config));
+    const home = tmpDir('jac-home-');
+    if (file) {
+      fs.mkdirSync(path.join(home, '.config', 'jira-agent'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.config', 'jira-agent', 'credentials.json'), JSON.stringify({ site: 'fake.atlassian.net', email: 'a@example.com', token: 't', ...file }), { mode: 0o600 });
+    }
     const io = capture();
     urls.length = 0;
     await createContext({
-      env: { JIRA_SITE: 'fake.atlassian.net', JIRA_EMAIL: 'a@example.com', JIRA_API_TOKEN: 't', ...extraEnv },
-      cwd, stdout: io.stdout, stderr: io.stderr, fetch, home: tmpDir('jac-home-'),
+      env, cwd, stdout: io.stdout, stderr: io.stderr, fetch, home,
       exec: (c, a, o, cb) => cb(new Error('no git')),
     });
     return urls[0];
   };
-  assert.equal(await attempt(EPIC_CONFIG, {}), 'https://fake.atlassian.net/rest/api/3/myself');
-  assert.equal(await attempt(EPIC_CONFIG, { JIRA_BASE_URL: 'https://api.atlassian.com/ex/jira/abc' }), 'https://api.atlassian.com/ex/jira/abc/rest/api/3/myself');
-  assert.equal(await attempt({ ...EPIC_CONFIG, baseUrl: 'https://api.atlassian.com/ex/jira/cfg/' }, { JIRA_BASE_URL: 'https://api.atlassian.com/ex/jira/abc' }), 'https://api.atlassian.com/ex/jira/cfg/rest/api/3/myself');
+  const gw = 'https://api.atlassian.com/ex/jira/abc';
+  assert.equal(await attempt(), 'https://fake.atlassian.net/rest/api/3/myself');
+  assert.equal(await attempt({ env: { ...ENV, JIRA_BASE_URL: `${gw}/` } }), `${gw}/rest/api/3/myself`);
+  assert.equal(await attempt({ env: { ...ENV, JIRA_BASE_URL: 'https://fake.atlassian.net' } }), 'https://fake.atlassian.net/rest/api/3/myself');
+  assert.equal(await attempt({ env: {}, file: { baseUrl: `${gw}-file` } }), `${gw}-file/rest/api/3/myself`);
+  assert.equal(await attempt({ file: { baseUrl: `${gw}-file` }, env: { ...ENV, JIRA_BASE_URL: gw } }), `${gw}/rest/api/3/myself`, 'env beats the credentials file');
+
+  for (const bad of ['http://fake.atlassian.net', 'https://evil.example.com', 'fake.atlassian.net']) {
+    urls.length = 0;
+    await assert.rejects(() => attempt({ env: { ...ENV, JIRA_BASE_URL: bad } }), ConfigError);
+    assert.equal(urls.length, 0, `${bad}: no request was made`);
+  }
+  urls.length = 0;
+  await assert.rejects(() => attempt({ config: { ...EPIC_CONFIG, baseUrl: gw } }), (e) => e instanceof ConfigError && /baseUrl/.test(e.message));
+  assert.equal(urls.length, 0, 'a repo config baseUrl makes no request');
 });

@@ -52,7 +52,7 @@ test('v2 defaults are present and old keys still load', () => {
   assert.equal(c.initiatives.Launch.epic, 'TEAM-1');
   assert.equal(c.dating.mode, 'dates'); assert.equal(c.labels.need, 'jac-need');
   assert.deepEqual(c.links.blocks, { id: null, name: 'Blocks' });
-  assert.equal(c.baseUrl, null);
+  assert.equal('baseUrl' in c, false);
   assert.deepEqual(c.types, { focus: null, work: [], task: null, decision: null, step: null });
   assert.deepEqual(c.statuses, {});
   assert.deepEqual(c.actions.work, { start: null, 'submit-review': null, 'submit-verify': null, 'request-changes': null, close: null });
@@ -144,4 +144,9 @@ test('normalizeConfig does not share state between calls', () => {
   const a = normalizeConfig(RAW);
   a.holidays.push('2026-12-25');
   assert.deepEqual(normalizeConfig(RAW).holidays, []);
+});
+
+test('a baseUrl in the repo config is rejected without echoing its value', () => {
+  assert.throws(() => normalizeConfig({ baseUrl: 'https://evil.example.com' }),
+    (e) => e instanceof ConfigError && /baseUrl/.test(e.message) && /JIRA_BASE_URL/.test(e.hint) && !/evil/.test(e.message + e.hint));
 });
