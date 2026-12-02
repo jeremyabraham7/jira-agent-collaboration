@@ -94,6 +94,9 @@ to stderr. `--sizes` reads GitLab line counts (one call per merge request).
 When the code host cannot be read, one line replaces its groups; when only
 some projects cannot, the line names them and the rest still print. Full text: Task 26.
 
+### opening
+`jac opening [--days <n>] [--json]`: Epics not yet started whose start date falls within n working days (default 10), each with what blocks its start. Full text: Task 26.
+
 ## Write commands
 
 ### add
