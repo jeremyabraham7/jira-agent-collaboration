@@ -1,128 +1,247 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { run } = require('../../lib/cli/main');
-const { boardEnv } = require('../helpers');
+const { epicEnv, cr, fakeHost } = require('../helpers');
 
-async function jac(argv, opts) {
-  const env = boardEnv(opts);
-  const code = await run(argv, env.deps);
-  return { code, env, ...env.io.text() };
-}
+const issue = (seed, key) => seed.issues.find((i) => i.key === key);
 
-test('focus prints items in kind order with blockers and summaries', async () => {
-  const { code, stdout, stderr } = await jac(['focus', 'TEAM-3']);
+// TEAM-1 on the Epic fixture in dates mode, today 2026-11-23.
+const TEAM_1 = [
+  'TEAM-1 Checkout redesign — In Progress (Launch)',
+  'Start: none · Due: 2026-12-04',
+  '',
+  'Decisions',
+  '  TEAM-14 Decision Pick the payment provider — Alex Rivera · due 2026-11-26',
+  '',
+  'Needs',
+  '  TEAM-13 Need Logo files — Sam Okafor · late: due 2026-11-20',
+  '',
+  'Work',
+  '  TEAM-11 Work Address autocomplete — Sam Okafor · waiting on Jo Lindqvist',
+  '      TEAM-18 Verify Verify address autocomplete — Jo Lindqvist · due 2026-11-24',
+  '  TEAM-10 Work Build the payment form — Sam Okafor · undated',
+  '      TEAM-19 Step Add field validation — Sam Okafor',
+  '  TEAM-12 Work Tax rounding — Sam Okafor · undated · release 1.4',
+  '  TEAM-17 Work Brand the receipt page — Sam Okafor · undated · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor',
+  '  TEAM-15 Work Coupon field overflows on small screens — unassigned · backlog',
+  '  1 done',
+  '',
+].join('\n');
+
+test('focus groups by kind and indents steps under their item', async () => {
+  const env = epicEnv();
+  const { code, stdout, stderr } = await env.jac(['focus', 'TEAM-1']);
   assert.equal(code, 0, stderr);
-  const lines = stdout.split('\n');
-  assert.equal(lines[0], 'TEAM-3 Checkout redesign — In Progress (Launch)');
-  assert.equal(lines[1], 'Due: 2026-12-04');
-
-  const itemKeys = lines.filter((l) => /^ {2}TEAM-\d+ \[/.test(l)).map((l) => l.trim().split(' ')[0]);
-  // Decide / Work through / Waiting on by due (7: 11-26, 8: 11-27, 9: 11-30), then Need (10, 16),
-  // Review (12), Dev (11 before 15 by key), Deploy (13), Other (14). TEAM-17 is done: omitted.
-  assert.deepEqual(itemKeys, ['TEAM-7', 'TEAM-8', 'TEAM-9', 'TEAM-10', 'TEAM-16', 'TEAM-12', 'TEAM-11', 'TEAM-15', 'TEAM-13', 'TEAM-14']);
-  assert.ok(!stdout.includes('TEAM-17'));
-
-  assert.ok(stdout.includes('  TEAM-7 [decide] Which payment providers at launch — Alex Rivera · due 2026-11-26 · With: sam, Pat Quinn\n'));
-  assert.ok(stdout.includes('      Pick the providers we support first.\n'), 'first body line, metadata skipped');
-  assert.ok(stdout.includes('  TEAM-15 [dev] Wire up the payment webhook — Sam Okafor · due 2026-11-28 · ⛔ TEAM-16 To Do, Sam Okafor\n'));
-  assert.ok(stdout.includes('  TEAM-14 [other] Update the FAQ — unassigned · due none\n'));
-  assert.ok(stdout.includes('  TEAM-16 [need] API credentials from vendor — Sam Okafor · due none\n'));
-  assert.ok(stdout.includes('  TEAM-11 [dev] Build checkout form — Sam Okafor · due 2026-11-30\n'), 'a relates link is not a blocker');
-
-  // Updates merged by date, then the last 5 other comments.
-  const updates = lines.slice(lines.indexOf('Updates') + 1, lines.indexOf('Updates') + 4);
-  assert.deepEqual(updates, [
-    '  2026-11-20 Alex Rivera: Form wired to the sandbox',
-    '  2026-11-21 Sam Okafor: Webhook blocked on credentials',
-    '  2026-11-22 Alex Rivera: Tax rounding bug found',
-  ]);
-  const recent = lines.slice(lines.indexOf('Recent comments') + 1).filter(Boolean);
-  assert.deepEqual(recent, [
-    '  2026-11-18 Sam Okafor: Pricing options are in the shared doc.',
-    '  2026-11-19 Pat Quinn: Vendor confirmed the sandbox is ready for testing.',
-    '  2026-11-22 Alex Rivera: Can we ship the form behind a flag first?',
-  ]);
+  assert.match(stdout, /Decisions\n\s+TEAM-14 /);
+  assert.match(stdout, /TEAM-11 .*waiting on Jo Lindqvist\n\s+TEAM-18 Verify/);
+  assert.doesNotMatch(stdout, /Dev:|Need:|Decide:/);
+  // Work by stage: in review first, then developing (by key), then backlog; done is a count.
+  assert.equal(stdout, TEAM_1);
 });
 
-test('focus shows one ⛔ per open blocker and per Waiting on PR line', async () => {
-  const { code, stdout, stderr } = await jac(['focus', 'TEAM-3'], {
-    mutate: (seed) => {
-      seed.issues.find((i) => i.key === 'TEAM-15').links.push({ type: 'Blocks', inward: 'TEAM-10' });
-      seed.issues.find((i) => i.key === 'TEAM-13').description = 'Waiting on PR: https://github.com/example/app/pull/57';
-    },
-  });
+test('focuses prints one line per Epic with late and waiting counts', async () => {
+  const env = epicEnv();
+  const { code, stdout, stderr } = await env.jac(['focuses']);
   assert.equal(code, 0, stderr);
-  assert.match(stdout, /TEAM-15 \[dev\] .*⛔ TEAM-16 To Do, Sam Okafor · ⛔ TEAM-10 /);
-  assert.match(stdout, /TEAM-13 \[deploy\] .* · ⛔ PR #57\n/);
-});
-
-test('focus resolves a fuzzy name, honors --initiative and the branch, and prints --json', async () => {
-  const fuzzy = await jac(['focus', 'checkout']);
-  assert.match(fuzzy.stdout, /^TEAM-3 Checkout redesign/);
-
-  // "ing" matches TEAM-4, 5 and 6 across initiatives; the branch narrows it.
-  const unscoped = await jac(['focus', 'ing']);
-  assert.equal(unscoped.code, 1);
-  assert.match(unscoped.stderr, /ambiguous/i);
-  const byLaunch = await jac(['focus', 'ing'], { branch: 'feat/launch-x' });
-  assert.equal(byLaunch.code, 0, byLaunch.stderr);
-  assert.match(byLaunch.stdout, /^TEAM-4 Onboarding emails/);
-  const byPlatform = await jac(['focus', 'ing'], { branch: 'feat/platform/x' });
-  assert.equal(byPlatform.code, 1);
-  assert.match(byPlatform.stderr, /ambiguous/i);
-  assert.match(byPlatform.stderr, /TEAM-5/);
-  assert.match(byPlatform.stderr, /TEAM-6/);
-  assert.doesNotMatch(byPlatform.stderr, /TEAM-4/, 'only the branch initiative is listed');
-
-  const scoped = await jac(['focus', 'ind', '--initiative', 'Platform']);
-  assert.match(scoped.stdout, /^TEAM-5 Search indexing — In Review \(Platform\)/);
-
-  const missing = await jac(['focus']);
-  assert.equal(missing.code, 1);
-  assert.match(missing.stderr, /usage: jac focus <focus>/i);
-
-  const json = await jac(['focus', 'TEAM-5', '--json']);
-  const parsed = JSON.parse(json.stdout);
-  assert.equal(parsed.focus.key, 'TEAM-5');
-  assert.deepEqual(parsed.items.map((i) => i.key), ['TEAM-21', 'TEAM-22', 'TEAM-23']);
-  assert.equal(parsed.comments.length, 1);
-});
-
-test('focus on a focus with no open items and no comments', async () => {
-  const { stdout } = await jac(['focus', 'TEAM-4'], { mutate: (seed) => { for (const i of seed.issues) if (i.parent === 'TEAM-4') i.status = 'Done'; } });
-  assert.match(stdout, /No open items\./);
-  assert.doesNotMatch(stdout, /Updates|Recent comments/);
-});
-
-test('focuses lists one line per focus with open counts', async () => {
-  const all = await jac(['focuses']);
-  assert.equal(all.code, 0, all.stderr);
-  assert.equal(all.stdout, [
-    'TEAM-3 developing Checkout redesign — 10 open, Alex Rivera',
-    'TEAM-4 backlog Onboarding emails — 3 open, Sam Okafor',
-    'TEAM-5 in-review Search indexing — 3 open, Sam Okafor',
-    'TEAM-6 testing Audit logging — 2 open, Alex Rivera',
+  assert.match(stdout, /TEAM-1 .*1 late.*1 waiting/);
+  assert.equal(stdout, [
+    'TEAM-1 Checkout redesign — developing · 7 open · 1 late · 1 waiting · start none · due 2026-12-04',
+    'TEAM-2 Onboarding emails — backlog · 2 open · 0 late · 0 waiting · start 2026-11-27 · due none',
+    'TEAM-3 Search indexing — backlog · 1 open · 0 late · 0 waiting · start 2026-12-20 · due none',
     '',
   ].join('\n'));
 
-  const one = await jac(['focuses', '--initiative', 'platform']);
-  assert.equal(one.stdout.trim().split('\n').length, 2);
-  assert.match(one.stdout, /^TEAM-5 /);
-
-  const bad = await jac(['focuses', '--initiative', 'nope']);
+  const one = await env.jac(['focuses', '--initiative', 'platform']);
+  assert.equal(one.stdout, 'TEAM-3 Search indexing — backlog · 1 open · 0 late · 0 waiting · start 2026-12-20 · due none\n');
+  const bad = await env.jac(['focuses', '--initiative', 'nope']);
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /unknown initiative "nope"/);
 });
 
-test('focuses shows an unassigned focus and an unmapped stage', async () => {
-  const { stdout } = await jac(['focuses'], {
+test('focuses --json prints the board focuses with their counts', async () => {
+  const env = epicEnv();
+  const data = JSON.parse((await env.jac(['focuses', '--json'])).stdout);
+  assert.deepEqual(data.map((f) => [f.key, f.stage, f.initiative, f.openItems, f.late, f.waiting]), [
+    ['TEAM-1', 'developing', 'Launch', 7, 1, 1],
+    ['TEAM-2', 'backlog', 'Launch', 2, 0, 0],
+    ['TEAM-3', 'backlog', 'Platform', 1, 0, 0],
+  ]);
+  assert.equal(data[0].due, '2026-12-04');
+  assert.equal(data[0].items, undefined, 'items are counted, not listed');
+});
+
+test('focus on an item key says what it is', async () => {
+  const env = epicEnv();
+  const item = await env.jac(['focus', 'TEAM-10']);
+  assert.equal(item.code, 1);
+  assert.match(item.stderr, /TEAM-10 is an item under TEAM-1/);
+  assert.equal(item.stdout, '');
+  const step = await env.jac(['focus', 'TEAM-18']);
+  assert.equal(step.code, 1);
+  assert.match(step.stderr, /TEAM-18 is a step under TEAM-11/);
+});
+
+test('focus resolves a name, honors --initiative and the branch, and needs a token', async () => {
+  const env = epicEnv();
+  assert.match((await env.jac(['focus', 'checkout'])).stdout, /^TEAM-1 Checkout redesign/);
+
+  // "in" is in "Onboarding" (TEAM-2) and "indexing" (TEAM-3); the Platform branch narrows it.
+  const ambiguous = await env.jac(['focus', 'in']);
+  assert.equal(ambiguous.code, 1);
+  assert.match(ambiguous.stderr, /ambiguous/);
+  const byBranch = epicEnv({ branch: 'feat/platform/index' });
+  assert.match((await byBranch.jac(['focus', 'in'])).stdout, /^TEAM-3 Search indexing — To Do \(Platform\)/);
+  assert.match((await env.jac(['focus', 'in', '--initiative', 'Platform'])).stdout, /^TEAM-3 /);
+
+  const missing = await env.jac(['focus']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /usage: jac focus <focus>/);
+});
+
+test('focus --json emits kind, stage, sprints and releases', async () => {
+  const env = epicEnv();
+  const { code, stdout } = await env.jac(['focus', 'TEAM-1', '--json']);
+  assert.equal(code, 0);
+  const data = JSON.parse(stdout);
+  assert.equal(data.focus.key, 'TEAM-1');
+  assert.equal(data.focus.stage, 'developing');
+  assert.equal(data.focus.items, undefined);
+  assert.deepEqual(data.items.map((i) => i.key), ['TEAM-10', 'TEAM-11', 'TEAM-12', 'TEAM-13', 'TEAM-14', 'TEAM-15', 'TEAM-16', 'TEAM-17']);
+  const byKey = Object.fromEntries(data.items.map((i) => [i.key, i]));
+  assert.equal(byKey['TEAM-12'].kind, 'work');
+  assert.equal(byKey['TEAM-12'].stage, 'developing');
+  assert.deepEqual(byKey['TEAM-12'].sprints.map((s) => [s.id, s.name, s.state]), [[7, 'Sprint 7', 'closed']]);
+  assert.deepEqual(byKey['TEAM-12'].releases.map((r) => [r.name, r.released]), [['1.4', false]]);
+  assert.equal(byKey['TEAM-13'].kind, 'need');
+  assert.deepEqual(byKey['TEAM-13'].standing, { state: 'late', waitingOn: [], reason: 'due 2026-11-20' });
+  assert.equal(byKey['TEAM-14'].kind, 'decision');
+  assert.equal(byKey['TEAM-11'].stage, 'in-review');
+  assert.equal(byKey['TEAM-11'].standing.state, 'waiting');
+  assert.deepEqual(byKey['TEAM-11'].standing.waitingOn, [{ accountId: 'acc-jo', displayName: 'Jo Lindqvist' }]);
+  assert.equal(byKey['TEAM-11'].steps[0].key, 'TEAM-18');
+  assert.equal(byKey['TEAM-11'].steps[0].kind, 'verify');
+  assert.equal(byKey['TEAM-11'].steps[0].standing.state, 'on-track');
+  assert.deepEqual(data.changeRequests, []);
+  assert.equal(data.codeHostUnavailable, null);
+  assert.deepEqual(data.updates, []);
+  assert.deepEqual(data.comments, []);
+});
+
+test('focus prints the Epic links, updates and recent comments', async () => {
+  const env = epicEnv({
     mutate: (seed) => {
-      delete seed.issues.find((i) => i.key === 'TEAM-4').assignee;
-      seed.statuses.push({ id: '10105', name: 'Parked', statusCategory: 'new' });
-      seed.workflows.Task['To Do'].push({ id: '99', name: 'Park', to: 'Parked' });
-      seed.issues.find((i) => i.key === 'TEAM-4').status = 'Parked';
+      issue(seed, 'TEAM-2').comments = [
+        { author: 'acc-alex', body: 'Updates (Alex Rivera)\n- 2026-11-20: Vendor shortlist done\n- 2026-11-22: Templates drafted', created: '2026-11-22T09:00:00.000Z' },
+        { author: 'acc-pat', body: 'The vendor   sent\na quote.', created: '2026-11-21T09:00:00.000Z' },
+        { author: 'acc-sam', body: 'x'.repeat(300), created: '2026-11-22T10:00:00.000Z' },
+      ];
     },
   });
-  assert.match(stdout, /^TEAM-4 unmapped Onboarding emails — 3 open, unassigned$/m);
+  const { code, stdout, stderr } = await env.jac(['focus', 'TEAM-2']);
+  assert.equal(code, 0, stderr);
+  assert.equal(stdout, [
+    'TEAM-2 Onboarding emails — To Do (Launch)',
+    'Start: 2026-11-27 · Due: none',
+    '',
+    'Decisions',
+    '  TEAM-20 Decision Choose the email vendor — Alex Rivera · due 2026-11-25',
+    '',
+    'Work',
+    '  TEAM-21 Work Welcome email — Pat Quinn · undated',
+    '',
+    'Links',
+    '  is blocked by TEAM-20 Choose the email vendor (To Do)',
+    '',
+    'Updates',
+    '  2026-11-20 Alex Rivera: Vendor shortlist done',
+    '  2026-11-22 Alex Rivera: Templates drafted',
+    '',
+    'Recent comments',
+    '  2026-11-21 Pat Quinn: The vendor sent a quote.',
+    `  2026-11-22 Sam Okafor: ${'x'.repeat(200)}`,
+    '',
+  ].join('\n'));
+});
+
+test('focus lists change requests on the focus and waits on their requested reviewers', async () => {
+  const host = fakeHost([
+    cr({ id: 12, title: 'TEAM-11 Address autocomplete', sourceBranch: 'feat/TEAM-11', reviewers: [{ login: 'alex-r', state: 'requested' }] }),
+    cr({ id: 13, title: 'TEAM-22 Index rebuild job', sourceBranch: 'feat/TEAM-22', draft: true }),
+  ]);
+  const env = epicEnv({ codeHost: host, mutate: (seed) => { issue(seed, 'TEAM-18').status = 'Done'; } });
+  const { code, stdout, stderr } = await env.jac(['focus', 'TEAM-1']);
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /\n {2}TEAM-11 Work Address autocomplete — Sam Okafor · waiting on Alex Rivera\n/);
+  assert.match(stdout, /\nPull requests\n {2}PR #12 TEAM-11 Address autocomplete — open\n$/);
+  assert.doesNotMatch(stdout, /PR #13/, 'a change request on another focus');
+
+  const other = await env.jac(['focus', 'TEAM-3']);
+  assert.match(other.stdout, /\nPull requests\n {2}PR #13 TEAM-22 Index rebuild job — open · draft\n$/);
+});
+
+test('an unavailable code host prints one line and every Jira section', async () => {
+  for (const [host, line] of [
+    [fakeHost([], { unavailable: 'gh is not installed' }), 'pull requests unavailable: gh is not installed'],
+    [fakeHost([], { hang: true }), 'pull requests unavailable: gh timed out'],
+  ]) {
+    const env = epicEnv({ codeHost: host });
+    const { code, stdout, stderr } = await env.jac(['focus', 'TEAM-1']);
+    assert.equal(code, 0, stderr);
+    assert.equal(stdout, `${TEAM_1}\n${line}\n`);
+    const json = JSON.parse((await env.jac(['focus', 'TEAM-1', '--json'])).stdout);
+    assert.equal(json.codeHostUnavailable, line.replace('pull requests unavailable: ', ''));
+    assert.deepEqual(json.changeRequests, []);
+  }
+
+  // No provider configured and a remote on an unknown host: the unconfigured
+  // code host has no urlFor/label, and focus never asks for them.
+  const env = epicEnv({ remote: 'git@code.example.com:example/app.git', mutate: (seed, config) => { delete config.codeHost.provider; } });
+  delete env.deps.codeHost;
+  const { code, stdout, stderr } = await env.jac(['focus', 'TEAM-1']);
+  assert.equal(code, 0, stderr);
+  assert.ok(stdout.startsWith(TEAM_1));
+  assert.match(stdout, /\nchange requests unavailable: no code host configured \(set codeHost.provider in .jira-agent.json\)\n$/);
+});
+
+test('read commands render issues the config does not know', async () => {
+  // Unmapped status (Parked), an unlisted type (a Spike), an assignee outside
+  // people (Pat Quinn) and sprint mode with no sprint field configured.
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      seed.issueTypes.push({ id: '10777', name: 'Spike', subtask: false, hierarchyLevel: 0 });
+      seed.issues.push({
+        key: 'TEAM-30', type: 'Spike', summary: 'Try a new index', status: 'Parked', parent: 'TEAM-3',
+        reporter: 'acc-alex', assignee: 'acc-pat', labels: [], duedate: '2026-11-21',
+        comments: [{ author: 'acc-pat', body: 'Spike notes are up.', created: '2026-11-22T08:00:00.000Z' }],
+      });
+      delete config.fields.sprint;
+      config.dating = { mode: 'sprint' };
+    },
+  });
+  const focus = await env.jac(['focus', 'TEAM-3']);
+  assert.equal(focus.code, 0, focus.stderr);
+  assert.equal(focus.stdout, [
+    'TEAM-3 Search indexing — To Do (Platform)',
+    'Start: 2026-12-20 · Due: none',
+    '',
+    'Work',
+    '  TEAM-22 Work Index rebuild job — Sam Okafor',
+    '',
+    'Other',
+    '  TEAM-30 Other Try a new index — Pat Quinn · late: due 2026-11-21',
+    '',
+  ].join('\n'));
+  const json = JSON.parse((await env.jac(['focus', 'TEAM-3', '--json'])).stdout);
+  assert.deepEqual(json.items.map((i) => [i.key, i.kind, i.stage, i.status, i.sprints]), [
+    ['TEAM-22', 'work', 'developing', 'Parked', []],
+    ['TEAM-30', 'other', 'developing', 'Parked', []],
+  ]);
+
+  const focuses = await env.jac(['focuses']);
+  assert.equal(focuses.code, 0, focuses.stderr);
+  assert.match(focuses.stdout, /^TEAM-3 Search indexing — backlog · 2 open · 1 late · 0 waiting/m);
+
+  const loops = await env.jac(['open-loops']);
+  assert.equal(loops.code, 0, loops.stderr);
+  assert.equal(loops.stdout, 'TEAM-30 2026-11-22 08:00 UTC Pat Quinn: Spike notes are up.\n');
 });

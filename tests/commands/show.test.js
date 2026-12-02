@@ -1,0 +1,111 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const show = require('../../lib/commands/show');
+const render = require('../../lib/commands/render');
+const { findBoardIssue, findIssue } = require('../../lib/commands/lookup');
+const { createContext } = require('../../lib/cli/context');
+const { epicEnv, epicConfig, cr, fakeHost } = require('../helpers');
+
+const config = epicConfig();
+const TODAY = '2026-11-23';
+
+async function boardOf(env) {
+  const ctx = await createContext(env.deps, {});
+  return { ctx, board: await ctx.board() };
+}
+
+test('oneLine, dateOf and timeOf are defined once; render re-exports them', () => {
+  assert.equal(show.oneLine('  a\n b\t c '), 'a b c');
+  assert.equal(show.oneLine(null), '');
+  assert.equal(show.dateOf('2026-11-22T23:30:00.000-0200'), '2026-11-23');
+  assert.equal(show.dateOf('2026-11-22'), '2026-11-22');
+  assert.equal(show.dateOf(undefined), '');
+  assert.equal(show.timeOf('2026-11-22T10:00:00.000+0000'), Date.parse('2026-11-22T10:00:00.000Z'));
+  assert.equal(show.timeOf('nonsense'), 0);
+  for (const name of ['oneLine', 'dateOf', 'timeOf', 'blockerText']) assert.equal(render[name], show[name], name);
+});
+
+test('standingText phrases each standing', () => {
+  const s = (state, reason, waitingOn = []) => show.standingText({ state, reason, waitingOn }, config);
+  assert.equal(s('late', 'due 2026-11-20'), 'late: due 2026-11-20');
+  assert.equal(s('late', 'sprint Sprint 7 ended 2026-11-20'), 'late: sprint Sprint 7 ended 2026-11-20');
+  assert.equal(s('waiting', 'verifying', [{ accountId: 'acc-jo', displayName: 'Jo L.' }]), 'waiting on Jo Lindqvist');
+  assert.equal(s('waiting', 'in review', [{ accountId: 'acc-pat', displayName: 'Pat Quinn' }, { login: 'outside-dev' }]), 'waiting on Pat Quinn, outside-dev');
+  assert.equal(s('waiting', 'in review'), 'waiting: in review');
+  assert.equal(s('undated', 'no due date'), 'undated');
+  assert.equal(s('backlog', 'later'), 'backlog');
+  assert.equal(s('backlog', 'in no sprint'), 'backlog');
+  assert.equal(s('on-track', 'due 2026-11-30'), '');
+  assert.equal(s('closed', 'closed'), '');
+});
+
+test('issueLine shows kind, assignee, standing, release, flag and blockers', async () => {
+  const { board } = await boardOf(epicEnv());
+  const line = (key, changeRequests) => show.issueLine(board.byKey[key], { board, config, today: TODAY, changeRequests });
+  assert.equal(line('TEAM-17'), 'TEAM-17 Work Brand the receipt page — Sam Okafor · undated · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor');
+  assert.equal(line('TEAM-12'), 'TEAM-12 Work Tax rounding — Sam Okafor · undated · release 1.4');
+  assert.equal(line('TEAM-13'), 'TEAM-13 Need Logo files — Sam Okafor · late: due 2026-11-20');
+  assert.equal(line('TEAM-18'), 'TEAM-18 Verify Verify address autocomplete — Jo Lindqvist · due 2026-11-24');
+  assert.equal(line('TEAM-19'), 'TEAM-19 Step Add field validation — Sam Okafor');
+  assert.equal(line('TEAM-15'), 'TEAM-15 Work Coupon field overflows on small screens — unassigned · backlog');
+  assert.equal(line('TEAM-16'), 'TEAM-16 Work Cart summary — Sam Okafor · done');
+  assert.equal(line('TEAM-21'), 'TEAM-21 Work Welcome email — Pat Quinn · undated');
+  assert.equal(line('TEAM-1'), 'TEAM-1 Other Checkout redesign — Alex Rivera · due 2026-12-04');
+});
+
+test('issueLine reads the waits from the change requests it is given', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-18').status = 'Done'; } });
+  const { board } = await boardOf(env);
+  const crs = [cr({ id: 12, title: 'TEAM-11 Address autocomplete', reviewers: [{ login: 'jo-l', state: 'requested' }, { login: 'outside-dev', state: 'requested' }] })];
+  const line = show.issueLine(board.byKey['TEAM-11'], { board, config, today: TODAY, changeRequests: crs });
+  assert.equal(line, 'TEAM-11 Work Address autocomplete — Sam Okafor · waiting on Jo Lindqvist, outside-dev');
+  assert.equal(show.issueLine(board.byKey['TEAM-11'], { board, config, today: TODAY }), 'TEAM-11 Work Address autocomplete — Sam Okafor · waiting: in review');
+});
+
+test('blockerText names the blocker, its status and, when on the board, its assignee', async () => {
+  const { board } = await boardOf(epicEnv());
+  assert.equal(show.blockerText({ key: 'TEAM-13', status: 'To Do' }, board, config), '⛔ TEAM-13 To Do, Sam Okafor');
+  assert.equal(show.blockerText({ key: 'TEAM-99', status: null }, board, config), '⛔ TEAM-99 open');
+});
+
+test('unavailableText and changeRequestText use the code host noun and label', async () => {
+  const host = fakeHost([]);
+  await host.available();
+  assert.equal(show.unavailableText(host, 'gh is not installed'), 'pull requests unavailable: gh is not installed');
+  assert.equal(show.changeRequestText(cr({ id: 12, title: 'TEAM-11 Address autocomplete' }), host), 'PR #12 TEAM-11 Address autocomplete — open');
+  assert.equal(show.changeRequestText(cr({ id: 3, title: 'Draft', draft: true }), host), 'PR #3 Draft — open · draft');
+  const gitlab = fakeHost([], { provider: 'gitlab', project: 'group/sub/app' });
+  assert.equal(show.changeRequestText(cr({ provider: 'gitlab', host: 'gitlab.com', project: 'group/sub/app', id: 7, title: 'TEAM-10 Form', state: 'merged' }), gitlab), 'MR !7 TEAM-10 Form — merged');
+  assert.equal(show.unavailableText({ noun: { long: 'merge request' } }, 'glab timed out'), 'merge requests unavailable: glab timed out');
+  assert.equal(show.unavailableText({}, 'no code host configured'), 'change requests unavailable: no code host configured');
+});
+
+test('findBoardIssue reads the board first and falls back to Jira; findIssue is unchanged', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.issues.push({ key: 'TEAM-30', type: 'Task', summary: 'Loose task', status: 'In Progress', reporter: 'acc-alex', assignee: 'acc-pat', labels: ['jac-need'] });
+    },
+  });
+  const { ctx, board } = await boardOf(env);
+  assert.equal(await findBoardIssue(ctx, ' team-11 '), board.byKey['TEAM-11']);
+  const before = env.calls.length;
+  assert.equal(await findBoardIssue(ctx, 'TEAM-1'), board.byKey['TEAM-1']);
+  assert.equal(env.calls.length, before, 'a board hit makes no request');
+
+  const loose = await findBoardIssue(ctx, 'TEAM-30');
+  assert.equal(loose.key, 'TEAM-30');
+  assert.equal(loose.kind, 'need');
+  assert.equal(loose.stage, 'developing');
+  assert.equal(loose.assignee.displayName, 'Pat Quinn');
+  assert.equal(loose.parentKey, null);
+
+  // A step made after the board loaded: its parent is a board item, so it is a step.
+  const made = await ctx.jira.createIssue({ typeId: '10004', parentKey: 'TEAM-10', summary: 'Check the totals' });
+  const step = await findBoardIssue(ctx, made.key);
+  assert.equal(step.kind, 'step');
+  assert.equal(step.parentKey, 'TEAM-10');
+
+  await assert.rejects(findBoardIssue(ctx, '  '), /which issue\? give a key such as TEAM-12/);
+  assert.equal(typeof findIssue, 'function');
+});
