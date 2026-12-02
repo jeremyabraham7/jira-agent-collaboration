@@ -475,6 +475,15 @@ test('createmeta reports required fields and POST /issue names a missing one', a
   assert.match(task.key, /^TEAM-\d+$/);
 });
 
+test('a custom field on the create screen is stored as sent; one off the screen is refused', async () => {
+  const { t, state } = epic((s) => { s.createmetaFields.Story.push({ fieldId: 'customfield_10050', name: 'Team', required: true }); });
+  const base = { project: { key: 'TEAM' }, issuetype: { id: '10002' }, summary: 'Build the form', parent: { key: 'TEAM-1' } };
+  const made = await t.request('POST', '/rest/api/3/issue', { body: { fields: { ...base, customfield_10050: { id: '7' } } } });
+  assert.deepEqual(state.issueByKey(made.key).custom.customfield_10050, { id: '7' });
+  await assert.rejects(t.request('POST', '/rest/api/3/issue', { body: { fields: { ...base, customfield_10050: { id: '7' }, customfield_10099: 1 } } }),
+    (err) => err instanceof JiraError && err.status === 400 && /customfield_10099/.test(err.message));
+});
+
 test('versions list for the project and fixVersions are set by id on create and edit', async () => {
   const { t } = epic();
   const versions = await t.request('GET', '/rest/api/3/project/TEAM/versions');

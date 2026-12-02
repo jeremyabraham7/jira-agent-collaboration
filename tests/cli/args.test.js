@@ -20,6 +20,15 @@ test('parseArgs handles --x=y, repeated flags and comma lists', () => {
   assert.equal(a.flags.with, 'a,b');
 });
 
+test('repeated --field accumulates into an array; other flags still keep the last value', () => {
+  const a = parseArgs(['add', 'TEAM-1', 'work', 'x', '--field', 'customfield_1=a', '--field=customfield_2={"id":"7"}', '--due', 'a', '--due', 'b']);
+  assert.deepEqual(a.flags.field, ['customfield_1=a', 'customfield_2={"id":"7"}']);
+  assert.equal(a.flags.due, 'b');
+  assert.deepEqual(parseArgs(['add', '--field', 'customfield_1=a']).flags.field, ['customfield_1=a']);
+  assert.deepEqual(parseArgs(['add', '--field']).flags.field, [true]);
+  assert.equal(parseArgs(['add']).flags.field, undefined);
+});
+
 test('parseArgs treats a trailing flag as boolean and handles no command', () => {
   assert.deepEqual(parseArgs(['--help']), { command: null, sub: null, positionals: [], flags: { help: true } });
   assert.deepEqual(parseArgs([]), { command: null, sub: null, positionals: [], flags: {} });
@@ -28,7 +37,7 @@ test('parseArgs treats a trailing flag as boolean and handles no command', () =>
 
 test('boolean flags never swallow the next positional', () => {
   for (const flag of ['dry-run', 'json', 'fresh', 'force', 'help', 'self-review', 'approved', 'changes',
-    'include-drafts', 'write', 'allow-top-level', 'allow-others-item', 'fix']) {
+    'include-drafts', 'write', 'allow-top-level', 'allow-others-item', 'fix', 'later', 'blocks-start']) {
     const a = parseArgs(['done', `--${flag}`, 'TEAM-1', '--note', 'ok']);
     assert.equal(a.flags[flag], true, flag);
     assert.deepEqual(a.positionals, ['TEAM-1'], flag);

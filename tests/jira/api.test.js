@@ -401,6 +401,12 @@ test('linkIssues takes a link type id and prefers it in the POST body', async ()
   assert.ok(links.some((l) => l.outwardIssue && l.outwardIssue.key === 'TEAM-11'));
 });
 
+test('linkIssues with verify: false posts the link and reads nothing back', async () => {
+  const { jira, calls } = epicJira();
+  await jira.linkIssues({ id: '10000', name: 'Blocks' }, 'TEAM-14', 'TEAM-1', { verify: false });
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /rest/api/3/issueLink']);
+});
+
 test('linkIssues with a name string still posts the name', async () => {
   const { jira, calls } = epicJira();
   await jira.linkIssues('Blocks', 'TEAM-10', 'TEAM-11');
