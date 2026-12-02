@@ -109,3 +109,28 @@ test('findBoardIssue reads the board first and falls back to Jira; findIssue is 
   await assert.rejects(findBoardIssue(ctx, '  '), /which issue\? give a key such as TEAM-12/);
   assert.equal(typeof findIssue, 'function');
 });
+
+test('shellQuote leaves safe words bare and single-quotes everything else', () => {
+  const { shellQuote } = show;
+  assert.equal(shellQuote('1.5'), '1.5');
+  assert.equal(shellQuote('TEAM-12'), 'TEAM-12');
+  assert.equal(shellQuote('/tmp/out/a_b.md'), '/tmp/out/a_b.md');
+  assert.equal(shellQuote('a=b@c+d:e'), 'a=b@c+d:e');
+  assert.equal(shellQuote('two words'), "'two words'");
+  assert.equal(shellQuote('say "hi"'), `'say "hi"'`);
+  assert.equal(shellQuote("it's"), `'it'\\''s'`);
+  assert.equal(shellQuote('run `date`'), "'run `date`'");
+  assert.equal(shellQuote('$HOME'), "'$HOME'");
+  assert.equal(shellQuote('a\nb'), "'a\nb'");
+  assert.equal(shellQuote('~'), "'~'");
+  assert.equal(shellQuote(''), "''");
+});
+
+test('shellQuote round-trips byte for byte through sh', () => {
+  const { execFileSync } = require('node:child_process');
+  const values = ['plain', 'two words', `it's "quoted" \`date\` $HOME $(id) \\ back`, 'line\nbreak', '📎 Attached a.md', '', '*'];
+  for (const value of values) {
+    const out = execFileSync('sh', ['-c', `printf %s ${show.shellQuote(value)}`], { encoding: 'utf8' });
+    assert.equal(out, value);
+  }
+});

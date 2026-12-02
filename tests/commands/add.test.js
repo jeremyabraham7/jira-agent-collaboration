@@ -377,7 +377,7 @@ test('a failure after the create reports what was written and how to finish', as
   const r = await env.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam']);
   assert.equal(r.code, 1);
   assert.match(r.stdout, /written: created TEAM-23; Sam Okafor watching TEAM-23/);
-  assert.match(r.stdout, /to finish: jac comment TEAM-23 --text "@sam: Pick a font"/);
+  assert.match(r.stdout, /^to finish: jac comment TEAM-23 --text '@sam: Pick a font'$/m);
   assert.match(r.stderr, /stopped partway: socket hang up/);
   assert.equal(env.state.created.length, 1);
 });
