@@ -137,13 +137,8 @@ only: closes it with the resolution (Won't Do with `--wont-do`) and the comment
 `jac link <item> [<ref>] [--hand-to <person> [--for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <p>]`
 (old names `link-pr` and `link-mr` still run it). Full text: Task 26.
 
-### sync-prs
-`jac sync-prs [--include-drafts] [--dry-run]` files missing Review items for
-open PRs (repos in `github.repos`) with requested reviewers, where the title,
-branch or body names an issue key in the project. A Dev key puts the Review
-under its focus, linked to it; a focus key puts it under that focus; anything
-else is skipped and reported. The owner is the PR author's person
-(`people.*.github`); an author not in config is skipped and reported.
+### sync-reviews
+`jac sync-reviews [--apply] [--include-drafts]` replaces `sync-prs`. Full text: Task 26.
 
 ### block / unblock
 `jac block <key> --on <ref>[,<ref>...] [--reason "<text>"]`: an issue key of

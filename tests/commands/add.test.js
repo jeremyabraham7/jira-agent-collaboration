@@ -398,7 +398,7 @@ test('--dry-run prints the create and sends no write', async () => {
 
 test('add.js reads the board only (no snapshot, gh, meta, old kinds or legacy dating)', () => {
   const src = fs.readFileSync(path.join(__dirname, '../../lib/commands/add.js'), 'utf8');
-  for (const banned of [/ctx\.snapshot\(/, /ctx\.gh\b/, /model\/meta/, /model\/kinds/, /model\/initiative/, /chooseDatesLegacy/, /pr\/progress/]) {
+  for (const banned of [/ctx\.snapshot\(/, /ctx\.gh\b/, /model\/meta/, /model\/kinds/, /model\/initiative/]) {
     assert.doesNotMatch(src, banned);
   }
 });

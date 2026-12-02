@@ -57,6 +57,8 @@ const orphan17 = (seed) => {
   t17.flagged = false;
   t17.properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
 };
+// sync-reviews --apply: PR #41 asks jo-l for a review while TEAM-10 is In Progress.
+const pr41Requested = () => fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }] })]);
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -96,6 +98,7 @@ const ENTRIES = [
     codeHost: pr57Merged(),
     expect: [/DRY RUN DELETE \/rest\/api\/3\/issue\/TEAM-10\/remotelink\//, PROPERTY_DELETE('TEAM-10'), PROPERTY_DELETE('TEAM-17')],
   },
+  { argv: ['sync-reviews', '--apply'], codeHost: pr41Requested(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
   { argv: ['done', 'TEAM-11', '--changes', 'the total is wrong'], mutate: (seed, config) => { statusMode(seed, config); seed.issues.find((i) => i.key === 'TEAM-11').status = 'Verifying'; } },
 ];
 

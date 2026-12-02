@@ -122,11 +122,23 @@ test('<command> --help prints usage and never touches Jira or GitHub, for every 
   }
 });
 
-test('sync-prs --help makes zero transport calls', async () => {
+test('sync-reviews --help makes zero transport calls', async () => {
   const { boardEnv } = require('../helpers');
   const env = boardEnv();
-  assert.equal(await run(['sync-prs', '--help'], env.deps), 0);
+  assert.equal(await run(['sync-reviews', '--help'], env.deps), 0);
+  assert.match(env.io.text().stdout, /Usage: jac sync-reviews \[--apply\] \[--include-drafts\]/);
   assert.deepEqual(env.calls, []);
+});
+
+test('sync-prs is replaced: unknown (exit 2), with a pointer to sync-reviews and no calls', async () => {
+  const { boardEnv } = require('../helpers');
+  const env = boardEnv();
+  assert.equal(await run(['sync-prs', '--apply'], env.deps), 2);
+  assert.match(env.io.text().stderr, /unknown command "sync-prs"[\s\S]*replaced by "jac sync-reviews"/);
+  assert.doesNotMatch(env.io.text().stderr, /did you mean/);
+  assert.deepEqual(env.calls, []);
+  assert.ok(!Object.hasOwn(COMMANDS, 'sync-prs'));
+  assert.ok(!Object.hasOwn(ALIASES, 'sync-prs'));
 });
 
 test('sync-status is removed: unknown (exit 2), with a pointer to drift and no calls', async () => {

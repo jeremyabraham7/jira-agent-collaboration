@@ -1,13 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGithub, prKeys } = require('../lib/github');
-
-test('github.prKeys finds keys in title, branch and body', () => {
-  const pr = { title: 'TEAM-12: wire webhook', headRefName: 'feat/team-15-retry', body: 'Closes TEAM-12 and refs TEAM-9.\nNot XTEAM-3 or OTHER-4.' };
-  assert.deepEqual(prKeys(pr, 'TEAM'), ['TEAM-12', 'TEAM-15', 'TEAM-9']);
-  assert.deepEqual(prKeys({ title: 'no keys', headRefName: null, body: null }, 'TEAM'), []);
-});
+const { createGithub } = require('../lib/github');
 
 test('github lists and views PRs with the documented gh arguments', async () => {
   const calls = [];
