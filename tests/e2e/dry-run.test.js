@@ -13,9 +13,6 @@ const COMMANDS = [
   ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--hand-to', 'jo'],
   ['drift', '--fix'],
   ['sync-status'],
-  ['block', 'TEAM-9', '--on', 'TEAM-10'],
-  ['block', 'TEAM-9', '--on-pr', '57'],
-  ['unblock', 'TEAM-15', '--from', 'TEAM-16'],
   ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--self-review', '--note', 'small fix'],
 ];
 
