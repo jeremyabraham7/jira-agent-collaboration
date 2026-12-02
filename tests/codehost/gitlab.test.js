@@ -68,7 +68,7 @@ function replay(changeRequests) {
       const found = changeRequests.find((cr) => String(cr.id) === one[1]);
       if (!found) throw Object.assign(new Error('glab: 404 Not Found'), { code: 1 });
       if (one[2] === '/approvals') return JSON.stringify({ approved: false, approvals_required: 1, approvals_left: 1, approved_by: [] });
-      if (one[2] === '/diffs') return '[]';
+      if (one[2] === '/diffs' || one[2] === '/reviewers') return '[]';
       return JSON.stringify(toRaw(found, true));
     }
     let found = changeRequests;
@@ -131,12 +131,12 @@ test('the other reads send the exact glab arguments', async () => {
 
 test('get reads the merge request; detail adds approvals; lineCounts adds diffs', async () => {
   const seen = [];
-  const host = createGitlabHost({ exec: routed({ [MR]: getOf(), [`${MR}/approvals`]: fixture('glab-mr-approvals.json').stdout, [`${MR}/diffs`]: '[]' }, seen), host: HOST, projectKey: 'TEAM' });
+  const host = createGitlabHost({ exec: routed({ [MR]: getOf(), [`${MR}/approvals`]: fixture('glab-mr-approvals.json').stdout, [`${MR}/reviewers`]: '[]', [`${MR}/diffs`]: '[]' }, seen), host: HOST, projectKey: 'TEAM' });
   await host.get('group/sub/app', 12);
   assert.deepEqual(seen.slice(1), [['api', MR, '--hostname', HOST]]);
   seen.length = 0;
   await host.get('group/sub/app', 12, { detail: true });
-  assert.deepEqual(seen.map((args) => args[1]).sort(), [MR, `${MR}/approvals`]);
+  assert.deepEqual(seen.map((args) => args[1]).sort(), [MR, `${MR}/approvals`, `${MR}/reviewers`]);
   seen.length = 0;
   await host.get('group/sub/app', 12, { lineCounts: true });
   assert.deepEqual(seen, [['api', MR, '--hostname', HOST], ['api', `${MR}/diffs?per_page=100`, '--hostname', HOST, '--paginate']]);
@@ -309,4 +309,39 @@ test('resolveProject reads the origin remote, nested groups included', async () 
   assert.deepEqual(seen[0], ['git', ['remote', 'get-url', 'origin'], { cwd: '/work/app' }]);
   const none = createGitlabHost({ exec: async () => { throw new Error('no remote'); }, host: HOST });
   assert.equal(await none.resolveProject('/work/app'), null);
+});
+
+test('detail reads reviewer states from the reviewers endpoint', async () => {
+  const seen = [];
+  const recorded = fixture('glab-mr-reviewers.json');
+  const routes = { [MR]: getOf(), [`${MR}/approvals`]: fixture('glab-mr-approvals.json').stdout, [`${MR}/reviewers`]: recorded.stdout };
+  const host = createGitlabHost({ exec: routed(routes, seen), host: HOST, projectKey: 'TEAM' });
+  const cr = await host.get('group/sub/app', 12, { detail: true });
+  const call = seen.find((args) => args[1] === `${MR}/reviewers`);
+  assert.deepEqual(call, ['api', `${MR}/reviewers`, '--hostname', HOST]);
+  assert.deepEqual(recorded.argv, call, 'the fixture records the same arguments');
+  // The MR GET names alex-r only; the endpoint's states win and its other reviewers follow.
+  assert.deepEqual(cr.reviewers, [
+    { login: 'alex-r', state: 'approved' },
+    { login: 'jo-k', state: 'changes_requested' },
+    { login: 'pat-q', state: 'reviewed' },
+    { login: 'lee-v', state: 'requested' },
+    { login: 'kim-d', state: 'requested' },
+  ]);
+});
+
+test('without detail no reviewers call is made and reviewers stay requested', async () => {
+  const seen = [];
+  const host = createGitlabHost({ exec: routed({ [MR]: getOf(), [`${MR}/reviewers`]: fixture('glab-mr-reviewers.json').stdout }, seen), host: HOST, projectKey: 'TEAM' });
+  const cr = await host.get('group/sub/app', 12);
+  assert.equal(seen.some((args) => /\/reviewers/.test(args[1])), false);
+  assert.deepEqual(cr.reviewers, [{ login: 'alex-r', state: 'requested' }]);
+});
+
+test('a failing reviewers endpoint keeps the requested fallback instead of failing the read', async () => {
+  // routed() answers 404 for the missing /reviewers route, as an older self-managed version would.
+  const host = createGitlabHost({ exec: routed({ [MR]: getOf(), [`${MR}/approvals`]: fixture('glab-mr-approvals.json').stdout }), host: HOST, projectKey: 'TEAM' });
+  const cr = await host.get('group/sub/app', 12, { detail: true });
+  assert.deepEqual(cr.reviewers, [{ login: 'alex-r', state: 'requested' }]);
+  assert.deepEqual(cr.approval, { approved: false, required: 2, left: 1 }, 'the rest of the detail read still lands');
 });
