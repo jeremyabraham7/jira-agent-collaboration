@@ -153,13 +153,16 @@ else is skipped and reported. The owner is the PR author's person
 the project becomes a Blocks link (by link type id); a pull or merge request
 reference (`#12`, `!12`, `example/app#12`, a URL) becomes a remote link with
 globalId `jac-wait:<url>` and relationship `waits on`, titled `PR #12: <title>`.
-`--reason` is required when no ref is an issue key. A change request is checked
-on the code host first, so with the code host unavailable it is refused (issue
-keys still work). The item gets Flagged with one comment, `Flagged by jac:
-<reason or "blocked by <refs>">`, when it is not flagged already. Re-running
-writes nothing. `jac unblock <key> --from <ref>` removes the link or the wait;
-Flagged is cleared, with no comment, only when no open blocker and no wait
-remains. The flag follows the blockers, not who set it; no comment is read.
+`--reason` is required when no ref is an issue key. With the code host
+unavailable the wait is still recorded, titled by the short ref
+(`example/app#12`), with one "unavailable" line; with no provider configured a
+change-request ref is refused. An unflagged item gets Flagged, one comment
+`Flagged by jac: <reason or "blocked by <refs>">`, and the issue property
+`jac.flag` that marks the flag as jac's. A flag already set without that
+property is left alone. Re-running writes nothing. `jac unblock <key> --from
+<ref>` removes the link or the wait; Flagged (and the property) is cleared,
+with no comment, only when the flag is jac's and no open blocker and no wait
+remains. `done` and `decide` clear a blocked item's flag by the same rule.
 
 ### sync-status
 `jac sync-status [--dry-run]` derives each focus's stage from its items

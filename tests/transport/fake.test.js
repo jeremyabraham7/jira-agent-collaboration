@@ -574,3 +574,19 @@ test('epic-board loads and matches its _notes table', async () => {
   for (const id of Object.keys(EPIC_CONFIG.statuses)) assert.ok(statusIds.has(id), `status ${id}`);
   assert.ok(!Object.hasOwn(EPIC_CONFIG.statuses, '10199'));
 });
+
+test('issue properties: GET is 404 until PUT stores the value, a seeded one reads back, DELETE removes it', async () => {
+  const { t } = epic((seed) => {
+    seed.issues.find((i) => i.key === 'TEAM-17').properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-20T10:00:00.000Z' } };
+  });
+  const path = '/rest/api/3/issue/TEAM-10/properties/jac.flag';
+  await assert.rejects(t.request('GET', path), (err) => err.status === 404);
+  await t.request('PUT', path, { body: { by: 'acc-sam', at: '2026-11-23T12:00:00.000Z' } });
+  assert.deepEqual(await t.request('GET', path), { key: 'jac.flag', value: { by: 'acc-sam', at: '2026-11-23T12:00:00.000Z' } });
+  await t.request('DELETE', path);
+  await assert.rejects(t.request('GET', path), (err) => err.status === 404);
+  await assert.rejects(t.request('DELETE', path), (err) => err.status === 404);
+  const seeded = await t.request('GET', '/rest/api/3/issue/TEAM-17/properties/jac.flag');
+  assert.deepEqual(seeded.value, { by: 'acc-alex', at: '2026-11-20T10:00:00.000Z' });
+  await assert.rejects(t.request('GET', '/rest/api/3/issue/TEAM-404/properties/jac.flag'), (err) => err.status === 404);
+});
