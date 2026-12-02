@@ -56,6 +56,49 @@ function boardConfig(extra) {
   return normalizeConfig({ ...JSON.parse(JSON.stringify(BOARD_CONFIG)), ...(extra || {}) });
 }
 
+// The v2 (Jira-native) config: types, statuses and transitions by id. Ids match
+// the Epic-based fixture the new model's tests use.
+const EPIC_CONFIG = {
+  site: 'fake.atlassian.net',
+  project: { key: 'TEAM', id: '10000' },
+  types: {
+    focus: { id: '10001', name: 'Epic' },
+    work: [{ id: '10002', name: 'Story' }, { id: '10003', name: 'Task' }, { id: '10005', name: 'Bug' }],
+    task: { id: '10003', name: 'Task' }, decision: null, step: { id: '10004', name: 'Sub-task' },
+  },
+  initiatives: {
+    Launch: { epics: ['TEAM-1', 'TEAM-2'], branches: ['feat/launch-*'] },
+    Platform: { epics: ['TEAM-3'], branches: ['feat/platform/*'] },
+  },
+  statuses: {
+    10100: { name: 'To Do', category: 'new', stage: 'backlog' },
+    10101: { name: 'In Progress', category: 'indeterminate', stage: 'developing' },
+    10102: { name: 'In Review', category: 'indeterminate', stage: 'in-review' },
+    10104: { name: 'Verifying', category: 'indeterminate', stage: 'verifying' },
+    10103: { name: 'Done', category: 'done', stage: 'done' },
+  },
+  actions: {
+    work: { start: '10101', 'submit-review': '10102', 'submit-verify': '10104', 'request-changes': '10101', close: '10103' },
+    step: { start: '10101', close: '10103' },
+  },
+  resolutions: { done: '10000', wontDo: '10001' },
+  links: { blocks: { id: '10000', name: 'Blocks' } },
+  fields: { flagged: 'customfield_10021', startDate: 'customfield_10015', sprint: 'customfield_10020', reviewer: null },
+  people: {
+    alex: { accountId: 'acc-alex', name: 'Alex Rivera', login: 'alex-r' },
+    sam: { accountId: 'acc-sam', name: 'Sam Okafor', login: 'sam-o' },
+    jo: { accountId: 'acc-jo', name: 'Jo Lindqvist', login: 'jo-l' },
+  },
+  codeHost: { provider: 'github', projects: ['example/app'], defaultProject: 'example/app', devPanel: false },
+};
+
+// A normalized v2 config (deep copy), optionally overlaid with `extra`: each
+// top-level key of `extra` replaces EPIC_CONFIG's before defaults are filled.
+function epicConfig(extra) {
+  const { normalizeConfig } = require('./../lib/config');
+  return normalizeConfig({ ...JSON.parse(JSON.stringify(EPIC_CONFIG)), ...(extra || {}) });
+}
+
 // Everything a command test needs: the board in a fake Jira, a temp repo dir
 // holding .jira-agent.json, a private snapshot cache dir and a deps object for
 // run()/createContext(). `branch` is what the stubbed `git rev-parse` answers
@@ -80,4 +123,4 @@ function boardEnv({ branch = null, env = {}, mutate } = {}) {
   return { ...fake, io, deps, cwd, cacheDir };
 }
 
-module.exports = { capture, tmpDir, loadFixture, BOARD_CONFIG, boardConfig, boardEnv };
+module.exports = { capture, tmpDir, loadFixture, BOARD_CONFIG, boardConfig, boardEnv, EPIC_CONFIG, epicConfig };
