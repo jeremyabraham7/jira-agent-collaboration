@@ -412,3 +412,26 @@ test('linkIssues with a name string still posts the name', async () => {
   await jira.linkIssues('Blocks', 'TEAM-10', 'TEAM-11');
   assert.deepEqual(calls.find((c) => c.path === '/rest/api/3/issueLink').body.type, { name: 'Blocks' });
 });
+
+test('statusHistory reads the issue changelog by status id, following pages', async () => {
+  const { jira, calls } = make({
+    seed: (seed) => {
+      const issue = seed.issues.find((i) => i.key === 'TEAM-5');
+      issue.changelog = [];
+      for (let n = 0; n < 120; n += 1) {
+        issue.changelog.push({ from: n % 2 ? 'In Progress' : 'To Do', to: n % 2 ? 'To Do' : 'In Progress', created: '2026-11-10T09:00:00.000Z' });
+      }
+    },
+  });
+  const history = await jira.statusHistory('TEAM-5');
+  assert.equal(history.length, 120);
+  assert.deepEqual(history[0], { at: '2026-11-10T09:00:00.000Z', fromId: '10100', fromName: 'To Do', toId: '10101', toName: 'In Progress' });
+  const reads = calls.filter((c) => c.path.endsWith('/issue/TEAM-5/changelog'));
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].query.startAt, 100);
+
+  // A transition is recorded and read back.
+  await jira.doTransition('TEAM-2', '21');
+  const two = await jira.statusHistory('TEAM-2');
+  assert.deepEqual(two.map((h) => [h.fromId, h.toId]), [['10101', '10102']]);
+});

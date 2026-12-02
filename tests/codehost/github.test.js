@@ -249,3 +249,9 @@ test('resolveProject reads the origin remote of a working directory', async () =
   const none = createGithubHost({ exec: async () => { throw new Error('no remote'); } });
   assert.equal(await none.resolveProject('/work/app'), null);
 });
+
+test('reviewerStatesRead: the list read already carries review states', async () => {
+  const host = createGithubHost({ exec: record([], fixture('gh-pr-list.json')), projectKey: 'TEAM' });
+  const [cr] = await host.listOpen('example/app');
+  assert.equal(cr.reviewerStatesRead, true);
+});

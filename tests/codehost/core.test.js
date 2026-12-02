@@ -55,7 +55,7 @@ test('emptyChangeRequest has every spec field at its empty value, fresh each cal
     sourceBranch: '', targetBranch: '',
     state: null, draft: false,
     createdAt: null, updatedAt: null, mergedAt: null, closedAt: null,
-    labels: [], reviewers: [], approval: null,
+    labels: [], reviewers: [], reviewerStatesRead: false, approval: null,
     mergeability: 'unknown', checks: 'unknown', autoMerge: false,
     size: null, keys: [], paths: null,
   });

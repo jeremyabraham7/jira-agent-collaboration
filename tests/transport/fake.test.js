@@ -598,3 +598,19 @@ test('a custom field set through the screen renders back; a user picker renders 
   assert.equal(fields.customfield_10030.accountId, 'acc-jo');
   assert.equal(fields.customfield_10030.displayName, 'Jo Lindqvist');
 });
+
+test('the changelog records each transition and pages with startAt/maxResults', async () => {
+  const { req } = make();
+  await req('POST', '/issue/TEAM-2/transitions', { body: { transition: { id: '21' } } });
+  await req('POST', '/issue/TEAM-2/transitions', { body: { transition: { id: '23' } } });
+  const first = await req('GET', '/issue/TEAM-2/changelog', { query: { startAt: 0, maxResults: 1 } });
+  assert.equal(first.total, 2);
+  assert.equal(first.isLast, false);
+  assert.equal(first.values.length, 1);
+  assert.deepEqual(first.values[0].items, [{
+    field: 'status', fieldtype: 'jira', fieldId: 'status', from: '10101', fromString: 'In Progress', to: '10102', toString: 'In Review',
+  }]);
+  const second = await req('GET', '/issue/TEAM-2/changelog', { query: { startAt: 1, maxResults: 1 } });
+  assert.equal(second.isLast, true);
+  assert.equal(second.values[0].items[0].to, '10101');
+});
