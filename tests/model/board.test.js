@@ -81,12 +81,13 @@ test('sprints, releases, start date and resolution come from fields', async () =
   assert.equal(board.byKey['TEAM-1'].due, '2026-12-04');
 });
 
-test('three searches: Epics by key, items by type id under them, sub-tasks under the items', async () => {
+test('three searches: Epics by key, every child of the Epics, sub-tasks under the items', async () => {
   const { env } = await boardOf();
   const s = searches(env);
   assert.equal(s.length, 3);
   assert.equal(s[0].body.jql, 'key in ("TEAM-1", "TEAM-2", "TEAM-3")');
-  assert.equal(s[1].body.jql, 'parent in ("TEAM-1", "TEAM-2", "TEAM-3") AND type in (10002, 10003, 10005)');
+  // No issue-type filter: a type the config does not list is still an item.
+  assert.equal(s[1].body.jql, 'parent in ("TEAM-1", "TEAM-2", "TEAM-3")');
   assert.match(s[2].body.jql, /^parent in \("TEAM-10", "TEAM-11", .*"TEAM-22"\)$/);
   const fields = s[1].body.fields;
   for (const f of ['summary', 'status', 'issuetype', 'parent', 'assignee', 'reporter', 'labels', 'duedate', 'created', 'updated', 'statuscategorychangedate', 'description', 'issuelinks', 'resolution', 'fixVersions', 'customfield_10015', 'customfield_10021', 'customfield_10020']) {
@@ -94,21 +95,48 @@ test('three searches: Epics by key, items by type id under them, sub-tasks under
   }
 });
 
-test('the item search includes the task and decision types, and steps are fetched in chunks of 50', async () => {
+test('steps are fetched in chunks of 50', async () => {
   const { env } = await boardOf({
-    mutate: (seed, config) => {
-      config.types.work = [{ id: '10002', name: 'Story' }];
-      config.types.decision = { id: '10005', name: 'Bug' };
+    mutate: (seed) => {
       for (let n = 100; n < 151; n++) {
         seed.issues.push({ key: `TEAM-${n}`, type: 'Story', summary: `Filler ${n}`, status: 'To Do', reporter: 'acc-alex', labels: [], parent: 'TEAM-3' });
       }
     },
   });
   const s = searches(env);
-  assert.equal(s[1].body.jql, 'parent in ("TEAM-1", "TEAM-2", "TEAM-3") AND type in (10002, 10003, 10005)');
   assert.equal(s.length, 4); // 11 + 51 items -> two sub-task searches
   const counts = s.slice(2).map((c) => c.body.jql.match(/"TEAM-\d+"/g).length);
   assert.deepEqual(counts, [50, 12]);
+});
+
+test('an issue of a type the config does not list is an item of kind other, and sub-tasks stay steps', async () => {
+  const { board } = await boardOf({
+    mutate: (seed) => {
+      seed.issueTypes.push({ id: '10777', name: 'Spike', subtask: false, hierarchyLevel: 0 });
+      seed.issues.push({ key: 'TEAM-150', type: 'Spike', summary: 'Try a search engine', status: 'Parked', reporter: 'acc-alex', labels: [], parent: 'TEAM-3', assignee: 'acc-pat' });
+      seed.issues.push({ key: 'TEAM-151', type: 'Spike', summary: 'Try a mail engine', status: 'In Review', reporter: 'acc-alex', labels: [], parent: 'TEAM-2' });
+      // A sub-task carrying a kind label is still a step of its item (Task 8 note).
+      seed.issues.push({ key: 'TEAM-152', type: 'Sub-task', summary: 'Ask for the tax table', status: 'To Do', reporter: 'acc-alex', labels: ['jac-need'], parent: 'TEAM-12' });
+    },
+  });
+  const spike = board.byKey['TEAM-150'];
+  assert.equal(spike.kind, 'other'); assert.equal(spike.issueType, 'Spike'); assert.equal(spike.typeId, '10777');
+  assert.equal(spike.parentKey, 'TEAM-3'); assert.equal(spike.focusKey, 'TEAM-3'); assert.equal(spike.initiative, 'Platform');
+  assert.equal(spike.stage, 'developing'); // Parked is unmapped: from its category
+  assert.equal(spike.assignee.displayName, 'Pat Quinn');
+  assert.ok(board.byKey['TEAM-3'].items.includes(spike));
+  assert.equal(board.byKey['TEAM-151'].stage, 'in-review'); // mapped status
+  assert.equal(board.byKey['TEAM-151'].kind, 'other');
+
+  const labeled = board.byKey['TEAM-152'];
+  assert.equal(labeled.kind, 'step');
+  assert.equal(Object.hasOwn(labeled, 'steps'), false);
+  assert.deepEqual(board.byKey['TEAM-12'].steps.map((s) => s.key), ['TEAM-152']);
+
+  const itemKeys = board.items().map((i) => i.key);
+  for (const sub of ['TEAM-18', 'TEAM-19', 'TEAM-152']) assert.equal(itemKeys.includes(sub), false, `${sub} is not an item`);
+  assert.deepEqual(board.steps().map((s) => s.key).sort(), ['TEAM-152', 'TEAM-18', 'TEAM-19']);
+  assert.equal(new Set(itemKeys).size, itemKeys.length);
 });
 
 test('an unmapped status, an unknown assignee and a missing sprint field do not throw', async () => {
