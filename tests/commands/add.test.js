@@ -181,6 +181,56 @@ test('createDefaults supplies a required field; repeated --field all apply and o
   assert.equal(writes(env).length, before);
 });
 
+test('a required reporter on the create screen is left to Jira; a missing required custom field is still named', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.createmetaFields.Story = seed.createmetaFields.Story.filter((f) => f !== 'reporter');
+      seed.createmetaFields.Story.push({ fieldId: 'reporter', required: true });
+    },
+  });
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'Build the form']);
+  assert.equal(r.code, 0, r.stderr);
+  const post = env.calls.find((c) => c.method === 'POST' && c.path === '/rest/api/3/issue');
+  assert.equal(post.body.fields.reporter, undefined);
+  assert.equal(created(env).reporter, 'acc-alex');
+
+  const team = epicEnv({
+    mutate: (seed) => {
+      seed.createmetaFields.Story = seed.createmetaFields.Story.filter((f) => f !== 'reporter');
+      seed.createmetaFields.Story.push({ fieldId: 'reporter', required: true }, { fieldId: 'customfield_10050', name: 'Team', required: true });
+    },
+  });
+  const t = await team.jac(['add', 'TEAM-1', 'work', 'Build the form']);
+  assert.equal(t.code, 1);
+  assert.match(t.stderr, /required field with no value: Team \(customfield_10050\)\n/);
+  assert.doesNotMatch(t.stderr, /Reporter/);
+  assert.equal(writes(team).length, 0);
+});
+
+test('--field and createDefaults cannot set a field jac manages; the refusal names the flag', async () => {
+  const env = epicEnv();
+  const cases = [
+    [['--field', 'labels=[]'], /--field labels: jac sets labels itself \(from the kind and --later\)/],
+    [['--field', 'parent={"key":"TEAM-2"}'], /--field parent: jac sets parent itself \(from the <focus> argument\)/],
+    [['--field', 'duedate=2026-12-24'], /--field duedate: jac sets duedate itself \(use --due\)/],
+    [['--field', 'description=x'], /--field description: jac sets description itself \(use --notes\)/],
+    [['--field', 'customfield_10015=2026-12-01'], /--field customfield_10015: jac sets customfield_10015 itself \(use --start\)/],
+    [['--field', 'project={"key":"OTHER"}'], /--field project: jac sets project itself/],
+  ];
+  for (const [extra, message] of cases) {
+    const r = await env.jac(['add', 'TEAM-1', 'work', 'x', ...extra]);
+    assert.equal(r.code, 1, extra[1]);
+    assert.match(r.stderr, message);
+  }
+  assert.equal(writes(env).length, 0);
+
+  const defaults = epicEnv({ mutate: (seed, config) => { config.createDefaults = { 10003: { labels: ['team-x'] } }; } });
+  const d = await defaults.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'sam']);
+  assert.equal(d.code, 1);
+  assert.match(d.stderr, /createDefaults\.10003\.labels: jac sets labels itself \(from the kind and --later\)/);
+  assert.equal(writes(defaults).length, 0);
+});
+
 test('--due when the due date field is not on the create screen refuses and names the field', async () => {
   const env = epicEnv({ mutate: offScreen('Story', 'duedate') });
   const r = await env.jac(['add', 'TEAM-1', 'work', 'Cache layer', '--due', '2026-12-02']);
@@ -213,11 +263,20 @@ test('--start goes to the start date field; off the screen or unconfigured it re
   assert.equal(u.code, 1);
   assert.match(u.stderr, /fields\.startDate/);
   assert.equal(writes(unset).length, 0);
-  // A decision's default start is a convenience: with no start field it is left off.
+  // A decision's default start is a convenience: with no start field configured it is left off silently.
   const d = await unset.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam']);
   assert.equal(d.code, 0, d.stderr);
   assert.equal(created(unset).duedate, '2026-11-24');
   assert.doesNotMatch(d.stdout, /start:/);
+  assert.doesNotMatch(d.stderr, /start/i);
+  // Configured but off the decision type's screen: left off, with one warning naming the field.
+  const offTask = epicEnv({ mutate: offScreen('Task', START) });
+  const w = await offTask.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam']);
+  assert.equal(w.code, 0, w.stderr);
+  assert.equal(created(offTask).start, null);
+  assert.doesNotMatch(w.stdout, /start:/);
+  const warnings = w.stderr.split('\n').filter((l) => /start date/i.test(l));
+  assert.deepEqual(warnings, ['warning: left the default start date off: Start date (customfield_10015) is not on the create screen for Task']);
 });
 
 test('--blocks-start needs Options and Recommendation in the notes, then links Blocks to the Epic', async () => {
