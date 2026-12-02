@@ -133,11 +133,11 @@ test('attach stopped after the upload says the file is attached and how to finis
   fs.writeFileSync(md, 'x');
   const env = epicEnv();
   failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-13/comment'));
-  const r = await env.jac(['attach', 'TEAM-13', md, '--summary', 'the "raw" data']);
+  const r = await env.jac(['attach', 'TEAM-13', md, '--summary', 'the "raw" `date` in $HOME, Sam\'s copy']);
   assert.equal(r.code, 1);
   assert.equal(r.stdout, [
     'written: attached a.md to TEAM-13',
-    'to finish: jac comment TEAM-13 --text "📎 Attached a.md: the \\"raw\\" data"',
+    `to finish: jac comment TEAM-13 --text '📎 Attached a.md: the "raw" \`date\` in $HOME, Sam'\\''s copy'`,
   ].join('\n') + '\n');
   assert.match(r.stderr, /stopped partway: socket hang up/);
   assert.equal(env.state.issueByKey('TEAM-13').attachments.length, 1);
@@ -284,8 +284,8 @@ test('release stopped partway prints what was written and what is left', async (
   assert.equal(r.stdout, [
     'TEAM-10 release 1.5',
     'written: TEAM-10 release 1.5',
-    'to finish: jac release "1.5" TEAM-11',
-    'to finish: jac release "1.5" TEAM-13',
+    'to finish: jac release 1.5 TEAM-11',
+    'to finish: jac release 1.5 TEAM-13',
   ].join('\n') + '\n');
   assert.match(r.stderr, /stopped partway: socket hang up/);
   assert.deepEqual(versionsOf(env, 'TEAM-10'), ['1.5']);
