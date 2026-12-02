@@ -159,3 +159,10 @@ test('hook scripts exit 0 and print nothing when run with no config', () => {
     assert.equal(r.stdout, '');
   }
 });
+
+test('boundedBy resolves null on timeout with nothing else keeping the loop alive', async () => {
+  const { boundedBy } = require('../hooks/common');
+  assert.equal(await boundedBy(new Promise(() => {}), 20), null);
+  assert.equal(await boundedBy(Promise.resolve('x'), 20), 'x');
+  assert.equal(await boundedBy(Promise.reject(new Error('no')), 20), null);
+});

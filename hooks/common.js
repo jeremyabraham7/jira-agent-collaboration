@@ -13,7 +13,6 @@ const sink = { write: () => true };
 function boundedBy(work, timeoutMs) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), timeoutMs);
-    if (typeof timer.unref === 'function') timer.unref();
     Promise.resolve(work).then(
       (value) => { clearTimeout(timer); resolve(value); },
       () => { clearTimeout(timer); resolve(null); },
