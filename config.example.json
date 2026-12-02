@@ -1,6 +1,5 @@
 {
   "site": "example.atlassian.net",
-  "baseUrl": null,
   "project": { "key": "TEAM", "id": "10000" },
   "types": {
     "focus": { "id": "10001", "name": "Epic" },
