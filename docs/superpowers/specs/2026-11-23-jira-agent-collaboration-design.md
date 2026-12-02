@@ -1,10 +1,13 @@
 ---
-status: implemented
+status: superseded
+superseded_by: docs/superpowers/specs/2026-12-01-jira-native-reshape-design.md
 created: 2026-11-23
 implemented_by: feat/initial-build
 ---
 
 # jira-agent-collaboration — design
+
+> **Superseded on 2026-12-01** by [the Jira-native reshape](../specs/2026-12-01-jira-native-reshape-design.md). This describes the first build (sub-task items, summary prefixes, description metadata, GitHub only) and is kept as a record.
 
 ## Intent
 

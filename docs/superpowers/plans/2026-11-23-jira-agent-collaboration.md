@@ -1,11 +1,14 @@
 ---
-status: implemented
+status: superseded
+superseded_by: docs/superpowers/specs/2026-12-01-jira-native-reshape-design.md
 created: 2026-11-23
 implemented_by: feat/initial-build
 spec: docs/superpowers/specs/2026-11-23-jira-agent-collaboration-design.md
 ---
 
 # jira-agent-collaboration Implementation Plan
+
+> **Superseded on 2026-12-01** by [the Jira-native reshape](../specs/2026-12-01-jira-native-reshape-design.md). This describes the first build (sub-task items, summary prefixes, description metadata, GitHub only) and is kept as a record.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
