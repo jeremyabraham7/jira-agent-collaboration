@@ -747,3 +747,36 @@ test('a hand-off and a Verify step for a change request in another project name 
   const [step] = stepsOf(env, 'TEAM-10').filter(isVerify);
   assert.match(descriptionText(env, step.key), /Change: PR other\/lib#41: TEAM-10 shared helper/);
 });
+
+test('--project only picks where the change request is read; its name compares against the context default project', async () => {
+  const other = cr({ id: 41, project: 'other/lib', title: 'TEAM-10 shared helper' });
+  const env = epicEnv({ codeHost: fakeHost([PR41, other]) });
+  const flags = ['--reviewed', 'pr-review', '--notify', 'jo', '--note', 'copy changed'];
+  for (const argv of [['41'], ['41', '--project', 'other/lib'], ['41'], ['41', '--project', 'other/lib']]) {
+    const r = await env.jac(['link', 'TEAM-10', ...argv, ...flags]);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [
+    '@Jo Lindqvist PR #41 changed: copy changed', 'PR #41 reviewed with pr-review.',
+    '@Jo Lindqvist PR other/lib#41 changed: copy changed', 'PR other/lib#41 reviewed with pr-review.',
+  ]);
+  const titles = remoteLinks(env, 'TEAM-10').map((l) => l.object.title).sort();
+  assert.deepEqual(titles, ['PR #41: TEAM-10 build the form', 'PR other/lib#41: TEAM-10 shared helper']);
+
+  // --project naming the default project is still the default.
+  const same = githubEnv();
+  assert.equal((await same.jac(['link', 'TEAM-10', '41', '--project', 'example/app'])).code, 0);
+  assert.equal(remoteLinks(same, 'TEAM-10')[0].object.title, 'PR #41: TEAM-10 build the form');
+});
+
+test('link --project other/lib and block --on other/lib#41 name the change request the same way', async () => {
+  const other = cr({ id: 41, project: 'other/lib', title: 'TEAM-10 shared helper' });
+  const env = epicEnv({ codeHost: fakeHost([other]) });
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--project', 'other/lib'])).code, 0);
+  const blocked = await env.jac(['block', 'TEAM-12', '--on', 'TEAM-13,other/lib#41']);
+  assert.equal(blocked.code, 0, blocked.stderr);
+  const linkTitle = remoteLinks(env, 'TEAM-10')[0].object.title;
+  const waitTitle = remoteLinks(env, 'TEAM-12')[0].object.title;
+  assert.equal(linkTitle, 'PR other/lib#41: TEAM-10 shared helper');
+  assert.equal(waitTitle.split(':')[0], linkTitle.split(':')[0]);
+});
