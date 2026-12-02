@@ -4,8 +4,10 @@
 
 const { run } = require('../../lib/cli/main');
 const { createGithub } = require('../../lib/github');
-const { adfToText } = require('../../lib/adf');
-const { boardEnv, capture } = require('../helpers');
+// failOnce, writes, commentTexts and descriptionText live in ../helpers (one definition).
+const {
+  boardEnv, capture, failOnce, writes, commentTexts, descriptionText,
+} = require('../helpers');
 
 const PR41 = {
   number: 41,
@@ -48,26 +50,6 @@ function board({ gh = fakeGh(), ...opts } = {}) {
   return env;
 }
 
-// Makes the board's transport throw (like a dropped connection) on the first
-// request `match(method, path)` accepts; later requests go through.
-function failOnce(env, match) {
-  const inner = env.deps.transport;
-  let failed = false;
-  env.deps.transport = {
-    request: async (method, path, opts) => {
-      if (!failed && match(String(method).toUpperCase(), String(path))) {
-        failed = true;
-        throw new Error('socket hang up');
-      }
-      return inner.request(method, path, opts);
-    },
-  };
-}
-
-const isWrite = (c) => c.method !== 'GET' && !c.path.endsWith('/search/jql');
-const writes = (env) => env.calls.filter(isWrite);
-const commentTexts = (env, key) => env.state.issueByKey(key).comments.map((c) => adfToText(c.body));
-const descriptionText = (env, key) => adfToText(env.state.issueByKey(key).description);
 const issue = (seed, key) => seed.issues.find((i) => i.key === key);
 const reviewsFor = (env, accountId) => [...env.state.issues.values()]
   .filter((r) => r.summary.startsWith('Review:') && r.assignee === accountId);

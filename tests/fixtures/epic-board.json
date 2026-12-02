@@ -1,0 +1,894 @@
+{
+  "_notes": {
+    "purpose": "The Epic board for the Jira-native model (Tasks 7 onward). Project TEAM, site fake.atlassian.net, now 2026-11-23T12:00:00.000Z (JAC_TODAY=2026-11-23). me = acc-alex.",
+    "config": "tests/helpers.js EPIC_CONFIG matches this board (types, status ids, actions by status id, resolutions, Blocks 10000, fields, people alex/sam/jo). epicEnv() seeds this fixture with it.",
+    "people": "acc-alex Alex Rivera (me); acc-sam Sam Okafor; acc-jo Jo Lindqvist; acc-pat Pat Quinn is NOT in config people.",
+    "types": "Epic 10001 (level 1), Story 10002, Task 10003, Bug 10005 (level 0), Sub-task 10004 (level -1).",
+    "statuses": "To Do 10100 (new), In Progress 10101, In Review 10102, Verifying 10104 (indeterminate), Done 10103 (done), Parked 10199 (indeterminate; not in config).",
+    "transitions": "Story/Task/Bug: Start 11 -> In Progress (from To Do, Parked); Request review 21 -> In Review (from In Progress); Verify 24 -> Verifying (from In Progress, In Review); Back to work 23 -> In Progress (from In Review, Verifying); Done 31 -> Done (from every open status; screen requires resolution). Sub-task: Start 11, Done 41 (no screen; resolution set automatically). Epic: Start 11, Done 31. validators: none (tests seed seed.validators[<transition id>]).",
+    "sprints": "Sprint 7 (id 7) closed, ended 2026-11-20; Sprint 8 (id 8) active, ends 2026-12-04. Field customfield_10020.",
+    "versions": "1.4 (id 10200, releaseDate 2026-11-20, unreleased); 1.5 (id 10201, releaseDate 2026-12-10, unreleased).",
+    "fields": "Flagged customfield_10021, Start date customfield_10015, Sprint customfield_10020; the catalog also has a Reviewer user picker customfield_10030 that no screen shows and config does not name.",
+    "boards": "One scrum board, id 1 \"TEAM board\".",
+    "issues": {
+      "TEAM-1": "Epic (Launch), In Progress 10101, assignee alex, due 2026-12-04",
+      "TEAM-2": "Epic (Launch), To Do 10100, assignee sam, start 2026-11-27; blocked by TEAM-20 (Blocks)",
+      "TEAM-3": "Epic (Platform), To Do 10100, assignee sam, start 2026-12-20",
+      "TEAM-10": "Story, kind work, parent TEAM-1, In Progress 10101, sam, Sprint 8",
+      "TEAM-11": "Story, kind work, parent TEAM-1, In Review 10102, sam, Sprint 8, watcher alex",
+      "TEAM-12": "Task, kind work, parent TEAM-1, In Progress 10101, sam, Sprint 7 only (closed, so late in sprint mode), fix version 1.4",
+      "TEAM-13": "Task + jac-need, parent TEAM-1, To Do 10100, sam, reporter alex, due 2026-11-20 (late); Blocks TEAM-17",
+      "TEAM-14": "Task + jac-decision, parent TEAM-1, To Do 10100, alex, due 2026-11-26, watchers sam and pat",
+      "TEAM-15": "Bug, kind work, parent TEAM-1, To Do 10100, unassigned, label later",
+      "TEAM-16": "Story, kind work, parent TEAM-1, Done 10103, sam, resolution Done",
+      "TEAM-17": "Story, kind work, parent TEAM-1, In Progress 10101, sam, flagged; blocked by TEAM-13 (Blocks)",
+      "TEAM-18": "Sub-task + jac-verify (verify step), parent TEAM-11, To Do 10100, jo, due 2026-11-24",
+      "TEAM-19": "Sub-task (plain step), parent TEAM-10, To Do 10100, sam",
+      "TEAM-20": "Task + jac-decision, parent TEAM-2, To Do 10100, alex, due 2026-11-25; Blocks TEAM-2",
+      "TEAM-21": "Story, kind work, parent TEAM-2, To Do 10100, assignee acc-pat (Pat Quinn, not in config people), no sprint",
+      "TEAM-22": "Task, kind work, parent TEAM-3, status 10199 Parked (indeterminate, not in config statuses), sam"
+    }
+  },
+  "me": "acc-alex",
+  "now": "2026-11-23T12:00:00.000Z",
+  "users": [
+    {
+      "accountId": "acc-alex",
+      "displayName": "Alex Rivera",
+      "emailAddress": "alex@example.com"
+    },
+    {
+      "accountId": "acc-sam",
+      "displayName": "Sam Okafor",
+      "emailAddress": "sam@example.com"
+    },
+    {
+      "accountId": "acc-jo",
+      "displayName": "Jo Lindqvist",
+      "emailAddress": "jo@example.com"
+    },
+    {
+      "accountId": "acc-pat",
+      "displayName": "Pat Quinn",
+      "emailAddress": "pat@example.com"
+    }
+  ],
+  "project": {
+    "id": "10000",
+    "key": "TEAM",
+    "name": "Team",
+    "style": "next-gen"
+  },
+  "issueTypes": [
+    {
+      "id": "10001",
+      "name": "Epic",
+      "subtask": false,
+      "hierarchyLevel": 1
+    },
+    {
+      "id": "10002",
+      "name": "Story",
+      "subtask": false,
+      "hierarchyLevel": 0
+    },
+    {
+      "id": "10003",
+      "name": "Task",
+      "subtask": false,
+      "hierarchyLevel": 0
+    },
+    {
+      "id": "10005",
+      "name": "Bug",
+      "subtask": false,
+      "hierarchyLevel": 0
+    },
+    {
+      "id": "10004",
+      "name": "Sub-task",
+      "subtask": true,
+      "hierarchyLevel": -1
+    }
+  ],
+  "statuses": [
+    {
+      "id": "10100",
+      "name": "To Do",
+      "statusCategory": "new"
+    },
+    {
+      "id": "10101",
+      "name": "In Progress",
+      "statusCategory": "indeterminate"
+    },
+    {
+      "id": "10102",
+      "name": "In Review",
+      "statusCategory": "indeterminate"
+    },
+    {
+      "id": "10104",
+      "name": "Verifying",
+      "statusCategory": "indeterminate"
+    },
+    {
+      "id": "10103",
+      "name": "Done",
+      "statusCategory": "done"
+    },
+    {
+      "id": "10199",
+      "name": "Parked",
+      "statusCategory": "indeterminate"
+    }
+  ],
+  "workflows": {
+    "Epic": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Done": []
+    },
+    "Story": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "24",
+          "name": "Verify",
+          "to": "Verifying"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "24",
+          "name": "Verify",
+          "to": "Verifying"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Verifying": [
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Parked": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Done": []
+    },
+    "Task": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "24",
+          "name": "Verify",
+          "to": "Verifying"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "24",
+          "name": "Verify",
+          "to": "Verifying"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Verifying": [
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Parked": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Done": []
+    },
+    "Bug": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "24",
+          "name": "Verify",
+          "to": "Verifying"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "24",
+          "name": "Verify",
+          "to": "Verifying"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Verifying": [
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Parked": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Done": []
+    },
+    "Sub-task": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        },
+        {
+          "id": "41",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "41",
+          "name": "Done",
+          "to": "Done"
+        }
+      ],
+      "Done": []
+    }
+  },
+  "transitionScreens": {
+    "31": {
+      "resolution": {
+        "required": true
+      }
+    }
+  },
+  "validators": {},
+  "resolutions": [
+    {
+      "id": "10000",
+      "name": "Done",
+      "description": "Work has been completed."
+    },
+    {
+      "id": "10001",
+      "name": "Won't Do",
+      "description": "This will not be worked on."
+    }
+  ],
+  "linkTypes": [
+    {
+      "id": "10000",
+      "name": "Blocks",
+      "inward": "is blocked by",
+      "outward": "blocks"
+    },
+    {
+      "id": "10001",
+      "name": "Relates",
+      "inward": "relates to",
+      "outward": "relates to"
+    }
+  ],
+  "fields": {
+    "flagged": "customfield_10021",
+    "startDate": "customfield_10015",
+    "sprint": "customfield_10020"
+  },
+  "fieldCatalog": [
+    {
+      "id": "summary",
+      "name": "Summary",
+      "custom": false,
+      "schema": {
+        "type": "string",
+        "system": "summary"
+      }
+    },
+    {
+      "id": "description",
+      "name": "Description",
+      "custom": false,
+      "schema": {
+        "type": "string",
+        "system": "description"
+      }
+    },
+    {
+      "id": "parent",
+      "name": "Parent",
+      "custom": false,
+      "schema": {
+        "type": "issuelink",
+        "system": "parent"
+      }
+    },
+    {
+      "id": "labels",
+      "name": "Labels",
+      "custom": false,
+      "schema": {
+        "type": "array",
+        "items": "string",
+        "system": "labels"
+      }
+    },
+    {
+      "id": "duedate",
+      "name": "Due date",
+      "custom": false,
+      "schema": {
+        "type": "date",
+        "system": "duedate"
+      }
+    },
+    {
+      "id": "assignee",
+      "name": "Assignee",
+      "custom": false,
+      "schema": {
+        "type": "user",
+        "system": "assignee"
+      }
+    },
+    {
+      "id": "reporter",
+      "name": "Reporter",
+      "custom": false,
+      "schema": {
+        "type": "user",
+        "system": "reporter"
+      }
+    },
+    {
+      "id": "fixVersions",
+      "name": "Fix versions",
+      "custom": false,
+      "schema": {
+        "type": "array",
+        "items": "version",
+        "system": "fixVersions"
+      }
+    },
+    {
+      "id": "resolution",
+      "name": "Resolution",
+      "custom": false,
+      "schema": {
+        "type": "resolution",
+        "system": "resolution"
+      }
+    },
+    {
+      "id": "customfield_10015",
+      "name": "Start date",
+      "custom": true,
+      "schema": {
+        "type": "date",
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+        "customId": 10015
+      }
+    },
+    {
+      "id": "customfield_10020",
+      "name": "Sprint",
+      "custom": true,
+      "schema": {
+        "type": "array",
+        "items": "json",
+        "custom": "com.pyxis.greenhopper.jira:gh-sprint",
+        "customId": 10020
+      }
+    },
+    {
+      "id": "customfield_10021",
+      "name": "Flagged",
+      "custom": true,
+      "schema": {
+        "type": "array",
+        "items": "option",
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
+        "customId": 10021
+      }
+    },
+    {
+      "id": "customfield_10030",
+      "name": "Reviewer",
+      "custom": true,
+      "schema": {
+        "type": "user",
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:userpicker",
+        "customId": 10030
+      }
+    }
+  ],
+  "createmetaFields": {
+    "Epic": [
+      "summary",
+      "description",
+      "labels",
+      "duedate",
+      "customfield_10015",
+      "assignee",
+      "reporter",
+      "customfield_10021"
+    ],
+    "Story": [
+      "summary",
+      "description",
+      "parent",
+      "labels",
+      "duedate",
+      "customfield_10015",
+      "assignee",
+      "reporter",
+      "fixVersions",
+      "customfield_10020",
+      "customfield_10021"
+    ],
+    "Task": [
+      "summary",
+      "description",
+      "parent",
+      "labels",
+      "duedate",
+      "customfield_10015",
+      "assignee",
+      "reporter",
+      "fixVersions",
+      "customfield_10020",
+      "customfield_10021"
+    ],
+    "Bug": [
+      "summary",
+      "description",
+      "parent",
+      "labels",
+      "duedate",
+      "customfield_10015",
+      "assignee",
+      "reporter",
+      "fixVersions",
+      "customfield_10020",
+      "customfield_10021"
+    ],
+    "Sub-task": [
+      "summary",
+      "description",
+      {
+        "fieldId": "parent",
+        "required": true
+      },
+      "labels",
+      "duedate",
+      "customfield_10015",
+      "assignee",
+      "reporter"
+    ]
+  },
+  "boards": [
+    {
+      "id": 1,
+      "name": "TEAM board",
+      "type": "scrum"
+    }
+  ],
+  "sprints": [
+    {
+      "id": 7,
+      "name": "Sprint 7",
+      "state": "closed",
+      "endDate": "2026-11-20T17:00:00.000Z"
+    },
+    {
+      "id": 8,
+      "name": "Sprint 8",
+      "state": "active",
+      "endDate": "2026-12-04T17:00:00.000Z"
+    }
+  ],
+  "versions": [
+    {
+      "id": "10200",
+      "name": "1.4",
+      "released": false,
+      "releaseDate": "2026-11-20"
+    },
+    {
+      "id": "10201",
+      "name": "1.5",
+      "released": false,
+      "releaseDate": "2026-12-10"
+    }
+  ],
+  "issues": [
+    {
+      "key": "TEAM-1",
+      "type": "Epic",
+      "summary": "Checkout redesign",
+      "status": "In Progress",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "assignee": "acc-alex",
+      "duedate": "2026-12-04",
+      "description": "Rebuild the checkout flow."
+    },
+    {
+      "key": "TEAM-2",
+      "type": "Epic",
+      "summary": "Onboarding emails",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "assignee": "acc-sam",
+      "start": "2026-11-27"
+    },
+    {
+      "key": "TEAM-3",
+      "type": "Epic",
+      "summary": "Search indexing",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "assignee": "acc-sam",
+      "start": "2026-12-20"
+    },
+    {
+      "key": "TEAM-10",
+      "type": "Story",
+      "summary": "Build the payment form",
+      "status": "In Progress",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "sprints": [
+        8
+      ]
+    },
+    {
+      "key": "TEAM-11",
+      "type": "Story",
+      "summary": "Address autocomplete",
+      "status": "In Review",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "sprints": [
+        8
+      ],
+      "watchers": [
+        "acc-alex"
+      ]
+    },
+    {
+      "key": "TEAM-12",
+      "type": "Task",
+      "summary": "Tax rounding",
+      "status": "In Progress",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "sprints": [
+        7
+      ],
+      "fixVersions": [
+        "1.4"
+      ]
+    },
+    {
+      "key": "TEAM-13",
+      "type": "Task",
+      "summary": "Logo files",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [
+        "jac-need"
+      ],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "duedate": "2026-11-20",
+      "description": "Send the final logo files as SVG.",
+      "links": [
+        {
+          "type": "Blocks",
+          "outward": "TEAM-17"
+        }
+      ]
+    },
+    {
+      "key": "TEAM-14",
+      "type": "Task",
+      "summary": "Pick the payment provider",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [
+        "jac-decision"
+      ],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-alex",
+      "duedate": "2026-11-26",
+      "watchers": [
+        "acc-sam",
+        "acc-pat"
+      ]
+    },
+    {
+      "key": "TEAM-15",
+      "type": "Bug",
+      "summary": "Coupon field overflows on small screens",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [
+        "later"
+      ],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1"
+    },
+    {
+      "key": "TEAM-16",
+      "type": "Story",
+      "summary": "Cart summary",
+      "status": "Done",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "resolution": "Done",
+      "statuscategorychangedate": "2026-11-18T10:00:00.000Z"
+    },
+    {
+      "key": "TEAM-17",
+      "type": "Story",
+      "summary": "Brand the receipt page",
+      "status": "In Progress",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "flagged": true
+    },
+    {
+      "key": "TEAM-18",
+      "type": "Sub-task",
+      "summary": "Verify address autocomplete",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [
+        "jac-verify"
+      ],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-11",
+      "assignee": "acc-jo",
+      "duedate": "2026-11-24"
+    },
+    {
+      "key": "TEAM-19",
+      "type": "Sub-task",
+      "summary": "Add field validation",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-10",
+      "assignee": "acc-sam"
+    },
+    {
+      "key": "TEAM-20",
+      "type": "Task",
+      "summary": "Choose the email vendor",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [
+        "jac-decision"
+      ],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-2",
+      "assignee": "acc-alex",
+      "duedate": "2026-11-25",
+      "links": [
+        {
+          "type": "Blocks",
+          "outward": "TEAM-2"
+        }
+      ]
+    },
+    {
+      "key": "TEAM-21",
+      "type": "Story",
+      "summary": "Welcome email",
+      "status": "To Do",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-2",
+      "assignee": "acc-pat"
+    },
+    {
+      "key": "TEAM-22",
+      "type": "Task",
+      "summary": "Index rebuild job",
+      "status": "Parked",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-02T10:00:00.000Z",
+      "updated": "2026-11-20T10:00:00.000Z",
+      "parent": "TEAM-3",
+      "assignee": "acc-sam"
+    }
+  ]
+}
