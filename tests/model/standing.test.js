@@ -1,0 +1,139 @@
+'use strict';
+const { test, before } = require('node:test');
+const assert = require('node:assert/strict');
+const { standing } = require('../../lib/model/standing');
+const { loadBoard } = require('../../lib/model/board');
+const { createContext } = require('../../lib/cli/context');
+const { epicEnv, epicConfig, cr } = require('../helpers');
+
+let board;
+let env; // { board, config, today }: the standing() options, dates mode
+let sprint; // the same in sprint mode
+
+before(async () => {
+  const fixture = epicEnv();
+  board = await loadBoard(await createContext(fixture.deps, {}));
+  env = { board, config: epicConfig(), today: '2026-11-23' };
+  sprint = { ...env, config: epicConfig({ dating: { mode: 'sprint' } }) };
+});
+
+// A copy of a board issue with `changes` applied (the board itself stays shared).
+const variant = (key, changes) => ({ ...board.byKey[key], ...changes });
+
+test('in review is waiting on the verify step assignee, not late', () => {
+  const s = standing(board.byKey['TEAM-11'], env);
+  assert.equal(s.state, 'waiting');
+  assert.deepEqual(s.waitingOn.map((p) => p.accountId), ['acc-jo']);
+  assert.deepEqual(s.waitingOn, [{ accountId: 'acc-jo', displayName: 'Jo Lindqvist' }]);
+  assert.equal(s.reason, 'in review');
+  // A past due date does not make it late: waiting wins.
+  assert.equal(standing(variant('TEAM-11', { due: '2026-11-02' }), sprint).state, 'waiting');
+});
+
+test('in review with no step waits on the requested reviewers of its change request', () => {
+  const item = variant('TEAM-11', { steps: [] });
+  const changeRequests = [cr({
+    id: 12, title: 'TEAM-11 checkout copy', keys: ['TEAM-11'], state: 'open',
+    reviewers: [{ login: 'alex-r', state: 'requested' }, { login: 'sam-o', state: 'approved' }],
+  })];
+  const s = standing(item, { ...env, changeRequests });
+  assert.equal(s.state, 'waiting');
+  assert.deepEqual(s.waitingOn.map((p) => p.accountId), ['acc-alex']);
+  assert.deepEqual(s.waitingOn, [{ accountId: 'acc-alex', displayName: 'Alex Rivera' }]);
+});
+
+test('waiting sources: closed steps, the reviewer field, unknown logins, other change requests, none', () => {
+  const closedStep = { ...board.byKey['TEAM-18'], open: false };
+  const changeRequests = [
+    cr({ id: 1, keys: ['TEAM-11'], state: 'open', reviewers: [{ login: 'outside-dev', state: 'requested' }, { login: 'jo-l', state: 'requested' }] }),
+    cr({ id: 2, keys: ['TEAM-11'], state: 'merged', reviewers: [{ login: 'sam-o', state: 'requested' }] }),
+    cr({ id: 3, keys: ['TEAM-10'], state: 'open', reviewers: [{ login: 'sam-o', state: 'requested' }] }),
+    cr({ id: 4, keys: ['TEAM-11'], state: 'open', reviewers: [{ login: 'jo-l', state: 'requested' }] }),
+  ];
+  // A closed verify step is not waited on; the change request's requested reviewers are,
+  // unknown logins as { login }, each person once, merged and unrelated requests ignored.
+  assert.deepEqual(standing(variant('TEAM-11', { steps: [closedStep] }), { ...env, changeRequests }).waitingOn,
+    [{ login: 'outside-dev' }, { accountId: 'acc-jo', displayName: 'Jo Lindqvist' }]);
+  // The reviewer field comes after verify-step assignees and before the change request (ruling 17).
+  const reviewer = { accountId: 'acc-pat', displayName: 'Pat Quinn' };
+  assert.deepEqual(standing(variant('TEAM-11', { steps: [], reviewer }), { ...env, changeRequests }).waitingOn, [reviewer]);
+  assert.deepEqual(standing(variant('TEAM-11', { reviewer }), env).waitingOn.map((p) => p.accountId), ['acc-jo']);
+  // A verify step with no assignee falls through to the next source.
+  const unassigned = { ...board.byKey['TEAM-18'], assignee: null };
+  assert.deepEqual(standing(variant('TEAM-11', { steps: [unassigned], reviewer }), env).waitingOn, [reviewer]);
+  // Nothing to wait on: waiting on no one, still not late.
+  const none = standing(variant('TEAM-11', { steps: [] }), env);
+  assert.deepEqual([none.state, none.waitingOn], ['waiting', []]);
+  // Verifying is waiting too.
+  const verifying = standing(variant('TEAM-10', { stage: 'verifying', due: '2026-11-02' }), env);
+  assert.deepEqual([verifying.state, verifying.reason], ['waiting', 'verifying']);
+});
+
+test('sprint mode: work in an ended sprint is late; work in no sprint is backlog; work in the active sprint is on track', () => {
+  const late = standing(board.byKey['TEAM-12'], sprint);
+  assert.equal(late.state, 'late');
+  assert.equal(late.reason, 'sprint Sprint 7 ended 2026-11-20');
+  assert.deepEqual(late.waitingOn, []);
+  assert.equal(standing(board.byKey['TEAM-21'], sprint).state, 'backlog');
+  assert.equal(standing(board.byKey['TEAM-10'], sprint).state, 'on-track');
+  assert.equal(standing(board.byKey['TEAM-10'], sprint).reason, 'in sprint Sprint 8');
+  assert.equal(standing(board.byKey['TEAM-21'], sprint).reason, 'in no sprint');
+  // A closed sprint is ended even before its end date; one ending today has not ended.
+  const sprints = (list) => variant('TEAM-12', { sprints: list });
+  assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'closed', endDate: '2026-12-01T17:00:00.000Z' }]), sprint).state, 'late');
+  assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'active', endDate: '2026-11-23T17:00:00.000Z' }]), sprint).state, 'on-track');
+  assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'future', endDate: null }]), sprint).state, 'on-track');
+  assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'closed', endDate: null }]), sprint).reason, 'sprint Sprint 9 closed');
+  // Ended in several sprints: the reason names the one that ended last.
+  const twice = standing(sprints([
+    { id: 6, name: 'Sprint 6', state: 'closed', endDate: '2026-11-06T17:00:00.000Z' },
+    { id: 7, name: 'Sprint 7', state: 'closed', endDate: '2026-11-20T17:00:00.000Z' },
+  ]), sprint);
+  assert.deepEqual([twice.state, twice.reason], ['late', 'sprint Sprint 7 ended 2026-11-20']);
+  // A due date set on sprint-mode work still counts.
+  const due = standing(variant('TEAM-10', { due: '2026-11-20' }), sprint);
+  assert.deepEqual([due.state, due.reason], ['late', 'due 2026-11-20']);
+});
+
+test('dates mode: undated work is undated; a need past its due date is late in both modes', () => {
+  assert.equal(standing(board.byKey['TEAM-10'], env).state, 'undated');
+  const need = standing(board.byKey['TEAM-13'], env);
+  assert.deepEqual([need.state, need.reason], ['late', 'due 2026-11-20']);
+  assert.equal(standing(board.byKey['TEAM-13'], sprint).state, 'late');
+  // Sprints do not matter in dates mode.
+  assert.equal(standing(board.byKey['TEAM-12'], env).state, 'undated');
+  assert.equal(standing(variant('TEAM-10', { due: '2026-11-23' }), env).state, 'on-track');
+});
+
+test('needs, decisions and verify steps without a due date are undated in both modes; dated ones are on track', () => {
+  for (const options of [env, sprint]) {
+    assert.equal(standing(variant('TEAM-13', { due: null }), options).state, 'undated');
+    assert.equal(standing(variant('TEAM-14', { due: null }), options).state, 'undated');
+    assert.equal(standing(variant('TEAM-18', { due: null }), options).state, 'undated');
+    assert.equal(standing(board.byKey['TEAM-14'], options).state, 'on-track');
+    assert.equal(standing(board.byKey['TEAM-18'], options).state, 'on-track');
+  }
+  // A plain step and an Epic are never undated.
+  assert.equal(standing(board.byKey['TEAM-19'], env).state, 'on-track');
+  assert.equal(standing(board.byKey['TEAM-3'], env).state, 'on-track');
+});
+
+test('a later-labeled unassigned item is backlog', () => {
+  assert.equal(standing(board.byKey['TEAM-15'], env).state, 'backlog');
+  assert.equal(standing(board.byKey['TEAM-15'], sprint).state, 'backlog');
+  assert.equal(standing(variant('TEAM-15', { due: '2026-11-02' }), env).state, 'backlog');
+  // Assigned, or already started, it is ordinary work again.
+  assert.equal(standing(variant('TEAM-15', { assignee: { accountId: 'acc-sam', displayName: 'Sam Okafor' } }), env).state, 'undated');
+  assert.equal(standing(variant('TEAM-15', { stage: 'developing', statusCategory: 'indeterminate' }), env).state, 'undated');
+  // The label name comes from config.
+  const renamed = { ...env, config: epicConfig({ labels: { later: 'someday' } }) };
+  assert.equal(standing(board.byKey['TEAM-15'], renamed).state, 'undated');
+  assert.equal(standing(variant('TEAM-15', { labels: ['someday'] }), renamed).state, 'backlog');
+});
+
+test('a closed issue is closed whatever else is true', () => {
+  const s = standing(board.byKey['TEAM-16'], env);
+  assert.deepEqual(s, { state: 'closed', waitingOn: [], reason: 'closed' });
+  assert.equal(standing(variant('TEAM-15', { open: false }), env).state, 'closed');
+  assert.equal(standing(variant('TEAM-13', { open: false }), env).state, 'closed');
+});
