@@ -152,3 +152,36 @@ test('sprint mode with no sprint field configured: no sprint lateness, but due d
   assert.equal(standing(variant('TEAM-11', { sprints: [] }), noField).state, 'waiting');
   assert.equal(standing(variant('TEAM-15', { sprints: [] }), noField).state, 'backlog');
 });
+
+test('an open Blocks blocker makes an item waiting on the blocker\'s assignee, never late', () => {
+  // TEAM-17 is blocked by TEAM-13 (open, Sam Okafor) and flagged.
+  const s = standing(board.byKey['TEAM-17'], env);
+  assert.deepEqual(s, { state: 'waiting', waitingOn: [{ accountId: 'acc-sam', displayName: 'Sam Okafor' }], reason: 'blocked by TEAM-13' });
+  // Blocked and past due: waiting, not late; in sprint mode with no sprint too.
+  assert.equal(standing(variant('TEAM-17', { due: '2026-11-02' }), env).state, 'waiting');
+  assert.equal(standing(variant('TEAM-17', { flagged: false }), sprint).state, 'waiting');
+  // An unassigned blocker: waiting on nobody, still named in the reason.
+  const unassigned = { ...board, byKey: { ...board.byKey, 'TEAM-13': { ...board.byKey['TEAM-13'], assignee: null } } };
+  assert.deepEqual(standing(variant('TEAM-17', { flagged: false }), { ...env, board: unassigned }),
+    { state: 'waiting', waitingOn: [], reason: 'blocked by TEAM-13' });
+});
+
+test('a closed blocker does not make an item waiting', () => {
+  const closed = { ...board, byKey: { ...board.byKey, 'TEAM-13': { ...board.byKey['TEAM-13'], open: false } } };
+  const s = standing(variant('TEAM-17', { flagged: false }), { ...env, board: closed });
+  assert.equal(s.state, 'undated');
+  assert.equal(standing(variant('TEAM-17', { flagged: false, due: '2026-11-02' }), { ...env, board: closed }).state, 'late');
+});
+
+test('the Flagged field alone makes an item waiting, with no one named', () => {
+  const s = standing(variant('TEAM-10', { flagged: true, due: '2026-11-02' }), env);
+  assert.deepEqual(s, { state: 'waiting', waitingOn: [], reason: 'flagged' });
+  // A closed issue stays closed, a later backlog item stays backlog.
+  assert.equal(standing(variant('TEAM-16', { flagged: true }), env).state, 'closed');
+  assert.equal(standing(variant('TEAM-15', { flagged: true }), env).state, 'backlog');
+});
+
+test('blocked and in review keeps the review wait', () => {
+  const s = standing(variant('TEAM-17', { stage: 'in-review', steps: board.byKey['TEAM-11'].steps }), env);
+  assert.deepEqual(s, { state: 'waiting', waitingOn: [{ accountId: 'acc-jo', displayName: 'Jo Lindqvist' }], reason: 'in review' });
+});

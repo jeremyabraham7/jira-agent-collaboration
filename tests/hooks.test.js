@@ -52,6 +52,24 @@ test('session-start prints counts and the re-read pointer', async () => {
   assert.match(await sessionStart(mr.deps), /\nopen merge requests: MR !12 — re-read the task/);
 });
 
+test('session-start makes no detail read; the next command does', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 41, title: 'TEAM-11 Address autocomplete', reviewers: [{ login: 'alex-r', state: 'requested' }] }),
+    cr({ id: 60, title: 'TEAM-14 Provider notes', author: { login: 'alex-r' } }),
+  ]);
+  const gets = [];
+  const realGet = codeHost.get;
+  codeHost.get = async (project, id, options) => { gets.push(id); return realGet(project, id, options); };
+  const e = epicEnv({ codeHost });
+  assert.equal(await sessionStart(e.deps), [
+    'jac: 0 late, 3 waiting on you, 0 yours — jac next',
+    'open pull requests: PR #60 — re-read the task before you open, mark ready or merge (jac open-loops)',
+  ].join('\n'));
+  assert.deepEqual(gets, []);
+  assert.equal((await e.jac(['next'])).code, 0);
+  assert.deepEqual(gets, [60, 41]);
+});
+
 test('session-start prints the Jira counts when the code host is unavailable or hangs', async () => {
   for (const codeHost of [fakeHost([], { unavailable: 'gh is not installed' }), fakeHost([], { hang: true })]) {
     assert.equal(await sessionStart(epicEnv({ codeHost }).deps), 'jac: 0 late, 2 waiting on you, 0 yours — jac next');

@@ -43,7 +43,7 @@ test('standingText phrases each standing', () => {
 test('issueLine shows kind, assignee, standing, release, flag and blockers', async () => {
   const { board } = await boardOf(epicEnv());
   const line = (key, changeRequests) => show.issueLine(board.byKey[key], { board, config, today: TODAY, changeRequests });
-  assert.equal(line('TEAM-17'), 'TEAM-17 Work Brand the receipt page — Sam Okafor · undated · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor');
+  assert.equal(line('TEAM-17'), 'TEAM-17 Work Brand the receipt page — Sam Okafor · waiting on Sam Okafor · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor');
   assert.equal(line('TEAM-12'), 'TEAM-12 Work Tax rounding — Sam Okafor · undated · release 1.4');
   assert.equal(line('TEAM-13'), 'TEAM-13 Need Logo files — Sam Okafor · late: due 2026-11-20');
   assert.equal(line('TEAM-18'), 'TEAM-18 Verify Verify address autocomplete — Jo Lindqvist · due 2026-11-24');

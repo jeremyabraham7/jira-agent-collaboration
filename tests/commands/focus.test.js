@@ -22,7 +22,7 @@ const TEAM_1 = [
   '  TEAM-10 Work Build the payment form — Sam Okafor · undated',
   '      TEAM-19 Step Add field validation — Sam Okafor',
   '  TEAM-12 Work Tax rounding — Sam Okafor · undated · release 1.4',
-  '  TEAM-17 Work Brand the receipt page — Sam Okafor · undated · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor',
+  '  TEAM-17 Work Brand the receipt page — Sam Okafor · waiting on Sam Okafor · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor',
   '  TEAM-15 Work Coupon field overflows on small screens — unassigned · backlog',
   '  1 done',
   '',
@@ -43,9 +43,9 @@ test('focuses prints one line per Epic with late and waiting counts', async () =
   const env = epicEnv();
   const { code, stdout, stderr } = await env.jac(['focuses']);
   assert.equal(code, 0, stderr);
-  assert.match(stdout, /TEAM-1 .*1 late.*1 waiting/);
+  assert.match(stdout, /TEAM-1 .*1 late.*2 waiting/);
   assert.equal(stdout, [
-    'TEAM-1 Checkout redesign — developing · 7 open · 1 late · 1 waiting · start none · due 2026-12-04',
+    'TEAM-1 Checkout redesign — developing · 7 open · 1 late · 2 waiting · start none · due 2026-12-04',
     'TEAM-2 Onboarding emails — backlog · 2 open · 0 late · 0 waiting · start 2026-11-27 · due none',
     'TEAM-3 Search indexing — backlog · 1 open · 0 late · 0 waiting · start 2026-12-20 · due none',
     '',
@@ -62,7 +62,7 @@ test('focuses --json prints the board focuses with their counts', async () => {
   const env = epicEnv();
   const data = JSON.parse((await env.jac(['focuses', '--json'])).stdout);
   assert.deepEqual(data.map((f) => [f.key, f.stage, f.initiative, f.openItems, f.late, f.waiting]), [
-    ['TEAM-1', 'developing', 'Launch', 7, 1, 1],
+    ['TEAM-1', 'developing', 'Launch', 7, 1, 2],
     ['TEAM-2', 'backlog', 'Launch', 2, 0, 0],
     ['TEAM-3', 'backlog', 'Platform', 1, 0, 0],
   ]);
