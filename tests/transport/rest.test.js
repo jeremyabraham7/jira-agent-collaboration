@@ -170,3 +170,13 @@ test('a 429 on POST /issue is retried', async () => {
   assert.equal(calls.length, 2);
   assert.deepEqual(sleeps, [1000]);
 });
+
+test('baseUrl replaces the site as the request base and loses its trailing slash', async () => {
+  const calls = [];
+  const fetch = async (url) => { calls.push(url); return json(200, { accountId: 'a' }); };
+  const transport = createRestTransport({
+    site: 'x.atlassian.net', baseUrl: 'https://api.atlassian.com/ex/jira/abc/', email: 'me@x.io', token: TOKEN, fetch,
+  });
+  await transport.request('GET', '/rest/api/3/myself');
+  assert.deepEqual(calls, ['https://api.atlassian.com/ex/jira/abc/rest/api/3/myself']);
+});

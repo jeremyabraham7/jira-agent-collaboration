@@ -119,3 +119,27 @@ test('a command whose module is not built yet reports it and exits 1', async () 
   try { assert.equal(await run(['__missing'], d), 1); } finally { delete COMMANDS.__missing; }
   assert.match(io.text().stderr, /not implemented/);
 });
+
+test('createContext sends requests to config.baseUrl, else the credentials baseUrl, else the site', async () => {
+  const { createContext } = require('../../lib/cli/context');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { tmpDir, EPIC_CONFIG, capture } = require('../helpers');
+  const urls = [];
+  const fetch = async (url) => { urls.push(url); return new Response(JSON.stringify({ accountId: 'acc-alex', displayName: 'Alex Rivera' }), { status: 200 }); };
+  const attempt = async (config, extraEnv) => {
+    const cwd = tmpDir('jac-repo-');
+    fs.writeFileSync(path.join(cwd, '.jira-agent.json'), JSON.stringify(config));
+    const io = capture();
+    urls.length = 0;
+    await createContext({
+      env: { JIRA_SITE: 'fake.atlassian.net', JIRA_EMAIL: 'a@example.com', JIRA_API_TOKEN: 't', ...extraEnv },
+      cwd, stdout: io.stdout, stderr: io.stderr, fetch, home: tmpDir('jac-home-'),
+      exec: (c, a, o, cb) => cb(new Error('no git')),
+    });
+    return urls[0];
+  };
+  assert.equal(await attempt(EPIC_CONFIG, {}), 'https://fake.atlassian.net/rest/api/3/myself');
+  assert.equal(await attempt(EPIC_CONFIG, { JIRA_BASE_URL: 'https://api.atlassian.com/ex/jira/abc' }), 'https://api.atlassian.com/ex/jira/abc/rest/api/3/myself');
+  assert.equal(await attempt({ ...EPIC_CONFIG, baseUrl: 'https://api.atlassian.com/ex/jira/cfg/' }, { JIRA_BASE_URL: 'https://api.atlassian.com/ex/jira/abc' }), 'https://api.atlassian.com/ex/jira/cfg/rest/api/3/myself');
+});

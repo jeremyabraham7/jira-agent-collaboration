@@ -87,3 +87,12 @@ test('a command refuses credentials for another site than .jira-agent.json names
   await run(['next'], { env, cwd, stdout: same.stdout, stderr: same.stderr, fetch: async () => { throw new Error('no network'); } });
   assert.doesNotMatch(same.text().stderr, /is for/);
 });
+
+test('loadCredentials reads baseUrl from JIRA_BASE_URL or the file, and omits it otherwise', () => {
+  const fromEnv = loadCredentials({ env: { ...ENV, JIRA_BASE_URL: 'https://api.atlassian.com/ex/jira/abc' }, home: tmpDir() });
+  assert.equal(fromEnv.baseUrl, 'https://api.atlassian.com/ex/jira/abc');
+  const fromFile = loadCredentials({ env: {}, home: homeWith({ ...FILE, baseUrl: 'https://api.atlassian.com/ex/jira/def' }) });
+  assert.equal(fromFile.baseUrl, 'https://api.atlassian.com/ex/jira/def');
+  assert.equal(loadCredentials({ env: ENV, home: tmpDir() }).baseUrl, undefined);
+  assert.equal(loadCredentials({ env: {}, home: homeWith(FILE) }).baseUrl, undefined);
+});
