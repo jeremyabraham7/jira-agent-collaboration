@@ -88,11 +88,11 @@ test('refTools builds GitLab urls and refs for nested groups and self-managed ho
   assert.equal(t.label(12), 'MR !12');
   assert.deepEqual(t.parseRef('https://gitlab.example.com/group/sub/app/-/merge_requests/12/diffs?view=inline'), { host: 'gitlab.example.com', project: 'group/sub/app', id: 12, url: 'https://gitlab.example.com/group/sub/app/-/merge_requests/12' });
   assert.equal(t.parseRef('https://gitlab.example.com/group/sub/app/-/issues/12'), null);
-  assert.equal(t.requestReviewCommand('group/sub/app', 12, 'sam-o'), 'glab mr update 12 --repo https://gitlab.example.com/group/sub/app --reviewer sam-o');
-  assert.equal(refTools('gitlab', 'gitlab.com').requestReviewCommand('group/app', 3, 'jo-l'), 'glab mr update 3 --repo group/app --reviewer jo-l');
+  assert.equal(t.requestReviewCommand('group/sub/app', 12, 'sam-o'), 'glab mr update 12 --repo https://gitlab.example.com/group/sub/app --reviewer +sam-o');
+  assert.equal(refTools('gitlab', 'gitlab.com').requestReviewCommand('group/app', 3, 'jo-l'), 'glab mr update 3 --repo group/app --reviewer +jo-l');
   assert.equal(refTools('github', 'github.example.com').requestReviewCommand('example/app', 3, 'jo-l'), 'gh pr edit 3 --repo github.example.com/example/app --add-reviewer jo-l');
 });
 
 test('refTools refuses an unknown provider', () => {
-  assert.throws(() => refTools('bitbucket', 'bitbucket.org'), /unknown code host provider "bitbucket"/);
+  assert.throws(() => refTools('other', 'code.example.com'), /unknown code host provider "other"/);
 });

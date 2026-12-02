@@ -111,9 +111,9 @@ test('get ignores detail and lineCounts, returns copies, and rejects an unknown 
 
 test('requestReviewCommand prints the provider command', () => {
   assert.equal(createFakeCodeHost().requestReviewCommand('example/app', 12, 'sam-o'), 'gh pr edit 12 --repo example/app --add-reviewer sam-o');
-  assert.equal(createFakeCodeHost({ provider: 'gitlab' }).requestReviewCommand('group/sub/app', 12, 'sam-o'), 'glab mr update 12 --repo group/sub/app --reviewer sam-o');
+  assert.equal(createFakeCodeHost({ provider: 'gitlab' }).requestReviewCommand('group/sub/app', 12, 'sam-o'), 'glab mr update 12 --repo group/sub/app --reviewer +sam-o');
 });
 
 test('an unknown provider is refused', () => {
-  assert.throws(() => createFakeCodeHost({ provider: 'bitbucket' }), /unknown code host provider "bitbucket"/);
+  assert.throws(() => createFakeCodeHost({ provider: 'other' }), /unknown code host provider "other"/);
 });
