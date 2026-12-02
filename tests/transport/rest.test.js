@@ -144,3 +144,29 @@ test('empty 201/204 body resolves to null', async () => {
   assert.equal(await transport.request('PUT', '/p', { body: {} }), null);
   assert.equal(await transport.request('POST', '/p', { body: {} }), null);
 });
+
+test('a 503 on POST /issue is not retried; a 503 on GET and on POST /search/jql is', async () => {
+  const unavailable = () => json(503, {}, { 'retry-after': '1' });
+
+  const post = harness([unavailable(), json(200, { key: 'TEAM-1' })]);
+  await assert.rejects(
+    post.transport.request('POST', '/rest/api/3/issue', { body: {} }),
+    (e) => e instanceof JiraError && e.status === 503,
+  );
+  assert.equal(post.calls.length, 1);
+
+  const get = harness([unavailable(), json(200, { accountId: 'a' })]);
+  assert.deepEqual(await get.transport.request('GET', '/rest/api/3/myself'), { accountId: 'a' });
+  assert.equal(get.calls.length, 2);
+
+  const search = harness([unavailable(), json(200, { issues: [] })]);
+  assert.deepEqual(await search.transport.request('POST', '/rest/api/3/search/jql', { body: {} }), { issues: [] });
+  assert.equal(search.calls.length, 2);
+});
+
+test('a 429 on POST /issue is retried', async () => {
+  const { transport, calls, sleeps } = harness([json(429, {}, { 'retry-after': '1' }), json(201, { key: 'TEAM-2' })]);
+  assert.deepEqual(await transport.request('POST', '/rest/api/3/issue', { body: {} }), { key: 'TEAM-2' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(sleeps, [1000]);
+});

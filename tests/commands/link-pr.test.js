@@ -213,3 +213,21 @@ test('rereadLines falls back to the last 7 days and says when there is nothing n
     'Task read through: 2026-11-23T12:00:00.000Z',
   ]);
 });
+
+test('re-read cutoff is the later of my last comment and the recorded read time', async () => {
+  const pr = { ...PR41, body: 'Closes TEAM-11\n\nTask read through: 2026-11-21T12:00:00.000Z' };
+  const env = board({
+    gh: fakeGh({ prs: [pr] }),
+    mutate: (seed) => {
+      issue(seed, 'TEAM-11').comments.push(
+        { author: 'acc-alex', body: 'Looking at it.', created: '2026-11-20T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'First ask.', created: '2026-11-21T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'Second ask.', created: '2026-11-22T10:00:00.000Z' },
+      );
+    },
+  });
+  const r = await env.jac(['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11']);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n').filter((l) => l.includes('TEAM-11 2026-'));
+  assert.deepEqual(lines, ['  TEAM-11 2026-11-22 10:00 UTC Sam Okafor: Second ask.']);
+});
