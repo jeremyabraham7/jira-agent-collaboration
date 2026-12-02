@@ -1,10 +1,24 @@
 {
   "site": "example.atlassian.net",
+  "baseUrl": null,
   "project": { "key": "TEAM", "id": "10000" },
+  "types": {
+    "focus": { "id": "10001", "name": "Epic" },
+    "work": [{ "id": "10002", "name": "Story" }, { "id": "10003", "name": "Task" }],
+    "task": { "id": "10003", "name": "Task" },
+    "decision": null,
+    "step": { "id": "10004", "name": "Subtask" }
+  },
+  "statuses": {
+    "10100": { "name": "To Do", "category": "new", "stage": "backlog" },
+    "10101": { "name": "In Progress", "category": "indeterminate", "stage": "developing" },
+    "10102": { "name": "In Review", "category": "indeterminate", "stage": "in-review" },
+    "10103": { "name": "Done", "category": "done", "stage": "done" }
+  },
   "hierarchy": { "initiative": "Epic", "focus": ["Story", "Task"], "item": "Subtask" },
   "issueTypeIds": { "Epic": "10001", "Story": "10002", "Task": "10003", "Subtask": "10004" },
   "initiatives": {
-    "checkout": { "epic": "TEAM-12", "branches": ["feat/checkout*"] }
+    "checkout": { "epics": ["TEAM-12"], "branches": ["feat/checkout*"] }
   },
   "stages": {
     "backlog": ["To Do", "Backlog"],
@@ -15,15 +29,30 @@
   },
   "actions": {
     "item": { "start": "In Progress", "submit-review": "In Review", "request-changes": "In Progress", "approve": "Approve", "close": "Done" },
-    "focus": { "start": "In Progress", "close": "Done", "submit-review": "In Review" }
+    "focus": { "start": "In Progress", "close": "Done", "submit-review": "In Review" },
+    "work": { "start": "10101", "submit-review": "10102", "submit-verify": null, "request-changes": "10101", "close": "10103" },
+    "step": { "start": "10101", "close": "10103" }
   },
+  "resolutions": { "done": "10000", "wontDo": "10001" },
   "people": {
-    "alex": { "accountId": "replace-with-account-id", "name": "Alex Doe", "github": "alexd" },
-    "sam": { "accountId": "replace-with-account-id", "name": "Sam Roe", "github": "samr" }
+    "alex": { "accountId": "replace-with-account-id", "name": "Alex Doe", "login": "alexd", "github": "alexd" },
+    "sam": { "accountId": "replace-with-account-id", "name": "Sam Roe", "login": "samr", "github": "samr" }
   },
-  "labels": { "kindPrefix": "kind-" },
-  "links": { "review": "Relates", "blocks": "Blocks", "swapDirection": false },
-  "fields": { "startDate": null, "flagged": null },
+  "labels": { "kindPrefix": "kind-", "need": "jac-need", "decision": "jac-decision", "verify": "jac-verify", "later": "later" },
+  "links": { "review": "Relates", "blocks": { "id": "10000", "name": "Blocks" }, "swapDirection": false },
+  "fields": { "startDate": null, "flagged": null, "sprint": null, "reviewer": null },
+  "dating": { "mode": "dates" },
+  "verify": { "mode": "subtask" },
+  "codeHost": {
+    "provider": "github",
+    "host": null,
+    "projects": ["example/app"],
+    "defaultProject": "example/app",
+    "devPanel": false,
+    "major": { "lines": 400, "files": 20, "sensitivePaths": [] }
+  },
+  "createDefaults": {},
+  "tool": { "minVersion": null },
   "github": { "repos": ["example-org/example-repo"], "defaultRepo": "example-org/example-repo" },
   "holidays": ["2026-12-25"],
   "decideByWeekdays": [2, 4],
