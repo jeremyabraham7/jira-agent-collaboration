@@ -12,6 +12,8 @@ const assert = require('node:assert/strict');
 const {
   epicEnv, cr, fakeHost, writes, commentTexts, descriptionText, stepsOf, failOnce,
 } = require('../helpers');
+const { createContext } = require('../../lib/cli/context');
+const { rereadLines } = require('../../lib/reread');
 
 const PR41 = cr({ id: 41, title: 'TEAM-10 build the form', sourceBranch: 'feat/team-10-form' });
 const URL41 = 'https://github.com/example/app/pull/41';
@@ -20,13 +22,29 @@ const isVerify = (step) => step.labels.includes('jac-verify');
 const remoteLinks = (env, key) => env.state.issueByKey(key).remoteLinks;
 const issue = (seed, key) => seed.issues.find((i) => i.key === key);
 const toFinish = (stdout) => stdout.split('\n').filter((l) => l.startsWith('to finish: ')).map((l) => l.slice('to finish: '.length));
-// Runs a printed `jac ...` line the way a shell would split this test's quoting
-// (single-quoted words, no escapes inside them).
+// The argv a POSIX shell makes of a printed `jac ...` line: words split on
+// spaces; inside a word, '...' is literal and \x is x (so 'a'\''b' is a'b).
 function argvOf(line) {
   const words = [];
-  const re = /'([^']*)'|(\S+)/g;
-  let m;
-  while ((m = re.exec(line))) words.push(m[1] !== undefined ? m[1] : m[2]);
+  let word = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === ' ') {
+      if (word !== null) words.push(word);
+      word = null;
+    } else if (ch === "'") {
+      const end = line.indexOf("'", i + 1);
+      assert.ok(end > i, `unterminated quote in ${line}`);
+      word = (word || '') + line.slice(i + 1, end);
+      i = end;
+    } else if (ch === '\\') {
+      word = (word || '') + line[i + 1];
+      i += 1;
+    } else {
+      word = (word || '') + ch;
+    }
+  }
+  if (word !== null) words.push(word);
   assert.equal(words.shift(), 'jac');
   return words;
 }
@@ -386,8 +404,8 @@ test('--self-review and --reviewed each record one comment and need no hand-off'
   const other = epicEnv({ codeHost: fakeHost([cr({ id: 45, title: 'TEAM-12 tax rounding' })]) });
   const r3 = await other.jac(['link', 'TEAM-12', '45', '--reviewed', 'pr-review']);
   assert.equal(r3.code, 0, r3.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed: copy change only']);
-  assert.deepEqual(commentTexts(other, 'TEAM-12'), ['Reviewed with pr-review.']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed PR #41: copy change only']);
+  assert.deepEqual(commentTexts(other, 'TEAM-12'), ['PR #45 reviewed with pr-review.']);
   assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
   const both = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--self-review', 'small']);
   assert.equal(both.code, 1);
@@ -515,7 +533,8 @@ test('a link that stops partway prints one re-run line for every unfinished writ
   assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
 
   // The printed line, run as a shell would ('\'' closes, escapes and reopens).
-  const again = await env.jac(argv);
+  assert.deepEqual(argvOf(rerun), ['link', 'TEAM-10', 'example/app#41', ...argv.slice(3)]);
+  const again = await env.jac(argvOf(rerun));
   assert.equal(again.code, 0, again.stderr);
   assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
   assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 1);
@@ -567,4 +586,131 @@ test('verify.mode status says --env is not recorded', async () => {
   const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging']);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /environment staging is not recorded in verify\.mode "status"/);
+});
+
+test('each change request on an item gets its own outcome and notify comment; a re-run for the same one posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([PR41, cr({ id: 42, title: 'TEAM-10 follow-up' })]) });
+  for (const ref of ['41', '42', '41', '42']) {
+    const r = await env.jac(['link', 'TEAM-10', ref, '--reviewed', 'pr-review', '--notify', 'jo', '--note', 'copy changed']);
+    assert.equal(r.code, 0, r.stderr);
+  }
+  const self = await env.jac(['link', 'TEAM-10', '42', '--self-review', 'copy only']);
+  assert.equal(self.code, 0, self.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [
+    '@Jo Lindqvist PR #41 changed: copy changed', 'PR #41 reviewed with pr-review.',
+    '@Jo Lindqvist PR #42 changed: copy changed', 'PR #42 reviewed with pr-review.',
+    'Self-reviewed PR #42: copy only',
+  ]);
+});
+
+test('on gitlab the outcome comments name the MR', async () => {
+  const mr = cr({ provider: 'gitlab', host: 'gitlab.com', project: 'group/sub/app', id: 12, title: 'TEAM-10 build the form', sourceBranch: 'TEAM-10-form' });
+  const env = epicEnv({
+    remote: 'git@gitlab.com:group/sub/app.git',
+    codeHost: fakeHost([mr], { provider: 'gitlab', project: 'group/sub/app' }),
+    mutate: (seed, config) => { config.codeHost = { provider: 'gitlab', projects: ['group/sub/app'], defaultProject: 'group/sub/app', devPanel: false }; },
+  });
+  assert.equal((await env.jac(['link', 'TEAM-10', '!12', '--self-review', 'copy only'])).code, 0);
+  assert.equal((await env.jac(['link', 'TEAM-10', '!12', '--reviewed', 'pr-review'])).code, 0);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed MR !12: copy only', 'MR !12 reviewed with pr-review.']);
+});
+
+test('status mode sends the reviewer on the submit-verify transition when its screen has the field', async () => {
+  const env = githubEnv({
+    mutate: (seed, config) => {
+      config.verify = { mode: 'status' };
+      config.fields.reviewer = 'customfield_10030';
+      seed.transitionScreens['24'] = { customfield_10030: { required: false } };
+    },
+  });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 0, r.stderr);
+  const rec = env.state.issueByKey('TEAM-10');
+  assert.equal(rec.status, 'Verifying');
+  assert.deepEqual(rec.custom.customfield_10030, { accountId: 'acc-jo' });
+  const issueWrites = writes(env).filter((c) => c.path.includes('/issue/TEAM-10') && !c.path.endsWith('/remotelink'));
+  assert.deepEqual(issueWrites.map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`), ['POST /issue/TEAM-10/transitions']);
+  assert.deepEqual(issueWrites[0].body.fields, { customfield_10030: { accountId: 'acc-jo' } });
+});
+
+test('status mode with the reviewer field only on the edit screen moves the item, then edits the field', async () => {
+  const env = githubEnv({ mutate: statusMode });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 0, r.stderr);
+  const order = writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
+  assert.deepEqual(order, ['POST /issue/TEAM-10/transitions', 'POST /issue/TEAM-10/remotelink', 'PUT /issue/TEAM-10']);
+  assert.equal(writes(env)[0].body.fields, undefined);
+});
+
+test('status mode refuses, writing nothing, when the reviewer field is on neither screen', async () => {
+  const env = githubEnv({
+    mutate: (seed, config) => { config.verify = { mode: 'status' }; config.fields.reviewer = 'customfield_10030'; },
+  });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Reviewer \(customfield_10030\) is not on the "Verify" transition screen or the edit screen of TEAM-10 \(Story\)/);
+  assert.equal(writes(env).length, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+});
+
+test('re-dating an overdue Verify step is refused, writing nothing, when the due date is not on its edit screen', async () => {
+  const env = epicEnv({
+    codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]),
+    mutate: (seed) => {
+      issue(seed, 'TEAM-18').duedate = '2026-11-20';
+      seed.createmetaFields['Sub-task'] = seed.createmetaFields['Sub-task'].filter((f) => f !== 'duedate');
+    },
+  });
+  const r = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Due date \(duedate\) is not on the edit screen of TEAM-18 \(Sub-task\)/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('--hand-to on a closed item is refused naming its status; a plain link is allowed', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 47, title: 'TEAM-16 cart summary' })]) });
+  for (const purpose of ['review', 'verify']) {
+    const r = await env.jac(['link', 'TEAM-16', '47', '--hand-to', 'jo', '--for', purpose]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /TEAM-16 is closed \(Done\)/);
+  }
+  assert.equal(writes(env).length, 0);
+  const plain = await env.jac(['link', 'TEAM-16', '47']);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.equal(remoteLinks(env, 'TEAM-16').length, 1);
+});
+
+test('the old link-pr flags --pr, --item and --repo are refused with the new form', async () => {
+  for (const argv of [
+    ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11'],
+    ['link-mr', 'TEAM-10', '--repo', 'example/app'],
+  ]) {
+    const env = githubEnv({ branch: 'feat/team-10-form' });
+    const r = await env.jac(argv);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /--pr, --item and --repo are gone: jac link <item> \[<ref>\]/);
+    assert.equal(writes(env).length, 0);
+  }
+});
+
+test('rereadLines falls back to the last 7 days and says when there is nothing new', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: 'Too old.', created: '2026-11-15T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'Legal replied.', created: '2026-11-17T10:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  assert.deepEqual(await rereadLines(ctx, ['TEAM-12']), [
+    'Comments since your last read:',
+    '  TEAM-12 2026-11-17 10:00 UTC Sam Okafor: Legal replied.',
+    'Task read through: 2026-11-23T12:00:00.000Z',
+  ]);
+  assert.deepEqual(await rereadLines(ctx, ['TEAM-13'], { since: '2026-11-01T00:00:00Z' }), [
+    'Comments since your last read:',
+    '  none',
+    'Task read through: 2026-11-23T12:00:00.000Z',
+  ]);
 });
