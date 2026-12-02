@@ -590,3 +590,11 @@ test('issue properties: GET is 404 until PUT stores the value, a seeded one read
   assert.deepEqual(seeded.value, { by: 'acc-alex', at: '2026-11-20T10:00:00.000Z' });
   await assert.rejects(t.request('GET', '/rest/api/3/issue/TEAM-404/properties/jac.flag'), (err) => err.status === 404);
 });
+
+test('a custom field set through the screen renders back; a user picker renders as the user', async () => {
+  const { t } = epic((s) => { s.createmetaFields.Story.push('customfield_10030'); });
+  await t.request('PUT', '/rest/api/3/issue/TEAM-10', { body: { fields: { customfield_10030: { accountId: 'acc-jo' } } } });
+  const { fields } = await t.request('GET', '/rest/api/3/issue/TEAM-10');
+  assert.equal(fields.customfield_10030.accountId, 'acc-jo');
+  assert.equal(fields.customfield_10030.displayName, 'Jo Lindqvist');
+});

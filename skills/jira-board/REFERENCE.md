@@ -125,20 +125,9 @@ only: closes it with the resolution (Won't Do with `--wont-do`) and the comment
 ### release
 - `jac release <name> <key...>`
 
-### link-pr
-`jac link-pr <focus> --pr <n> [--repo owner/name] [--item <dev-key>] [--note "..."]`
-plus one mode:
-- `--hand-to <person> --item <dev-key> [--for review|ux-check|verify|merge] [--env X]`:
-  comments on the Dev item and focus, moves the Dev item to its
-  `submit-review` action (it stays with its owner), and creates (or reuses, with
-  an "Asked again" comment) a sibling `Review:` sub-task assigned to the
-  reviewer, due `soon`, linked to the Dev item, owner added as watcher.
-- `--self-review --note "..."`: a comment only; the owner merges and closes.
-- `--reviewed pr-review|superpowers --note "..."`: records which review ran.
-- No mode: a link comment only.
-Every form prints the re-read of comments by others since your last. All the
-transitions a multi-step form needs are resolved before the first write; if one
-is unavailable it writes nothing and says why.
+### link
+`jac link <item> [<ref>] [--hand-to <person> [--for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <p>]`
+(old names `link-pr` and `link-mr` still run it). Full text: Task 26.
 
 ### sync-prs
 `jac sync-prs [--include-drafts] [--dry-run]` files missing Review items for
