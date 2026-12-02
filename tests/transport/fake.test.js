@@ -377,6 +377,16 @@ test('remote links: a new globalId adds, PUT replaces by id, DELETE removes, and
   assert.deepEqual(await t.request('GET', '/rest/api/3/issue/TEAM-11/remotelink'), []);
 });
 
+test('remote links: GET returns every link; a globalId lookup is not modeled and is refused', async () => {
+  const { t } = epic();
+  const path = '/rest/api/3/issue/TEAM-10/remotelink';
+  await t.request('POST', path, { body: { globalId: 'g1', object: { url: 'https://x/1', title: 'one' } } });
+  await t.request('POST', path, { body: { globalId: 'g2', object: { url: 'https://x/2', title: 'two' } } });
+  assert.deepEqual((await t.request('GET', path)).map((l) => l.globalId), ['g1', 'g2']);
+  await rejects(t.request('GET', path, { query: { globalId: 'g1' } }), 400, /globalId/);
+  await rejects(t.request('GET', `${path}?globalId=g2`), 400, /list and match/);
+});
+
 test('transitions expand screen fields and a required resolution is enforced', async () => {
   const { t } = epic();
   const { transitions } = await t.request('GET', '/rest/api/3/issue/TEAM-10/transitions', { query: { expand: 'transitions.fields' } });
