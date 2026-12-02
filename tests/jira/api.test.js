@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createFakeJira } = require('../../lib/transport/fake');
 const { createJira } = require('../../lib/jira/api');
-const { loadFixture, tmpDir } = require('../helpers');
+const { loadFixture, tmpDir, epicConfig } = require('../helpers');
 
 const config = {
   site: 'fake.atlassian.net',
@@ -232,4 +232,34 @@ test('attach uploads a file as multipart', async () => {
   assert.equal(made[0].filename, 'notes.txt');
   assert.equal(made[0].size, 5);
   assert.equal(lastCall(calls).path, '/rest/api/3/issue/TEAM-3/attachments');
+});
+
+test('getTransitions with fields expands the transition screens; without, it does not', async () => {
+  const fake = createFakeJira(loadFixture('epic-board'));
+  const jira = createJira(fake.transport, epicConfig());
+  const plain = await jira.getTransitions('TEAM-10');
+  assert.equal(lastCall(fake.calls).query.expand, undefined);
+  assert.equal(plain.every((t) => !('fields' in t)), true);
+  const full = await jira.getTransitions('TEAM-10', { withFields: true });
+  assert.equal(lastCall(fake.calls).query.expand, 'transitions.fields');
+  const done = full.find((t) => t.id === '31');
+  assert.equal(done.name, 'Done');
+  assert.equal(done.to.id, '10103');
+  assert.equal(done.to.statusCategory.key, 'done');
+  assert.equal(done.fields.resolution.required, true);
+  assert.deepEqual(full.find((t) => t.id === '21').fields, {});
+});
+
+test('doTransition sends fields beside the transition and comment in one request', async () => {
+  const fake = createFakeJira(loadFixture('epic-board'));
+  const jira = createJira(fake.transport, epicConfig());
+  const before = fake.calls.length;
+  await jira.doTransition('TEAM-10', '31', { commentMd: 'Shipped.', fields: { resolution: { id: '10000' } } });
+  assert.equal(fake.calls.length - before, 1);
+  const body = lastCall(fake.calls).body;
+  assert.deepEqual(body.transition, { id: '31' });
+  assert.deepEqual(body.fields, { resolution: { id: '10000' } });
+  assert.equal(body.update.comment[0].add.body.type, 'doc');
+  await jira.doTransition('TEAM-11', '23', { fields: {} });
+  assert.equal('fields' in lastCall(fake.calls).body, false);
 });
