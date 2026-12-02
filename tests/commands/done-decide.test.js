@@ -247,16 +247,29 @@ test('done prints comments by others since my last read before closing', async (
   assert.ok(lines.indexOf('done TEAM-12') > header + 2, r.stdout);
 });
 
-// The flag is derived, not owned (Task 16): it goes when nothing blocks the
-// issue any more, whoever set it, and stays while a wait remains. No comment
-// text is read to decide, and clearing posts no comment (spec section 14).
-test('closing the last blocker clears the flag and pings the blocked assignee', async () => {
-  const env = epicEnv();
+// jac's flag carries the issue property jac.flag (Task 16, spec section 6):
+// only such a flag is cleared, only when nothing blocks the issue any more, and
+// clearing posts no comment (spec section 14). No comment text is read.
+const JAC_FLAG = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
+
+test('closing the last blocker clears the jac flag and pings the blocked assignee', async () => {
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-17').properties = { ...JAC_FLAG }; } });
   const r = await env.jac(['done', 'TEAM-13', '--note', 'sent the SVGs']);
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);
   assert.ok(!env.state.issueByKey('TEAM-17').flagged);
+  assert.equal(env.state.issueByKey('TEAM-17').properties['jac.flag'], undefined);
   assert.match(r.stdout, /^unblocked: pinged TEAM-17$/m);
+});
+
+test('a flag a person set by hand stays when the blocker closes', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-13']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);
+  assert.ok(env.state.issueByKey('TEAM-17').flagged);
+  assert.equal(writes(env).filter((c) => c.method === 'PUT' && c.path.endsWith('/issue/TEAM-17')).length, 0);
+  assert.match(r.stdout, /^TEAM-17 stays flagged: the flag was not set by jac$/m);
 });
 
 test('the flag stays when the blocker closes while a wait remains', async () => {
@@ -267,6 +280,7 @@ test('the flag stays when the blocker closes while a wait remains', async () => 
         relationship: 'waits on',
         object: { url: 'https://github.com/example/app/pull/57', title: 'PR #57: API change' },
       }];
+      issue(seed, 'TEAM-17').properties = { ...JAC_FLAG };
     },
   });
   const r = await env.jac(['done', 'TEAM-13']);

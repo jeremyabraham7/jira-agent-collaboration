@@ -3,9 +3,10 @@
 // transport; reads (GET and the search POSTs) still do. Each ported command adds
 // its entries here (and removes them from dry-run.test.js).
 //
-// An entry is { argv, mutate?, codeHost?, before? }: `mutate(seed, config)` and
-// `codeHost` go to epicEnv, and `before(env)` runs (and may write) before the
-// dry run, for entries that need a seeded wait or similar state.
+// An entry is { argv, mutate?, codeHost?, before?, expect? }: `mutate(seed,
+// config)` and `codeHost` go to epicEnv, `before(env)` runs (and may write)
+// before the dry run, for entries that need a seeded wait or similar state,
+// and each `expect` pattern must appear in the printed dry run.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,14 +21,24 @@ const withUpdates = (seed) => {
     { author: 'acc-alex', body: 'Updates (Alex Rivera)\n\n- 2026-11-20: Form wired', created: '2026-11-20T10:00:00.000Z' },
   ];
 };
+// TEAM-17's flag is jac's (issue property jac.flag), so clearing it is printed too.
+const jacFlag17 = (seed) => {
+  seed.issues.find((i) => i.key === 'TEAM-17').properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
+};
+const PROPERTY_PUT = /DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\/properties\/jac\.flag/;
+const PROPERTY_DELETE = (key) => new RegExp(`DRY RUN DELETE /rest/api/3/issue/${key}/properties/jac\\.flag`);
 // block on a change request reads it from the code host; unblock --from #57 needs a recorded wait.
 const pr57 = () => fakeHost([cr({ id: 57, title: 'API change' })]);
 const waitingOn57 = (seed) => {
-  seed.issues.find((i) => i.key === 'TEAM-10').remoteLinks = [{
+  const ten = seed.issues.find((i) => i.key === 'TEAM-10');
+  ten.remoteLinks = [{
     globalId: 'jac-wait:https://github.com/example/app/pull/57',
     relationship: 'waits on',
     object: { url: 'https://github.com/example/app/pull/57', title: 'PR #57: API change' },
   }];
+  // ...and jac flagged it for that wait.
+  ten.flagged = true;
+  ten.properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
 };
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
@@ -45,16 +56,16 @@ const ENTRIES = [
   { argv: ['release', '1.5', 'TEAM-10', 'TEAM-13'] },
   { argv: ['done', 'TEAM-12', '--note', 'merged'] },
   { argv: ['done', 'TEAM-10', '--force'] },
-  // done TEAM-13 unblocks TEAM-17 (flagged): the ping and the flag clear stay dry too.
-  { argv: ['done', 'TEAM-13'] },
+  // done TEAM-13 unblocks TEAM-17 (jac's flag): the ping and the flag clear stay dry too.
+  { argv: ['done', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
   { argv: ['done', 'TEAM-18', '--note', 'checked'] },
   { argv: ['done', 'TEAM-18', '--changes', 'rename the field'] },
   { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Use the hosted checkout'] },
   { argv: ['decide', 'TEAM-20', '--by', 'alex', '--answer', 'Not needed', '--wont-do'] },
-  { argv: ['block', 'TEAM-10', '--on', 'TEAM-13'] },
-  { argv: ['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', 'needs the API change'], codeHost: pr57() },
-  { argv: ['unblock', 'TEAM-17', '--from', 'TEAM-13'] },
-  { argv: ['unblock', 'TEAM-10', '--from', '#57'], mutate: waitingOn57, codeHost: pr57() },
+  { argv: ['block', 'TEAM-10', '--on', 'TEAM-13'], expect: [PROPERTY_PUT] },
+  { argv: ['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', 'needs the API change'], codeHost: pr57(), expect: [PROPERTY_PUT] },
+  { argv: ['unblock', 'TEAM-17', '--from', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
+  { argv: ['unblock', 'TEAM-10', '--from', '#57'], mutate: waitingOn57, codeHost: pr57(), expect: [PROPERTY_DELETE('TEAM-10')] },
 ];
 
 for (const entry of ENTRIES) {
@@ -70,5 +81,6 @@ for (const entry of ENTRIES) {
       assert.ok(ok, `${argv[0]} leaked ${c.method} ${c.path}`);
     }
     assert.match(stdout, /DRY RUN (POST|PUT|DELETE)/);
+    for (const pattern of entry.expect || []) assert.match(stdout, pattern);
   });
 }

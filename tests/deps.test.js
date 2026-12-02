@@ -147,3 +147,45 @@ test('stillBlocked: an open Blocks link or a wait keeps an issue blocked; closed
   const [wait] = await require('../lib/waits').listWaits(ctx, 'TEAM-12');
   assert.equal(await stillBlocked(ctx, t12, board, { exceptWaitId: wait.id }), false);
 });
+
+test('jira issue properties: get is null when absent, set and delete round-trip', async () => {
+  const { epicEnv } = require('./helpers');
+  const env = epicEnv();
+  const ctx = await createContext(env.deps, {});
+  assert.equal(await ctx.jira.getIssueProperty('TEAM-10', 'jac.flag'), null);
+  await ctx.jira.setIssueProperty('TEAM-10', 'jac.flag', { by: 'acc-alex', at: '2026-11-23T12:00:00.000Z' });
+  assert.deepEqual(await ctx.jira.getIssueProperty('TEAM-10', 'jac.flag'), { by: 'acc-alex', at: '2026-11-23T12:00:00.000Z' });
+  await ctx.jira.deleteIssueProperty('TEAM-10', 'jac.flag');
+  assert.equal(await ctx.jira.getIssueProperty('TEAM-10', 'jac.flag'), null);
+});
+
+test('flag ownership is the jac.flag issue property: set with the flag, cleared only when jac\'s and unblocked', async () => {
+  const { epicEnv, writes, commentTexts } = require('./helpers');
+  const { flagSteps, flagClearPlan, jacOwnsFlag, FLAG_PROPERTY } = require('../lib/deps');
+  const env = epicEnv();
+  const ctx = await createContext(env.deps, {});
+  assert.equal(FLAG_PROPERTY, 'jac.flag');
+  for (const step of flagSteps(ctx, 'TEAM-10', 'blocked by TEAM-13')) await step.run();
+  assert.deepEqual(writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`), [
+    'PUT /issue/TEAM-10', 'POST /issue/TEAM-10/comment', 'PUT /issue/TEAM-10/properties/jac.flag',
+  ]);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13']);
+  assert.equal(await jacOwnsFlag(ctx, 'TEAM-10'), true);
+  assert.equal(await jacOwnsFlag(ctx, 'TEAM-17'), false);
+
+  const board = await ctx.board({ fresh: true });
+  // TEAM-17: flagged, not by jac, and its only blocker is being removed.
+  const hand = await flagClearPlan(ctx, board.byKey['TEAM-17'], board, { exceptKey: 'TEAM-13' });
+  assert.deepEqual(hand, { steps: [], note: 'TEAM-17 stays flagged: the flag was not set by jac' });
+  // TEAM-10: jac's flag and nothing blocks it.
+  const mine = await flagClearPlan(ctx, board.byKey['TEAM-10'], board, {});
+  assert.equal(mine.note, null);
+  assert.equal(mine.steps.length, 1);
+  await mine.steps[0].run();
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
+  assert.equal(await jacOwnsFlag(ctx, 'TEAM-10'), false);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1, 'clearing posts no comment');
+  // Still blocked: no steps and no note.
+  env.state.issueByKey('TEAM-17').properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
+  assert.deepEqual(await flagClearPlan(ctx, board.byKey['TEAM-17'], board, {}), { steps: [], note: null });
+});
