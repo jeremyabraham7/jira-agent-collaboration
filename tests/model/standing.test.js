@@ -84,6 +84,8 @@ test('sprint mode: work in an ended sprint is late; work in no sprint is backlog
   assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'active', endDate: '2026-11-23T17:00:00.000Z' }]), sprint).state, 'on-track');
   assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'future', endDate: null }]), sprint).state, 'on-track');
   assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'closed', endDate: null }]), sprint).reason, 'sprint Sprint 9 closed');
+  // A future sprint has not ended, even past its planned end date.
+  assert.equal(standing(sprints([{ id: 9, name: 'Sprint 9', state: 'future', endDate: '2026-11-20T17:00:00.000Z' }]), sprint).state, 'on-track');
   // Ended in several sprints: the reason names the one that ended last.
   const twice = standing(sprints([
     { id: 6, name: 'Sprint 6', state: 'closed', endDate: '2026-11-06T17:00:00.000Z' },
@@ -136,4 +138,17 @@ test('a closed issue is closed whatever else is true', () => {
   assert.deepEqual(s, { state: 'closed', waitingOn: [], reason: 'closed' });
   assert.equal(standing(variant('TEAM-15', { open: false }), env).state, 'closed');
   assert.equal(standing(variant('TEAM-13', { open: false }), env).state, 'closed');
+});
+
+test('sprint mode with no sprint field configured: no sprint lateness, but due dates, waiting and later still apply', () => {
+  const config = epicConfig({ dating: { mode: 'sprint' }, fields: { flagged: 'customfield_10021', startDate: 'customfield_10015', reviewer: null } });
+  assert.equal(config.fields.sprint ?? null, null);
+  const noField = { ...env, config };
+  const work = standing(variant('TEAM-10', { sprints: [] }), noField);
+  assert.deepEqual([work.state, work.reason], ['on-track', 'sprint field not configured']);
+  assert.equal(standing(variant('TEAM-12', { sprints: [] }), noField).state, 'on-track');
+  const due = standing(variant('TEAM-10', { sprints: [], due: '2026-11-20' }), noField);
+  assert.deepEqual([due.state, due.reason], ['late', 'due 2026-11-20']);
+  assert.equal(standing(variant('TEAM-11', { sprints: [] }), noField).state, 'waiting');
+  assert.equal(standing(variant('TEAM-15', { sprints: [] }), noField).state, 'backlog');
 });
