@@ -3,28 +3,17 @@
 // Old-model commands only: each command moves to dry-run-v2.test.js when it is ported.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { run } = require('../../lib/cli/main');
-const { boardEnv, tmpDir } = require('../helpers');
+const { boardEnv } = require('../helpers');
 const { fakeGh } = require('../commands/pr-helpers');
 
 const READ_POSTS = new Set(['/rest/api/3/search/jql', '/rest/api/3/search/approximate-count']);
-
-const file = path.join(tmpDir('jac-e2e-'), 'findings.md');
-fs.writeFileSync(file, '# findings');
 
 const COMMANDS = [
   ['done', 'TEAM-15', '--note', 'merged'],
   ['done', 'TEAM-12', '--note', 'looks good', '--approved'],
   ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--hand-to', 'jo'],
   ['decide', 'TEAM-7', '--by', 'alex', '--answer', 'Use the hosted checkout'],
-  ['assign', 'TEAM-9', '--to', 'sam'],
-  ['assign', 'TEAM-9', '--to', 'none'],
-  ['comment', 'TEAM-7', '--text', 'a comment'],
-  ['note', 'TEAM-3', '--text', 'an update'],
-  ['note', 'TEAM-4', '--text', 'first update'],
-  ['attach', 'TEAM-7', file, '--summary', 'what I found'],
   ['drift', '--fix'],
   ['sync-status'],
   ['block', 'TEAM-9', '--on', 'TEAM-10'],
