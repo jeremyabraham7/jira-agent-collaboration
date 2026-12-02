@@ -20,7 +20,7 @@ test('jac --help exits 0 and lists commands', async () => {
   const { io, deps: d } = deps();
   assert.equal(await run(['--help'], d), 0);
   const { stdout } = io.text();
-  for (const name of ['next', 'add', 'link-pr', 'workflow']) assert.match(stdout, new RegExp(name));
+  for (const name of ['next', 'add', 'link-pr', 'workflow', 'release']) assert.match(stdout, new RegExp(name));
 });
 
 test('no arguments prints help and exits 0', async () => {

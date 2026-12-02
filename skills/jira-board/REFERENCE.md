@@ -124,6 +124,9 @@ who is not on record. Closing pings items it was blocking.
   author edit a comment, so each person has one). The new bullet is added to
   the comment as stored; earlier bullets are never re-rendered.
 
+### release
+- `jac release <name> <key...>`
+
 ### link-pr
 `jac link-pr <focus> --pr <n> [--repo owner/name] [--item <dev-key>] [--note "..."]`
 plus one mode:

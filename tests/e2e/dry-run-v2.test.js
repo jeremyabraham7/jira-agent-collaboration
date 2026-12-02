@@ -8,9 +8,18 @@
 // dry run, for entries that need a seeded wait or similar state.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { epicEnv } = require('../helpers');
+const fs = require('node:fs');
+const path = require('node:path');
+const { epicEnv, tmpDir } = require('../helpers');
 
 const READ_POSTS = new Set(['/rest/api/3/search/jql', '/rest/api/3/search/approximate-count']);
+const file = path.join(tmpDir('jac-e2e-'), 'findings.md');
+fs.writeFileSync(file, '# findings');
+const withUpdates = (seed) => {
+  seed.issues.find((i) => i.key === 'TEAM-1').comments = [
+    { author: 'acc-alex', body: 'Updates (Alex Rivera)\n\n- 2026-11-20: Form wired', created: '2026-11-20T10:00:00.000Z' },
+  ];
+};
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -18,6 +27,13 @@ const ENTRIES = [
   { argv: ['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'sam', '--notes', 'SVGs please', '--with', 'jo'] },
   { argv: ['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam', '--assignee', 'alex', '--notes', 'two options'] },
   { argv: ['add', 'TEAM-2', 'decision', 'Choose the sender', '--blocks-start', '--notes', BRIEF, '--asked-by', 'sam'] },
+  { argv: ['assign', 'TEAM-15', '--to', 'sam'] },
+  { argv: ['assign', 'TEAM-10', '--to', 'none'] },
+  { argv: ['comment', 'TEAM-10', '--text', 'a comment'] },
+  { argv: ['note', 'TEAM-1', '--text', 'an update'], mutate: withUpdates },
+  { argv: ['note', 'TEAM-2', '--text', 'first update'] },
+  { argv: ['attach', 'TEAM-10', file, '--summary', 'what I found'] },
+  { argv: ['release', '1.5', 'TEAM-10', 'TEAM-13'] },
 ];
 
 for (const entry of ENTRIES) {
