@@ -95,6 +95,9 @@ function runConformance(name, makeHost) {
       assert.equal(cr.url, host.urlFor(project, cr.id));
       assert.deepEqual(cr.keys, keysOf(cr, 'TEAM'));
     }
+    for (const cr of all) assert.equal(typeof cr.reviewerStatesRead, 'boolean', `reviewerStatesRead on ${cr.id}`);
+    // A detail read that succeeds has read the reviewers' states.
+    assert.equal((await host.get(project, 11, { detail: true })).reviewerStatesRead, true);
     assert.deepEqual(ids(await host.listOpen(project)), [11, 12]);
     const got = await host.get(project, 13);
     assert.equal(got.state, 'merged');

@@ -371,3 +371,16 @@ test('glab output with no JSON is a JacError, not a TypeError or an empty result
     await assert.rejects(empty(stdout).listOpen('group/sub/app'), isEmpty);
   }
 });
+
+test('reviewerStatesRead: true only when a detail read got /reviewers', async () => {
+  const routes = { [MR]: getOf(), [`${MR}/approvals`]: fixture('glab-mr-approvals.json').stdout, [`${MR}/reviewers`]: '[]' };
+  const host = createGitlabHost({ exec: routed(routes), host: HOST, projectKey: 'TEAM' });
+  assert.equal((await host.get('group/sub/app', 12)).reviewerStatesRead, false);
+  assert.equal((await host.get('group/sub/app', 12, { detail: true })).reviewerStatesRead, true);
+  // /reviewers failing: the read still succeeds, but the states are the MR object's `requested`.
+  delete routes[`${MR}/reviewers`];
+  const failing = createGitlabHost({ exec: routed(routes), host: HOST, projectKey: 'TEAM' });
+  const cr = await failing.get('group/sub/app', 12, { detail: true });
+  assert.equal(cr.reviewerStatesRead, false);
+  assert.ok(cr.reviewers.every((r) => r.state === 'requested'));
+});

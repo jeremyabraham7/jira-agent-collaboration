@@ -96,7 +96,7 @@ test('seeded change requests are filled to the full shape, with provider, host, 
   assert.deepEqual(got, {
     ...emptyChangeRequest(), id: 7, state: 'open', title: 'TEAM-7 x',
     provider: 'gitlab', host: 'gitlab.example.com', project: 'group/sub/app',
-    url: 'https://gitlab.example.com/group/sub/app/-/merge_requests/7',
+    url: 'https://gitlab.example.com/group/sub/app/-/merge_requests/7', reviewerStatesRead: true,
   });
 });
 
@@ -116,4 +116,12 @@ test('requestReviewCommand prints the provider command', () => {
 
 test('an unknown provider is refused', () => {
   assert.throws(() => createFakeCodeHost({ provider: 'other' }), /unknown code host provider "other"/);
+});
+
+test('reviewerStatesRead is true by default and false when the fake is built with it false', async () => {
+  const read = createFakeCodeHost({ changeRequests: [cr({ id: 1 })] });
+  assert.equal((await read.get('example/app', 1, { detail: true })).reviewerStatesRead, true);
+  assert.equal((await read.listOpen('example/app'))[0].reviewerStatesRead, true);
+  const unread = createFakeCodeHost({ changeRequests: [cr({ id: 1 })], reviewerStatesRead: false });
+  assert.equal((await unread.get('example/app', 1, { detail: true })).reviewerStatesRead, false);
 });

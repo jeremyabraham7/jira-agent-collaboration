@@ -305,3 +305,136 @@ test('github: no detail read is needed (the list carries review requests)', asyn
   assert.equal((await env.jac(['sync-reviews'])).code, 0);
   assert.deepEqual(reads, []);
 });
+
+// ---- fix round 1 ------------------------------------------------------------------
+
+const changelogReads = (env, key) => env.calls.filter((c) => c.method === 'GET' && c.path.endsWith(`/issue/${key}/changelog`));
+const statusMode = (seed, config) => {
+  config.verify = { mode: 'status' };
+  config.fields.reviewer = 'customfield_10030';
+  seed.createmetaFields.Story.push('customfield_10030');
+};
+// PR #44 names TEAM-11: jo-l approved, alex-r is still requested (a second reviewer, a team, CODEOWNERS).
+const pr44 = () => fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'approved' }, ...requested('alex-r')] })]);
+
+test('a verifier\'s hand-back is not undone (status mode): the item left Verifying, so it is left for its owner', async () => {
+  const env = epicEnv({ codeHost: pr44(), mutate: (seed, config) => { statusMode(seed, config); issue(seed, 'TEAM-11').status = 'Verifying'; } });
+  const back = await env.jac(['done', 'TEAM-11', '--changes', 'the total is wrong']);
+  assert.equal(back.code, 0, back.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  const before = writes(env).length;
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, before, 'nothing written');
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.match(r.stdout, /^PR #44: TEAM-11 was handed back earlier \(it left Verifying\): left for its owner; to hand it over again: jac link TEAM-11 44 --hand-to alex$/m);
+  assert.match(r.stdout, /1 handed back/);
+});
+
+test('a verifier\'s hand-back is not undone (step mode): the item left In Review, so it is left for its owner', async () => {
+  const env = epicEnv({ codeHost: pr44() });
+  const back = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(back.code, 0, back.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  const before = writes(env).length;
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, before);
+  assert.match(r.stdout, /^PR #44: TEAM-11 was handed back earlier \(it left In Review\): left for its owner;/m);
+});
+
+test('an item never handed off is still moved; its history is read once', async () => {
+  const env = epicEnv({
+    codeHost: fakeHost([pr41(), cr({ id: 42, title: 'TEAM-10 styles', reviewers: requested('jo-l') })]),
+    mutate: (seed) => { issue(seed, 'TEAM-10').changelog = [{ from: 'To Do', to: 'In Progress', created: '2026-11-18T10:00:00.000Z' }]; },
+  });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Review');
+  assert.equal(changelogReads(env, 'TEAM-10').length, 1);
+  // Only candidates are read: TEAM-11 (in step) and the rest are not.
+  assert.equal(env.calls.filter((c) => c.path.endsWith('/changelog')).length, 1);
+});
+
+test('a failed history read skips that item with a warning, never moves it', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr41(), cr({ id: 51, title: 'TEAM-12 tax', reviewers: requested('jo-l') })]) });
+  failOnce(env, (method, p) => method === 'GET' && p.endsWith('/issue/TEAM-10/changelog'));
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /could not read the status history of TEAM-10: socket hang up; skipped/);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Progress');
+  assert.equal(statusOf(env, 'TEAM-12'), 'In Review');
+  assert.match(r.stdout, /1 not read/);
+});
+
+test('an item in a status jac does not map, or flagged, is reported and not moved', async () => {
+  const env = epicEnv({
+    codeHost: fakeHost([
+      cr({ id: 60, title: 'TEAM-22 index job', reviewers: requested('jo-l') }), // TEAM-22 is Parked (unmapped)
+      cr({ id: 61, title: 'TEAM-17 receipt', reviewers: requested('jo-l') }), // TEAM-17 is flagged
+    ]),
+    mutate: (seed) => { issue(seed, 'TEAM-17').changelog = []; },
+  });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stdout, /^PR #60: TEAM-22 is in Parked, a status jac does not map to a stage: not moved$/m);
+  assert.match(r.stdout, /^PR #61: TEAM-17 is flagged \(blocked or held\): not moved$/m);
+  assert.match(r.stdout, /1 unmapped status, 1 flagged/);
+});
+
+test('no code-host project: the unavailable line, not "checked 0"', async () => {
+  const host = fakeHost([pr41()]);
+  host.resolveProject = async () => { throw new Error('not a git repository'); }; // no origin remote
+  const env = epicEnv({ remote: null, codeHost: host, mutate: (seed, config) => { config.codeHost.projects = []; delete config.codeHost.defaultProject; } });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^error: pull requests unavailable: no code-host project .*; nothing was synced\n$/);
+  assert.doesNotMatch(r.stdout, /checked 0/);
+});
+
+test('gitlab: a change request merged or made a draft by the time of the detail read is not moved', async () => {
+  for (const [change, why] of [[{ state: 'merged' }, /^MR !12 is merged now: skipped$/m], [{ draft: true }, /^MR !12 is a draft now: skipped \(use --include-drafts\)$/m]]) {
+    const host = gitlabHost([gl({ id: 12, title: 'TEAM-10 form', reviewers: requested('jo-l') })], (c) => ({ ...c, ...change }));
+    const env = epicEnv({ codeHost: host, remote: 'git@gitlab.com:example/app.git', mutate: (seed, config) => { config.codeHost.provider = 'gitlab'; } });
+    const r = await env.jac(['sync-reviews', '--apply']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(writes(env).length, 0);
+    assert.match(r.stdout, why);
+  }
+});
+
+test('gitlab: reviewer states not read (the /reviewers call failed) means unread, never moved', async () => {
+  const fake = fakeHost([gl({ id: 12, title: 'TEAM-10 form', reviewers: requested('jo-l') })], { provider: 'gitlab', reviewerStatesRead: false });
+  const env = epicEnv({ codeHost: fake, remote: 'git@gitlab.com:example/app.git', mutate: (seed, config) => { config.codeHost.provider = 'gitlab'; } });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stderr, /could not read the reviewers' states of MR !12; skipped/);
+
+  // The real adapter, with /reviewers failing.
+  const { createGitlabHost } = require('../../lib/codehost/gitlab');
+  const raw = {
+    iid: 12, title: 'TEAM-10 form', description: '', author: { username: 'sam-o' }, source_branch: 'feat/x', target_branch: 'main',
+    state: 'opened', draft: false, created_at: '2026-11-20T10:00:00.000Z', updated_at: '2026-11-23T09:00:00.000Z',
+    labels: [], reviewers: [{ username: 'jo-l' }], detailed_merge_status: 'mergeable', changes_count: '1', head_pipeline: null,
+  };
+  const routes = {
+    [`projects/example%2Fapp/merge_requests`]: JSON.stringify([raw]),
+    [`projects/example%2Fapp/merge_requests/12`]: JSON.stringify(raw),
+    [`projects/example%2Fapp/merge_requests/12/approvals`]: JSON.stringify({ approved: false, approvals_required: 0, approvals_left: 0, approved_by: [] }),
+  };
+  const exec = async (cmd, args) => {
+    if (args[0] === 'auth') return '';
+    const route = args[1].split('?')[0];
+    if (!(route in routes)) throw Object.assign(new Error(`glab: 404 Not Found (${route})`), { code: 1 });
+    return routes[route];
+  };
+  const real = createGitlabHost({ exec, host: 'gitlab.com', projectKey: 'TEAM' });
+  const env2 = epicEnv({ codeHost: real, remote: 'git@gitlab.com:example/app.git', mutate: (seed, config) => { config.codeHost.provider = 'gitlab'; } });
+  const r2 = await env2.jac(['sync-reviews', '--apply']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(writes(env2).length, 0);
+  assert.match(r2.stderr, /could not read the reviewers' states of MR !12; skipped/);
+  assert.equal(statusOf(env2, 'TEAM-10'), 'In Progress');
+});
