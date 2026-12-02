@@ -413,6 +413,8 @@ test('an unavailable code host: every Jira group, one line, and --fix applies on
     assert.equal(fix.code, 0, fix.stderr);
     // The orphan mark goes; the wait on #57 stays: "could not read" is not "merged".
     assert.deepEqual(shortWrites(env), ['DELETE /issue/TEAM-17/properties/jac.flag']);
+    assert.match(fix.stdout, /waits on pull requests were not checked/);
+    assert.doesNotMatch(fix.stdout, /nothing for --fix to repair/);
     assert.equal(remoteLinksOf(env, 'TEAM-10').length, 1);
   }
 });
@@ -450,6 +452,157 @@ test('a read that fails for another reason is a warning; the rest of the report 
   assert.doesNotMatch(r.stdout, /unavailable/);
   assert.match(r.stderr, /could not read merged pull requests in example\/app: .*HTTP 404/);
   assert.match(r.stderr, /could not check the wait "PR #99: API change" on TEAM-10: PR #99 not found/);
+});
+
+// ---- fix round 1 ----------------------------------------------------------------
+
+test('--fix reads the board fresh: a flag set since the cached read is not disowned', async () => {
+  const env = epicEnv({ mutate: (seed) => { const t = issue(seed, 'TEAM-17'); t.flagged = false; t.properties = { ...JAC_FLAG }; } });
+  assert.equal((await env.jac(['drift'])).code, 0); // caches the board: TEAM-17 unflagged
+  env.state.issueByKey('TEAM-17').flagged = true; // a teammate's `jac block` since
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.equal(propertyOf(env, 'TEAM-17').by, 'acc-alex');
+  // --dry-run reads fresh too: nothing to print.
+  const dry = await env.jac(['drift', '--fix', '--dry-run']);
+  assert.doesNotMatch(dry.stdout, /DRY RUN/);
+});
+
+test('--fix reads the board fresh: a blocker added since the cached read keeps the flag', async () => {
+  const codeHost = fakeHost([cr({ id: 57, title: 'API change', state: 'merged' })]);
+  const env = epicEnv({ mutate: waitingOn([57]), codeHost });
+  assert.equal((await env.jac(['drift'])).code, 0);
+  env.state.addLink(env.state.linkTypeByRef({ id: '10000' }), 'TEAM-13', 'TEAM-10'); // TEAM-13 (open) now blocks TEAM-10
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(shortWrites(env), ['DELETE /issue/TEAM-10/remotelink/10001']);
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
+  assert.equal(propertyOf(env, 'TEAM-10').by, 'acc-alex');
+});
+
+test('one project of several failing: the others\' groups stand, one line names it, --fix repairs only what it read', async () => {
+  const other = (o) => cr({ project: 'other/lib', ...o });
+  const codeHost = fakeHost([
+    cr({ id: 60, title: 'TEAM-10 form', mergeability: 'conflict' }),
+    cr({ id: 57, title: 'API change', state: 'merged' }),
+    other({ id: 58, title: 'Lib change', state: 'merged' }),
+  ]);
+  const inner = codeHost.listOpen;
+  codeHost.listOpen = async (p, o) => {
+    if (p === 'other/lib') throw new JacError('pull requests in other/lib could not be read: HTTP 404');
+    return inner(p, o);
+  };
+  const env = epicEnv({
+    codeHost,
+    mutate: (seed, config) => {
+      config.codeHost.projects = ['example/app', 'other/lib'];
+      waitingOn([57])(seed);
+      const twelve = issue(seed, 'TEAM-12');
+      twelve.remoteLinks = [{
+        globalId: 'jac-wait:https://github.com/other/lib/pull/58', relationship: 'waits on',
+        object: { url: 'https://github.com/other/lib/pull/58', title: 'PR other/lib#58: Lib change' },
+      }];
+      twelve.flagged = true;
+      twelve.properties = { ...JAC_FLAG };
+    },
+  });
+  const { groups, unavailable } = await report(env);
+  assert.match(unavailable, /^other\/lib: .*HTTP 404/);
+  assert.deepEqual(keys(groups['cr-conflict']), ['PR #60']);
+  assert.deepEqual(keys(groups['wait-over']), ['TEAM-10']);
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.match(/unavailable/g).length, 1);
+  assert.match(r.stdout, /pull requests unavailable: other\/lib: /);
+  assert.ok(shortWrites(env).every((w) => w.includes('TEAM-10')), shortWrites(env).join('\n'));
+  assert.equal(remoteLinksOf(env, 'TEAM-12').length, 1);
+  assert.equal(env.state.issueByKey('TEAM-12').flagged, true);
+});
+
+test('a detail read that fails for another reason: a warning, and the change request is judged nowhere', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 50, title: 'TEAM-10 form', approval: { approved: true, required: null, left: null }, mergeability: 'conflict' }),
+    cr({ id: 51, title: 'TEAM-12 tax', mergeability: 'conflict' }),
+  ]);
+  const inner = codeHost.get;
+  codeHost.get = async (p, id, o) => {
+    if (Number(id) === 50) throw new JacError('PR #50 could not be read: HTTP 502');
+    return inner(p, id, o);
+  };
+  const env = epicEnv({ codeHost });
+  const r = await env.jac(['drift', '--json']);
+  assert.equal(r.code, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.codeHostUnavailable, null);
+  assert.deepEqual(keys(j.groups['cr-conflict']), ['PR #51']);
+  assert.deepEqual(keys(j.groups['cr-approved-unmerged']), []);
+  assert.match(r.stderr, /could not read PR #50 in detail: PR #50 could not be read: HTTP 502/);
+});
+
+test('--fix never changes an Epic: its finished wait and orphan mark are reported and left for a person', async () => {
+  const codeHost = fakeHost([cr({ id: 57, title: 'API change', state: 'merged' })]);
+  const env = epicEnv({
+    codeHost,
+    mutate: (seed) => {
+      waitingOn([57])(seed);
+      const one = issue(seed, 'TEAM-1');
+      one.remoteLinks = [waitLink(57)];
+      one.flagged = true;
+      one.properties = { ...JAC_FLAG };
+      issue(seed, 'TEAM-2').properties = { ...JAC_FLAG }; // unflagged Epic, blocked by TEAM-20
+    },
+  });
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups['wait-over']), ['TEAM-1', 'TEAM-10']);
+  assert.match(groups['wait-over'][0].text, /left for a person: jac does not change an Epic/);
+  assert.deepEqual(keys(groups['flag-orphan']), ['TEAM-2']);
+  assert.match(groups['flag-orphan'][0].text, /left for a person: jac does not change an Epic/);
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(remoteLinksOf(env, 'TEAM-10'), [], 'TEAM-10\'s wait is gone');
+  assert.deepEqual(shortWrites(env).map((w) => w.replace(/remotelink\/\d+$/, 'remotelink/<id>')), [
+    'DELETE /issue/TEAM-10/remotelink/<id>', 'DELETE /issue/TEAM-10/properties/jac.flag', 'PUT /issue/TEAM-10',
+  ]);
+  assert.equal(remoteLinksOf(env, 'TEAM-1').length, 1);
+  assert.equal(env.state.issueByKey('TEAM-1').flagged, true);
+  assert.equal(propertyOf(env, 'TEAM-2').by, 'acc-alex');
+});
+
+test('GitLab notes only the merge states spec section 9 names; drafts are not judged for conflicts or checks', async () => {
+  const gl = (o) => cr({ provider: 'gitlab', host: 'gitlab.com', approval: { approved: true, required: 1, left: 0 }, ...o });
+  const gitlab = fakeHost([
+    gl({ id: 30, title: 'TEAM-10 form', mergeability: 'behind', mergeDetail: 'need_rebase' }),
+    gl({ id: 31, title: 'TEAM-12 tax', mergeability: 'blocked', mergeDetail: 'some_new_state' }),
+    gl({ id: 32, title: 'TEAM-21 email', mergeability: 'blocked', mergeDetail: 'jira_association_missing' }),
+  ], { provider: 'gitlab' });
+  const l = (await report(epicEnv({ codeHost: gitlab }))).groups['cr-approved-unmerged'];
+  assert.deepEqual(l.map((e) => e.text), [
+    'MR !30 TEAM-10 form — sam-o: approved, not merged · GitLab: needs a rebase',
+    'MR !31 TEAM-12 tax — sam-o: approved, not merged',
+    'MR !32 TEAM-21 email — sam-o: approved, not merged · GitLab: Jira association missing',
+  ]);
+
+  const drafts = fakeHost([cr({ id: 33, title: 'TEAM-10 form', draft: true, mergeability: 'conflict', checks: 'failure' })]);
+  const g = (await report(epicEnv({ codeHost: drafts }))).groups;
+  assert.deepEqual(keys(g['cr-conflict']), []);
+  assert.deepEqual(keys(g['cr-checks-failing']), []);
+});
+
+test('waits are read a few at a time, not one by one', async () => {
+  const codeHost = fakeHost([57, 58, 59].map((id) => cr({ id, title: 'API change' })));
+  let inFlight = 0;
+  let most = 0;
+  const inner = codeHost.get;
+  codeHost.get = async (...a) => {
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    await new Promise((r) => setImmediate(r));
+    inFlight -= 1;
+    return inner(...a);
+  };
+  await report(epicEnv({ codeHost, mutate: waitingOn([57, 58, 59]) }));
+  assert.ok(most > 1, `at most ${most} at once`);
 });
 
 // ---- output --------------------------------------------------------------------

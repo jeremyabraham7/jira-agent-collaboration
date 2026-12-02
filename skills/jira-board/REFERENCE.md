@@ -88,9 +88,11 @@ their date with open items; and pull/merge requests that name no item or
 several, are approved but unmerged, conflict, fail checks, are idle drafts,
 look major with no reviewer, or merged while a Verify step is open. `--fix`
 removes finished waits (clearing jac's flag when nothing else blocks) and
-orphan `jac.flag` marks; with `--json`, what it did goes to stderr. `--sizes`
-reads GitLab line counts (one call per merge request). When the code host
-cannot be read, one line replaces its groups. Full text: Task 26.
+orphan `jac.flag` marks, reading the board fresh; it never changes an Epic
+(what it finds on one is left for a person). With `--json`, what it did goes
+to stderr. `--sizes` reads GitLab line counts (one call per merge request).
+When the code host cannot be read, one line replaces its groups; when only
+some projects cannot, the line names them and the rest still print. Full text: Task 26.
 
 ## Write commands
 
