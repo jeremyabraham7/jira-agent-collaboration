@@ -134,6 +134,7 @@ test('sync-status is removed: unknown (exit 2), with a pointer to drift and no c
   const env = boardEnv();
   assert.equal(await run(['sync-status', '--help'], env.deps), 2);
   assert.match(env.io.text().stderr, /unknown command "sync-status"[\s\S]*"jac drift" reports an Epic/);
+  assert.doesNotMatch(env.io.text().stderr, /did you mean/);
   assert.deepEqual(env.calls, []);
   assert.ok(!Object.hasOwn(COMMANDS, 'sync-status'));
 });
