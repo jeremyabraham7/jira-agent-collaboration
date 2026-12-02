@@ -40,6 +40,15 @@ const waitingOn57 = (seed) => {
   ten.flagged = true;
   ten.properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
 };
+// link reads PR #41 (and PR #44 for TEAM-11, whose Verify step TEAM-18 is overdue).
+const pr41 = () => fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', sourceBranch: 'feat/team-10-form' })]);
+const pr44 = () => fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]);
+const overdue18 = (seed) => { seed.issues.find((i) => i.key === 'TEAM-18').duedate = '2026-11-20'; };
+const statusMode = (seed, config) => {
+  config.verify = { mode: 'status' };
+  config.fields.reviewer = 'customfield_10030';
+  seed.createmetaFields.Story.push('customfield_10030');
+};
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -66,6 +75,14 @@ const ENTRIES = [
   { argv: ['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', 'needs the API change'], codeHost: pr57(), expect: [PROPERTY_PUT] },
   { argv: ['unblock', 'TEAM-17', '--from', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
   { argv: ['unblock', 'TEAM-10', '--from', '#57'], mutate: waitingOn57, codeHost: pr57(), expect: [PROPERTY_DELETE('TEAM-10')] },
+  { argv: ['link', 'TEAM-10', '41'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/remotelink/] },
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/] },
+  { argv: ['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify'], mutate: overdue18, codeHost: pr44(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-18\n/] },
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'], mutate: statusMode, codeHost: pr41(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\n/] },
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'ux-check', '--hold', 'copy check'], codeHost: pr41(), expect: [PROPERTY_PUT] },
+  { argv: ['link', 'TEAM-10', '41', '--notify', 'jo', '--note', 'cents now', '--self-review', 'copy only'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/] },
+  { argv: ['done', 'TEAM-11', '--changes', 'the total is wrong'], mutate: (seed, config) => { statusMode(seed, config); seed.issues.find((i) => i.key === 'TEAM-11').status = 'Verifying'; } },
 ];
 
 for (const entry of ENTRIES) {

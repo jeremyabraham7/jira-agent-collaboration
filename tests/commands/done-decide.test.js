@@ -205,13 +205,26 @@ test('done --changes on a verify step closes it and moves the item back to devel
 });
 
 test('done --changes preflights both transitions: if the item cannot go back, nothing is written', async () => {
-  // From In Progress there is no transition to In Progress, so request-changes is unavailable.
-  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-11').status = 'In Progress'; } });
+  // In Review without "Back to work": request-changes is unavailable on TEAM-11.
+  const env = epicEnv({
+    mutate: (seed) => { seed.workflows.Story['In Review'] = seed.workflows.Story['In Review'].filter((t) => t.id !== '23'); },
+  });
   const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /"request-changes" is not available on TEAM-11/);
   assert.equal(writes(env).length, 0);
   assert.equal(categoryOf(env, 'TEAM-18'), 'new');
+});
+
+test('done --changes on a Verify step whose item is already in progress closes the step and hands back with the comment alone', async () => {
+  // link --for verify does not move the item, so it may already be where request-changes would put it.
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-11').status = 'In Progress'; } });
+  const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(categoryOf(env, 'TEAM-18'), 'done');
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-18/transitions', 'POST /issue/TEAM-11/comment']);
 });
 
 test('done --changes that fails partway prints what was written and what is left', async () => {

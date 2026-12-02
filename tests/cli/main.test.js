@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { run, COMMANDS } = require('../../lib/cli/main');
+const { run, COMMANDS, ALIASES } = require('../../lib/cli/main');
 const { capture } = require('../helpers');
 const { JacError, RefusalError, JiraError } = require('../../lib/errors');
 
@@ -20,7 +20,25 @@ test('jac --help exits 0 and lists commands', async () => {
   const { io, deps: d } = deps();
   assert.equal(await run(['--help'], d), 0);
   const { stdout } = io.text();
-  for (const name of ['next', 'add', 'link-pr', 'workflow', 'release']) assert.match(stdout, new RegExp(name));
+  for (const name of ['next', 'add', 'link', 'workflow', 'release']) assert.match(stdout, new RegExp(name));
+});
+
+test('hidden aliases dispatch to their command and are not listed in help', async () => {
+  assert.deepEqual(ALIASES, { 'link-pr': 'link', 'link-mr': 'link' });
+  for (const alias of Object.keys(ALIASES)) assert.equal(Object.hasOwn(COMMANDS, alias), false);
+  const { io, deps: d } = deps();
+  assert.equal(await run(['--help'], d), 0);
+  assert.doesNotMatch(io.text().stdout, /link-pr|link-mr/);
+  let seen;
+  COMMANDS.__aliased = (args) => { seen = args.command; return 0; };
+  ALIASES.__old = '__aliased';
+  try {
+    assert.equal(await run(['__old', 'TEAM-1'], deps().deps), 0);
+  } finally {
+    delete COMMANDS.__aliased;
+    delete ALIASES.__old;
+  }
+  assert.equal(seen, '__aliased');
 });
 
 test('no arguments prints help and exits 0', async () => {

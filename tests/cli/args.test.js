@@ -36,7 +36,7 @@ test('parseArgs treats a trailing flag as boolean and handles no command', () =>
 });
 
 test('boolean flags never swallow the next positional', () => {
-  for (const flag of ['dry-run', 'json', 'fresh', 'force', 'help', 'self-review', 'wont-do',
+  for (const flag of ['dry-run', 'json', 'fresh', 'force', 'help', 'wont-do',
     'include-drafts', 'write', 'allow-top-level', 'allow-others-item', 'fix', 'later', 'blocks-start']) {
     const a = parseArgs(['done', `--${flag}`, 'TEAM-1', '--note', 'ok']);
     assert.equal(a.flags[flag], true, flag);
@@ -48,6 +48,8 @@ test('boolean flags never swallow the next positional', () => {
   assert.equal(parseArgs(['done', '--dry-run=true', 'TEAM-1']).flags['dry-run'], 'true');
   assert.deepEqual(parseArgs(['done', '--dry-run=true', 'TEAM-1']).positionals, ['TEAM-1']);
   assert.ok(BOOLEAN_FLAGS.has('dry-run'));
+  // --self-review takes the reason the change is low risk (link).
+  assert.deepEqual(parseArgs(['link', 'TEAM-10', '--self-review', 'copy only']).flags, { 'self-review': 'copy only' });
   // --changes takes the text of what to change (done on a Verify step).
   assert.deepEqual(parseArgs(['done', 'TEAM-18', '--changes', 'rename it']).flags, { changes: 'rename it' });
   assert.ok(!BOOLEAN_FLAGS.has('approved'));

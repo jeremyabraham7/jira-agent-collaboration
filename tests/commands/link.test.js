@@ -1,0 +1,570 @@
+'use strict';
+// link on the Epic board (tests/fixtures/epic-board.json): TEAM-10 (Story, In
+// Progress, Sam) under TEAM-1; TEAM-11 (Story, In Review, Sam) has the open
+// Verify step TEAM-18 (Jo, due 2026-11-24); TEAM-13 (Task, To Do) has no
+// review transition. The caller is Alex (acc-alex). The code host is the fake
+// for example/app on github.com unless a test says otherwise. Code review is no
+// Jira issue (spec section 5): link moves the item and posts one mention; a
+// Verify step (or, in verify.mode "status", the Verifying status and the
+// reviewer field) carries verification. jac never writes to the code host.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  epicEnv, cr, fakeHost, writes, commentTexts, descriptionText, stepsOf, failOnce,
+} = require('../helpers');
+
+const PR41 = cr({ id: 41, title: 'TEAM-10 build the form', sourceBranch: 'feat/team-10-form' });
+const URL41 = 'https://github.com/example/app/pull/41';
+const githubEnv = (opts = {}) => epicEnv({ codeHost: fakeHost([PR41]), ...opts });
+const isVerify = (step) => step.labels.includes('jac-verify');
+const remoteLinks = (env, key) => env.state.issueByKey(key).remoteLinks;
+const issue = (seed, key) => seed.issues.find((i) => i.key === key);
+const toFinish = (stdout) => stdout.split('\n').filter((l) => l.startsWith('to finish: ')).map((l) => l.slice('to finish: '.length));
+// Runs a printed `jac ...` line the way a shell would split this test's quoting
+// (single-quoted words, no escapes inside them).
+function argvOf(line) {
+  const words = [];
+  const re = /'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(line))) words.push(m[1] !== undefined ? m[1] : m[2]);
+  assert.equal(words.shift(), 'jac');
+  return words;
+}
+// verify.mode "status": Verifying plus the reviewer user picker, which the
+// Story screen must show for jac to set it.
+const statusMode = (seed, config) => {
+  config.verify = { mode: 'status' };
+  config.fields.reviewer = 'customfield_10030';
+  seed.createmetaFields.Story.push('customfield_10030');
+};
+
+test('link refuses when the title lacks the uppercase key and writes nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'build the form', sourceBranch: 'feat/team-10-form' })]) });
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /title must contain TEAM-10, e\.g\. "TEAM-10 build the form"/);
+  assert.equal(writes(env).length, 0);
+  // A lower-case key does not count either.
+  const lower = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'team-10 build the form' })]) });
+  const r2 = await lower.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r2.code, 1);
+  assert.match(r2.stderr, /title must contain TEAM-10/);
+  assert.equal(writes(lower).length, 0);
+});
+
+test('plain link writes one remote link keyed by the url, no comment, and is repeatable', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 0, r.stderr);
+  await env.jac(['link', 'TEAM-10', '41']);
+  const links = remoteLinks(env, 'TEAM-10');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].globalId, URL41);
+  assert.equal(links[0].relationship, 'change request');
+  assert.deepEqual(links[0].object, { url: URL41, title: 'PR #41: TEAM-10 build the form' });
+  assert.deepEqual(links[0].application, { name: 'GitHub' });
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
+  assert.match(r.stdout, /^linked PR #41 to TEAM-10$/m);
+  // The three lanes, each with its exact command.
+  assert.match(r.stdout, /merge, no notice: .*jac done TEAM-10/);
+  assert.match(r.stdout, /merge and notify: jac link TEAM-10 'example\/app#41' --notify <person> --note '<what changed>'/);
+  assert.match(r.stdout, /hold: +jac link TEAM-10 'example\/app#41' --hold '<why the merge must wait>'/);
+  assert.match(r.stdout, /^Comments since your last read:$/m);
+  assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
+});
+
+test('the remote link is matched case-insensitively and keeps the URL as the host reports it', async () => {
+  const mixed = cr({ id: 41, project: 'Example/App', title: 'TEAM-10 build the form' });
+  const env = epicEnv({
+    codeHost: fakeHost([mixed], { project: 'Example/App' }),
+    mutate: (seed) => {
+      issue(seed, 'TEAM-10').remoteLinks = [{ globalId: URL41, relationship: 'change request', object: { url: URL41, title: 'old' } }];
+    },
+  });
+  const r = await env.jac(['link', 'TEAM-10', 'Example/App#41']);
+  assert.equal(r.code, 0, r.stderr);
+  const links = remoteLinks(env, 'TEAM-10');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].object.url, 'https://github.com/Example/App/pull/41');
+  assert.equal(links[0].globalId, URL41);
+});
+
+test('with devPanel true a plain link writes nothing', async () => {
+  const env = githubEnv({ mutate: (seed, config) => { config.codeHost.devPanel = true; } });
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stdout, /development panel/);
+  assert.match(r.stdout, /merge and notify:/);
+});
+
+test('link with no ref uses the open change request of the current branch; two candidates is an error', async () => {
+  const env = githubEnv({ branch: 'feat/team-10-form' });
+  const r = await env.jac(['link', 'TEAM-10']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(remoteLinks(env, 'TEAM-10')[0].globalId, URL41);
+
+  const two = epicEnv({
+    branch: 'feat/team-10-form',
+    codeHost: fakeHost([PR41, cr({ id: 42, title: 'TEAM-10 second try', sourceBranch: 'feat/team-10-form' })]),
+  });
+  const r2 = await two.jac(['link', 'TEAM-10']);
+  assert.equal(r2.code, 1);
+  assert.match(r2.stderr, /2 open pull requests for branch feat\/team-10-form: PR #41, PR #42/);
+  assert.equal(writes(two).length, 0);
+
+  const none = githubEnv({ branch: 'feat/other' });
+  const r3 = await none.jac(['link', 'TEAM-10']);
+  assert.equal(r3.code, 1);
+  assert.match(r3.stderr, /no open pull request for branch feat\/other/);
+  assert.equal(writes(none).length, 0);
+});
+
+test('a change request naming the item and another key links the given item and warns naming the other', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 and TEAM-12 together', sourceBranch: 'feat/team-10' })]) });
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  assert.equal(remoteLinks(env, 'TEAM-12').length, 0);
+  assert.match(r.stderr, /warning: PR #41 also names TEAM-12; linked to TEAM-10 only/);
+});
+
+test('link warns, without refusing, when the branch lacks the key (any case on GitHub)', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', sourceBranch: 'feat/form' })]) });
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /warning: branch feat\/form does not contain TEAM-10/);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  const lower = githubEnv();
+  const r2 = await lower.jac(['link', 'TEAM-10', '41']); // feat/team-10-form
+  assert.doesNotMatch(r2.stderr, /does not contain/);
+});
+
+test('--hand-to moves the item to In Review, posts one mention, and prints the request-review command when the reviewer is not requested', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  assert.equal(env.state.issueByKey('TEAM-10').assignee, 'acc-sam');
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41: TEAM-10 build the form (${URL41})`]);
+  assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
+  assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
+  // The comment rides on the transition (one request), the first write; then
+  // the remote link (devPanel false).
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  const order = writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
+  assert.deepEqual(order, ['POST /issue/TEAM-10/transitions', 'POST /issue/TEAM-10/remotelink']);
+  assert.doesNotMatch(r.stdout, /merge and notify:/);
+});
+
+test('--hand-to says so when the reviewer is already requested on the code host', async () => {
+  const requested = cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }] });
+  const env = epicEnv({ codeHost: fakeHost([requested]) });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /Jo Lindqvist is a reviewer on PR #41/);
+  assert.doesNotMatch(r.stdout, /gh pr edit/);
+});
+
+test('--hand-to twice posts one comment', async () => {
+  const env = githubEnv();
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo'])).code, 0);
+  const second = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.match(second.stdout, /already handed to Jo Lindqvist/);
+  // In review already: no second transition.
+  assert.equal(writes(env).filter((c) => c.path.endsWith('/transitions')).length, 1);
+});
+
+test('--hand-to refuses a draft', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', draft: true })]) });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /PR #41 is a draft/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('--hand-to writes nothing when the review transition is unavailable', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 43, title: 'TEAM-13 logo files' })]) });
+  const r = await env.jac(['link', 'TEAM-13', '43', '--hand-to', 'jo']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /"submit-review" is not available on TEAM-13/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('--hand-to that stops partway prints one re-run line; following it converges with no duplicate', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/remotelink'));
+  const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(broken.code, 1);
+  assert.match(broken.stdout, /^written: TEAM-10 → In Review, asked Jo Lindqvist$/m);
+  assert.deepEqual(toFinish(broken.stdout), ["jac link TEAM-10 'example/app#41' --hand-to jo"]);
+  const again = await env.jac(argvOf(toFinish(broken.stdout)[0]));
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.equal(writes(env).filter((c) => c.path.endsWith('/transitions')).length, 1);
+});
+
+test('--hand-to reports a Jira refusal of the review transition and writes nothing', async () => {
+  const env = githubEnv({ mutate: (seed) => { seed.validators = { 21: 'Add a story point estimate first.' }; } });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Jira refused "Request review" on TEAM-10: Add a story point estimate first\. Nothing else was written\./);
+  assert.equal(writes(env).filter((c) => !c.path.endsWith('/transitions')).length, 0);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 0);
+});
+
+test('--for verify files one assigned Verify step due the next working day and posts no comment', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging']);
+  assert.equal(r.code, 0, r.stderr);
+  const verify = stepsOf(env, 'TEAM-10').filter(isVerify);
+  assert.equal(verify.length, 1);
+  const [step] = verify;
+  assert.equal(step.summary, 'Verify: Build the payment form');
+  assert.equal(step.assignee, 'acc-jo');
+  assert.equal(step.duedate, '2026-11-24');
+  assert.equal(step.type, 'Sub-task');
+  const description = descriptionText(env, step.key);
+  assert.match(description, /PR #41: TEAM-10 build the form/);
+  assert.match(description, new RegExp(URL41.replace(/[./]/g, '\\$&')));
+  assert.match(description, /Environment: staging/);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
+  assert.deepEqual(commentTexts(env, step.key), []);
+  // Subtask mode does not move the item.
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  assert.match(r.stdout, new RegExp(`created ${step.key} Verify: Build the payment form for Jo Lindqvist`));
+});
+
+test('--for verify again moves an overdue step to the next working day instead of filing another', async () => {
+  const env = epicEnv({
+    codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]),
+    mutate: (seed) => { issue(seed, 'TEAM-18').duedate = '2026-11-20'; },
+  });
+  const r = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 0, r.stderr);
+  const verify = stepsOf(env, 'TEAM-11').filter(isVerify);
+  assert.equal(verify.length, 1);
+  assert.equal(verify[0].key, 'TEAM-18');
+  assert.equal(verify[0].duedate, '2026-11-24');
+  assert.match(r.stdout, /TEAM-18 due 2026-11-24 \(was 2026-11-20\)/);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
+
+  // Not overdue: reused as is, nothing written for it.
+  const fresh = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]) });
+  const r2 = await fresh.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(stepsOf(fresh, 'TEAM-11').filter(isVerify).length, 1);
+  assert.equal(writes(fresh).filter((c) => c.path.endsWith('/issue/TEAM-18')).length, 0);
+  assert.match(r2.stdout, /TEAM-18 is already with Jo Lindqvist/);
+});
+
+test('--for ux-check without --hold is refused; with it the item is flagged with the reason', async () => {
+  const env = githubEnv();
+  const bare = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'ux-check']);
+  assert.equal(bare.code, 1);
+  assert.match(bare.stderr, /--for ux-check needs --hold/);
+  assert.equal(writes(env).length, 0);
+
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'ux-check', '--hold', 'the copy needs a look']);
+  assert.equal(r.code, 0, r.stderr);
+  const rec = env.state.issueByKey('TEAM-10');
+  assert.equal(rec.flagged, true);
+  assert.deepEqual(rec.properties['jac.flag'], { by: 'acc-alex', at: '2026-11-23T12:00:00.000Z' });
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: the copy needs a look']);
+  const [step] = stepsOf(env, 'TEAM-10').filter(isVerify);
+  assert.equal(step.summary, 'UX check: Build the payment form');
+  assert.equal(step.assignee, 'acc-jo');
+});
+
+test('--hold leaves a flag someone else set and says so', async () => {
+  const env = githubEnv({ mutate: (seed) => { issue(seed, 'TEAM-10').flagged = true; } });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hold', 'waiting on legal']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
+  assert.match(r.stdout, /TEAM-10 is already flagged, not by jac: left as is/);
+});
+
+test('verify.mode status moves the item to Verifying and sets the reviewer field', async () => {
+  const env = githubEnv({ mutate: statusMode });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 0, r.stderr);
+  const rec = env.state.issueByKey('TEAM-10');
+  assert.equal(rec.status, 'Verifying');
+  assert.deepEqual(rec.custom.customfield_10030, { accountId: 'acc-jo' });
+  assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
+  // Again: nothing to write.
+  const before = writes(env).length;
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(writes(env).length - before, 1); // the remote link refresh only
+  assert.match(again.stdout, /TEAM-10 is already with Jo Lindqvist for verification/);
+});
+
+test('verify.mode status needs fields.reviewer and writes nothing without it', async () => {
+  const env = githubEnv({ mutate: (seed, config) => { config.verify = { mode: 'status' }; } });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /fields\.reviewer is not set/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('end to end in subtask mode: link, verify, changes requested, relink, approved', async () => {
+  const env = githubEnv();
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'])).code, 0);
+  const [first] = stepsOf(env, 'TEAM-10').filter(isVerify);
+  const changes = await env.jac(['done', first.key, '--changes', 'the total is wrong']);
+  assert.equal(changes.code, 0, changes.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['@Sam Okafor Changes requested by Alex Rivera: the total is wrong']);
+  const relink = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(relink.code, 0, relink.stderr);
+  const verify = stepsOf(env, 'TEAM-10').filter(isVerify);
+  assert.equal(verify.length, 2); // the first is closed; a new one was filed
+  const second = verify.find((s) => s.key !== first.key);
+  const approved = await env.jac(['done', second.key]);
+  assert.equal(approved.code, 0, approved.stderr);
+  assert.match(approved.stdout, new RegExp(`verified TEAM-10 \\(closed ${second.key}\\)`));
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+});
+
+test('end to end in status mode: link, verify, changes requested, relink, approved', async () => {
+  const env = githubEnv({ mutate: statusMode });
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'])).code, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'Verifying');
+  const changes = await env.jac(['done', 'TEAM-10', '--changes', 'the total is wrong']);
+  assert.equal(changes.code, 0, changes.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  assert.equal(env.state.issueByKey('TEAM-10').assignee, 'acc-sam');
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['@Sam Okafor Changes requested by Alex Rivera: the total is wrong']);
+  assert.match(changes.stdout, /^changes requested on TEAM-10$/m);
+  const relink = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify']);
+  assert.equal(relink.code, 0, relink.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'Verifying');
+  const approved = await env.jac(['done', 'TEAM-10', '--force']); // TEAM-19 is an open plain step
+  assert.equal(approved.code, 0, approved.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'Done');
+  assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
+});
+
+test('done --changes in status mode is refused for an item that is not in Verifying, and writes nothing', async () => {
+  const env = githubEnv({ mutate: statusMode });
+  const r = await env.jac(['done', 'TEAM-10', '--changes', 'rename it']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--changes is only for a Verify step/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('--notify posts one mention comment and requires --note', async () => {
+  const env = githubEnv();
+  const bare = await env.jac(['link', 'TEAM-10', '41', '--notify', 'sam']);
+  assert.equal(bare.code, 1);
+  assert.match(bare.stderr, /--notify needs --note/);
+  const note = await env.jac(['link', 'TEAM-10', '41', '--note', 'x']);
+  assert.equal(note.code, 1);
+  assert.match(note.stderr, /--note goes with --notify/);
+  assert.equal(writes(env).length, 0);
+
+  const r = await env.jac(['link', 'TEAM-10', '41', '--notify', 'jo', '--note', 'the API now returns cents']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['@Jo Lindqvist PR #41 changed: the API now returns cents']);
+  // Repeated: the same comment is not posted twice.
+  const again = await env.jac(['link', 'TEAM-10', '41', '--notify', 'jo', '--note', 'the API now returns cents']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+});
+
+test('--self-review and --reviewed each record one comment and need no hand-off', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41', '--self-review', 'copy change only']);
+  assert.equal(r.code, 0, r.stderr);
+  const r2 = await env.jac(['link', 'TEAM-12', '45', '--reviewed', 'pr-review']);
+  assert.equal(r2.code, 1); // PR #45 does not exist
+  const other = epicEnv({ codeHost: fakeHost([cr({ id: 45, title: 'TEAM-12 tax rounding' })]) });
+  const r3 = await other.jac(['link', 'TEAM-12', '45', '--reviewed', 'pr-review']);
+  assert.equal(r3.code, 0, r3.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed: copy change only']);
+  assert.deepEqual(commentTexts(other, 'TEAM-12'), ['Reviewed with pr-review.']);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  const both = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--self-review', 'small']);
+  assert.equal(both.code, 1);
+  assert.match(both.stderr, /use only one of --hand-to, --self-review, --reviewed/);
+});
+
+test('on gitlab the comment says MR !12 and the command is glab', async () => {
+  const mr = cr({
+    provider: 'gitlab', host: 'gitlab.com', project: 'group/sub/app', id: 12, title: 'TEAM-10 build the form', sourceBranch: 'team-10-form',
+  });
+  const env = epicEnv({
+    remote: 'git@gitlab.com:group/sub/app.git',
+    codeHost: fakeHost([mr], { provider: 'gitlab', project: 'group/sub/app' }),
+    mutate: (seed, config) => {
+      config.codeHost = { provider: 'gitlab', projects: ['group/sub/app'], defaultProject: 'group/sub/app', devPanel: false };
+    },
+  });
+  const r = await env.jac(['link', 'TEAM-10', '!12', '--hand-to', 'jo']);
+  assert.equal(r.code, 0, r.stderr);
+  const url = 'https://gitlab.com/group/sub/app/-/merge_requests/12';
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review MR !12: TEAM-10 build the form (${url})`]);
+  assert.match(r.stdout, /glab mr update 12 --repo group\/sub\/app --reviewer \+jo-l/);
+  const [link] = remoteLinks(env, 'TEAM-10');
+  assert.deepEqual(link.application, { name: 'GitLab' });
+  assert.equal(link.object.title, 'MR !12: TEAM-10 build the form');
+  // GitLab needs the key uppercase in the branch.
+  assert.match(r.stderr, /warning: branch team-10-form does not contain TEAM-10/);
+});
+
+test('the legacy aliases link-pr and link-mr run link and are absent from help', async () => {
+  for (const alias of ['link-pr', 'link-mr']) {
+    const env = githubEnv();
+    const r = await env.jac([alias, 'TEAM-10', '41']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  }
+  const env = githubEnv();
+  const help = await env.jac(['--help']);
+  assert.match(help.stdout, /^ {2}link +/m);
+  assert.doesNotMatch(help.stdout, /link-pr|link-mr/);
+  const aliasHelp = await env.jac(['link-pr', '--help']);
+  assert.equal(aliasHelp.code, 0);
+  assert.match(aliasHelp.stdout, /^Usage: jac link <item>/m);
+});
+
+test('link prints the re-read with the later-of cutoff', async () => {
+  const pr = cr({ id: 41, title: 'TEAM-10 build the form', body: 'Closes TEAM-10\n\nTask read through: 2026-11-20T00:00:00Z' });
+  const env = epicEnv({
+    codeHost: fakeHost([pr]),
+    mutate: (seed) => {
+      // TEAM-1: Alex last spoke 2026-11-22T10:00, later than the read-through time.
+      issue(seed, 'TEAM-1').comments = [
+        { author: 'acc-sam', body: 'Before my last word.', created: '2026-11-21T10:00:00.000Z' },
+        { author: 'acc-alex', body: 'Noted.', created: '2026-11-22T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'Use the new tax table.', created: '2026-11-23T09:00:00.000Z' },
+      ];
+      // TEAM-10: Alex never commented, so the read-through time is the cutoff.
+      issue(seed, 'TEAM-10').comments = [
+        { author: 'acc-sam', body: 'Old note.', created: '2026-11-19T10:00:00.000Z' },
+        { author: 'acc-pat', body: 'Label the button "Pay".', created: '2026-11-21T10:00:00.000Z' },
+      ];
+    },
+  });
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 0, r.stderr);
+  const tail = r.stdout.slice(r.stdout.indexOf('Comments since your last read:'));
+  assert.equal(tail, [
+    'Comments since your last read:',
+    '  TEAM-10 2026-11-21 10:00 UTC Pat Quinn: Label the button "Pay".',
+    '  TEAM-1 2026-11-23 09:00 UTC Sam Okafor: Use the new tax table.',
+    'Task read through: 2026-11-23T12:00:00.000Z',
+    '',
+  ].join('\n'));
+});
+
+test('with the code host unavailable link still records the link under the short ref, with one unavailable line', async () => {
+  for (const options of [{ unavailable: 'gh is not installed' }, { hang: true }]) {
+    const env = epicEnv({ codeHost: fakeHost([PR41], options) });
+    const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+    assert.equal(r.code, 0, r.stderr);
+    const [link] = remoteLinks(env, 'TEAM-10');
+    assert.equal(link.object.url, URL41);
+    assert.equal(link.object.title, 'example/app#41');
+    assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('pull requests unavailable: ')).length, 1);
+    assert.match(r.stdout, /skipped the title, branch and draft checks/);
+    assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41: example/app#41 (${URL41})`]);
+    assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
+  }
+});
+
+test('with no code host configured link is refused before any write', async () => {
+  const env = githubEnv({
+    remote: null,
+    mutate: (seed, config) => { config.codeHost = { provider: null, projects: [], defaultProject: null, devPanel: false }; },
+  });
+  env.deps.codeHost = undefined;
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /no code host configured/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('link refuses an Epic and a step', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 46, title: 'TEAM-1 TEAM-19 things' })]) });
+  const epic = await env.jac(['link', 'TEAM-1', '46']);
+  assert.equal(epic.code, 1);
+  assert.match(epic.stderr, /TEAM-1 is an Epic/);
+  const step = await env.jac(['link', 'TEAM-19', '46']);
+  assert.equal(step.code, 1);
+  assert.match(step.stderr, /TEAM-19 is a step/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('a link that stops partway prints one re-run line for every unfinished write; following it converges', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path === '/rest/api/3/issue');
+  const argv = ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'ux-check', '--env', 'staging',
+    '--hold', "Sam's copy needs a look", '--notify', 'sam', '--note', 'new $total field'];
+  const broken = await env.jac(argv);
+  assert.equal(broken.code, 1);
+  assert.match(broken.stdout, /^written: linked PR #41 to TEAM-10$/m);
+  const rerun = "jac link TEAM-10 'example/app#41' --hand-to jo --for ux-check --env staging"
+    + " --hold 'Sam'\\''s copy needs a look' --notify sam --note 'new $total field'";
+  assert.deepEqual(toFinish(broken.stdout), [rerun]);
+  assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
+
+  // The printed line, run as a shell would ('\'' closes, escapes and reopens).
+  const again = await env.jac(argv);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 1);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [
+    "Flagged by jac: Sam's copy needs a look",
+    '@Sam Okafor PR #41 changed: new $total field',
+  ]);
+  // A third run changes nothing but the remote link refresh.
+  const before = writes(env).length;
+  assert.equal((await env.jac(argv)).code, 0);
+  assert.equal(writes(env).length - before, 1);
+});
+
+test('a link whose notify comment fails finishes with the one re-run line and posts nothing twice', async () => {
+  const env = githubEnv();
+  let seen = 0;
+  const inner = env.deps.transport;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      // The second comment (the notify) fails once; the flag reason went first.
+      if (String(method).toUpperCase() === 'POST' && String(p).endsWith('/issue/TEAM-10/comment') && (seen += 1) === 2) {
+        throw new Error('socket hang up');
+      }
+      return inner.request(method, p, opts);
+    },
+  };
+  const argv = ['link', 'TEAM-10', '41', '--hold', 'legal review', '--notify', 'jo', '--note', 'copy changed'];
+  const broken = await env.jac(argv);
+  assert.equal(broken.code, 1);
+  const lines = toFinish(broken.stdout);
+  assert.deepEqual(lines, ["jac link TEAM-10 'example/app#41' --hold 'legal review' --notify jo --note 'copy changed'"]);
+  const again = await env.jac(argvOf(lines[0]));
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: legal review', '@Jo Lindqvist PR #41 changed: copy changed']);
+});
+
+test('link with no ref and the code host unavailable asks for the ref and writes nothing', async () => {
+  for (const options of [{ unavailable: 'gh is not installed' }, { hang: true }]) {
+    const env = epicEnv({ branch: 'feat/team-10-form', codeHost: fakeHost([PR41], options) });
+    const r = await env.jac(['link', 'TEAM-10']);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /give the pull request: the current branch's cannot be looked up \(pull requests unavailable: /);
+    assert.equal(writes(env).length, 0);
+  }
+});
+
+test('verify.mode status says --env is not recorded', async () => {
+  const env = githubEnv({ mutate: statusMode });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /environment staging is not recorded in verify\.mode "status"/);
+});
