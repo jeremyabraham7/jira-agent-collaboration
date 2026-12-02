@@ -70,8 +70,8 @@ under the same focus) linked to it. Nobody is reassigned out of their own work.
 3. The owner merges, then `jac done TEAM-141 --note "merged #123"`.
 4. No reviewer needed: `--self-review --note "..."`. Recording which review
    ran: `--reviewed pr-review|superpowers --note "..."`.
-5. `jac sync-prs` files Review items for open PRs with requested reviewers
-   that nobody linked.
+5. `jac sync-reviews` reports open pull/merge requests against the board;
+   `--apply` moves an item whose review is requested to in-review.
 
 `link-pr` prints the re-read: comments by others since your last word. Read
 them before you push on.

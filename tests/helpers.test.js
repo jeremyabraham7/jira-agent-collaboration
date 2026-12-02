@@ -8,7 +8,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { promisedExec } = require('../lib/exec');
 const { emptyChangeRequest } = require('../lib/codehost/core');
-const pr = require('./commands/pr-helpers');
 const {
   epicEnv, cr, fakeHost, created, stepsOf, writes, commentTexts, descriptionText, failOnce, EPIC_CONFIG,
 } = require('./helpers');
@@ -122,7 +121,7 @@ test('stepsOf lists the sub-tasks of an item in key order', async () => {
   assert.deepEqual(stepsOf(env, 'TEAM-1'), []);
 });
 
-test('writes, commentTexts, descriptionText and failOnce read the epic env; pr-helpers re-exports the same functions', async () => {
+test('writes, commentTexts, descriptionText and failOnce read the epic env', async () => {
   const env = epicEnv();
   const t = () => env.deps.transport;
   failOnce(env, (method, p) => method === 'POST' && p.endsWith('/comment'));
@@ -133,7 +132,4 @@ test('writes, commentTexts, descriptionText and failOnce read the epic env; pr-h
   assert.deepEqual(writes(env).map((c) => [c.method, c.path]), [['POST', '/rest/api/3/issue/TEAM-10/comment']]);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), ['kept']);
   assert.equal(descriptionText(env, 'TEAM-13'), 'Send the final logo files as SVG.');
-  for (const name of ['failOnce', 'writes', 'commentTexts', 'descriptionText']) {
-    assert.equal(pr[name], require('./helpers')[name], `${name} has one definition`);
-  }
 });
