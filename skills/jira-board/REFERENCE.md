@@ -99,21 +99,19 @@ and goes on (the item exists), so @mention them in a comment. Example:
 `jac add TEAM-140 --kind decide --name "Ship the new flow behind a flag" --with alex,sam`.
 
 ### done
-`jac done <key> --note "..." [--force]`. Closes a Need, Dev, Deploy or Waiting
-on item. A Dev item refuses to close while a linked Review is open (`--force`).
-On a Review item it hands back and needs exactly one of:
-`--approved` (transitions the Review, comments on the Dev item "merge when
-checks are green") or `--changes` (closes the Review, moves the Dev item back,
-comments the changes requested). A Review with no Dev item (filed under the
-focus by `sync-prs`) gets the verdict as a focus comment that @mentions its
-`Asked by` person, then closes. If the PR is already merged or closed, only the
-Review closes and neither flag is needed. Closing an item that blocks others
-pings each blocked item.
+`jac done <key> [--note "..."] [--changes "<what>"] [--force]`. Closes a work
+item, need or step in one transition carrying the resolution and the note.
+An issue already closed prints "already closed" and exits 0. A work item with
+an open step is refused unless `--force`, which closes the steps first. On a
+Verify step it closes the step and mentions the item's owner (`Verified by`);
+`--changes` also moves the item back. Prints comments by others since your
+last read first. Closing an issue that blocks others pings each blocked item.
+Epics are never moved.
 
 ### decide
-`jac decide <key> --by <person> --answer "..."` for Decide and Work through
-items only: comments the answer and closes it. Prints anyone listed in `With:`
-who is not on record. Closing pings items it was blocking.
+`jac decide <key> --by <person> --answer "..." [--wont-do]` for decisions
+only: closes it with the resolution (Won't Do with `--wont-do`) and the comment
+`Decided by <name>: <answer>`. Closing pings items it was blocking.
 
 ### assign / comment / attach / note
 - `jac assign <key> --to <person|me|none>`

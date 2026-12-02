@@ -23,13 +23,7 @@ const issueLinks = (env, key) => env.state.renderIssue(env.state.issueByKey(key)
 const descriptionOf = (env, key) => adfToText(env.state.renderIssue(env.state.issueByKey(key)).fields.description);
 const linkPosts = (env) => env.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/issueLink'));
 const puts = (env) => env.calls.filter((c) => c.method === 'PUT');
-// This board's Sub-task workflow only closes from In Progress; open it up from To Do.
-const closableFromTodo = (seed) => {
-  seed.workflows['Sub-task']['To Do'].push({ id: '31', name: 'Done', to: 'Done' });
-};
-const addInward = (key, type, from) => (seed) => {
-  seed.issues.find((i) => i.key === key).links.push({ type, inward: from });
-};
+// done/decide pinging what a closed blocker unblocked: tests/commands/done-decide.test.js.
 
 test('block creates Blocks links blocker->blocked and flags on first blocker', async () => {
   const r = await jac(['block', 'TEAM-9', '--on', 'TEAM-10,TEAM-13']);
@@ -121,83 +115,6 @@ test('block needs --on or --on-pr, and refuses blocking itself', async () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /itself/);
   assert.equal(linkPosts(r.env).length, 0);
-});
-
-test('done on a blocker pings the blocked item assignee with a mention and clears the jac flag', async () => {
-  const env = boardEnv({ mutate: closableFromTodo });
-  assert.equal(await run(['block', 'TEAM-9', '--on', 'TEAM-16'], env.deps), 0, env.io.text().stderr);
-  assert.equal(env.state.issueByKey('TEAM-9').flagged, true);
-  assert.equal(await run(['done', 'TEAM-16', '--note', 'creds received'], env.deps), 0, env.io.text().stderr);
-  const comments = env.state.issueByKey('TEAM-9').comments;
-  const ping = comments[comments.length - 2];
-  assert.equal(adfToText(ping.body), '@Alex Rivera Unblocked: TEAM-16 (Need: API credentials from vendor) is done.');
-  assert.match(JSON.stringify(ping.body), /"type":"mention"/);
-  assert.match(JSON.stringify(ping.body), /acc-alex/);
-  assert.equal(adfToText(comments[comments.length - 1].body), 'Flag cleared by jac');
-  assert.equal(env.state.issueByKey('TEAM-9').flagged, false);
-  // TEAM-15 (seeded block, flag not set by jac) is pinged as well.
-  assert.match(commentTexts(env, 'TEAM-15').join('\n'), /Unblocked: TEAM-16/);
-  assert.match(env.io.text().stdout, /pinged/);
-});
-
-test('done on one of two blockers pings nobody', async () => {
-  const r = await jac(['done', 'TEAM-16', '--note', 'x'], {
-    mutate: (seed) => { closableFromTodo(seed); addInward('TEAM-15', 'Blocks', 'TEAM-10')(seed); },
-  });
-  assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(commentTexts(r.env, 'TEAM-15'), []);
-  assert.doesNotMatch(r.stdout, /pinged/);
-});
-
-test('a manually set flag is not cleared', async () => {
-  const r = await jac(['done', 'TEAM-16', '--note', 'x'], {
-    mutate: (seed) => {
-      closableFromTodo(seed);
-      seed.issues.find((i) => i.key === 'TEAM-15').flagged = true;
-    },
-  });
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.env.state.issueByKey('TEAM-15').flagged, true);
-  assert.match(commentTexts(r.env, 'TEAM-15').join('\n'), /Unblocked: TEAM-16/);
-  assert.doesNotMatch(commentTexts(r.env, 'TEAM-15').join('\n'), /Flag cleared/);
-});
-
-test('an assignee outside config.people is pinged by plain name', async () => {
-  const r = await jac(['done', 'TEAM-16', '--note', 'x'], {
-    mutate: (seed) => {
-      closableFromTodo(seed);
-      seed.issues.find((i) => i.key === 'TEAM-15').assignee = 'acc-pat';
-    },
-  });
-  assert.equal(r.code, 0, r.stderr);
-  const [ping] = r.env.state.issueByKey('TEAM-15').comments;
-  assert.equal(adfToText(ping.body), 'Pat Quinn Unblocked: TEAM-16 (Need: API credentials from vendor) is done.');
-  assert.doesNotMatch(JSON.stringify(ping.body), /"type":"mention"/);
-});
-
-test('a failing ping warns and does not fail the close', async () => {
-  const env = boardEnv({ mutate: closableFromTodo });
-  const real = env.deps.transport;
-  env.deps.transport = {
-    ...real,
-    request: (method, route, opts) => (method === 'POST' && route.endsWith('/issue/TEAM-15/comment')
-      ? Promise.reject(new Error('boom'))
-      : real.request(method, route, opts)),
-  };
-  const code = await run(['done', 'TEAM-16', '--note', 'x'], env.deps);
-  const { stdout, stderr } = env.io.text();
-  assert.equal(code, 0, stderr);
-  assert.equal(env.state.issueByKey('TEAM-16').status, 'Done');
-  assert.match(stderr, /could not ping TEAM-15/);
-  assert.match(stdout, /done TEAM-16/);
-});
-
-test('decide on a blocker pings too', async () => {
-  const r = await jac(['decide', 'TEAM-7', '--by', 'alex', '--answer', 'ship it'], {
-    mutate: (seed) => { closableFromTodo(seed); addInward('TEAM-9', 'Blocks', 'TEAM-7')(seed); },
-  });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(commentTexts(r.env, 'TEAM-9').join('\n'), /Unblocked: TEAM-7/);
 });
 
 test('no flagged field configured -> links only, one warning', async () => {
