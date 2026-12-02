@@ -58,14 +58,16 @@ setup and after any config change.
 ### next
 `jac next [--for <person|me>] [--with a,b] [--json]`. One person's view (the
 caller without `--for`). Sections: Late; Waiting on you (Verify steps, needs and
-decisions assigned to them, and change requests asking them for review that
-name a board item); Yours (in an active sprint first); Waiting on others (with
-who); Ready to pick up; their open change requests with one hint (draft,
-conflict, failing checks, approved). `--with a,b` keeps issues every named
+decisions assigned to them, items in review or verifying with them in the
+reviewer field, and change requests asking them for review that name an open
+board item); Yours (in an active sprint first); Waiting on others (in review,
+verifying, blocked or flagged, with who or what); Ready to pick up; their open
+change requests with one hint (draft, conflict, failing checks, approved). Their
+backlog items are counted in one line. `--with a,b` keeps issues every named
 person is in on (assignee, reporter or watcher). When the code host cannot be
 read, the Jira sections print and one `... unavailable: <reason>` line replaces
 the code-host parts. `--json` keys: `late`, `waitingOnYou`, `yours`,
-`waitingOnOthers`, `ready`, `changeRequests`, `codeHostUnavailable`.
+`waitingOnOthers`, `ready`, `changeRequests`, `backlog`, `codeHostUnavailable`.
 
 ### open-loops
 `jac open-loops [--for <person|me>] [--days 7] [--json]` lists comments by

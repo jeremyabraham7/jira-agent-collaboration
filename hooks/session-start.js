@@ -1,25 +1,31 @@
 'use strict';
 // SessionStart hook: a short block about what is waiting on the caller, or
-// nothing. Runs `jac next --for me --json` in-process (no child process, no
-// stdin) and prints its counts, then the caller's open change requests with a
-// pointer to re-read the task. When the code host cannot be read, `next` still
-// gives the Jira counts and the change-request line is left out.
+// nothing. Computes `jac next --for me` in-process (lib/commands/next.js
+// compute(); no child process, no stdin) and prints its counts, then the
+// caller's open change requests with a pointer to re-read the task. When the
+// code host cannot be read, the Jira counts still print and the change-request
+// line is left out.
+//
+// It skips next's detail reads (compute(..., { detail: false })) to stay inside
+// its time bound: it needs counts and names only. The cost: on GitLab, summary
+// reviewers are always "requested", so the "waiting on you" count may include a
+// merge request the caller has already approved (`jac next` reads them in detail).
 
 const { findConfigPath } = require('../lib/config');
-const { run } = require('../lib/cli/main');
+const { createContext } = require('../lib/cli/context');
+const { resolvePerson } = require('../lib/model/people');
+const { compute: computeNext } = require('../lib/commands/next');
 const { NOUNS } = require('../lib/codehost/core');
 const { TIMEOUT_MS, sink, boundedBy, runAsScript } = require('./common');
 
 async function compute(deps) {
-  const chunks = [];
-  const captured = { ...deps, stdout: { write: (s) => { chunks.push(String(s)); return true; } }, stderr: sink };
-  const code = await run(['next', '--for', 'me', '--json'], captured);
-  if (code !== 0) return null;
-  const next = JSON.parse(chunks.join(''));
-  const late = next.late.length;
-  const waiting = next.waitingOnYou.length;
-  const yours = next.yours.length;
-  const open = next.changeRequests;
+  const ctx = await createContext({ ...deps, stdout: sink, stderr: sink }, {});
+  const me = resolvePerson('me', ctx.config, ctx.me);
+  const { sections } = await computeNext(ctx, me, [], { detail: false });
+  const late = sections.late.length;
+  const waiting = sections.waitingOnYou.length;
+  const yours = sections.yours.length;
+  const open = sections.changeRequests;
   if (late + waiting + yours === 0 && open.length === 0) return null;
   const lines = [`jac: ${late} late, ${waiting} waiting on you, ${yours} yours — jac next`];
   if (open.length) {

@@ -41,11 +41,16 @@ test('next --for sam separates late, yours and waiting on others', async () => {
   const env = epicEnv();
   const j = await nextJson(env, ['--for', 'sam']);
   assert.deepEqual(j.late.map((i) => i.key), ['TEAM-13']);
-  assert.deepEqual(j.waitingOnOthers.map((i) => [i.key, i.waitingOn[0].displayName]), [['TEAM-11', 'Jo Lindqvist']]);
+  // TEAM-17 is blocked by TEAM-13 (and flagged): waiting on its assignee, not yours.
+  assert.deepEqual(j.waitingOnOthers.map((i) => [i.key, i.waitingOn[0].displayName]), [['TEAM-11', 'Jo Lindqvist'], ['TEAM-17', 'Sam Okafor']]);
   assert.ok(!j.late.some((i) => i.key === 'TEAM-11'));
+  const team17 = j.waitingOnOthers[1];
+  assert.deepEqual([team17.standing.reason, team17.blockers, team17.flagged],
+    ['blocked by TEAM-13', [{ key: 'TEAM-13', status: 'To Do', assignee: 'Sam Okafor' }], true]);
   // Yours: in-sprint first (TEAM-10 is in the active Sprint 8), then by key; a
   // plain step counts; the Epics sam owns and the done TEAM-16 are not listed.
-  assert.deepEqual(keys(j.yours), ['TEAM-10', 'TEAM-12', 'TEAM-17', 'TEAM-19', 'TEAM-22']);
+  assert.deepEqual(keys(j.yours), ['TEAM-10', 'TEAM-12', 'TEAM-19', 'TEAM-22']);
+  assert.equal(j.backlog, 0);
   // TEAM-13 is a need assigned to sam, but late wins over waiting on you.
   assert.deepEqual(j.waitingOnYou, []);
   assert.deepEqual(j.ready, []);
@@ -59,8 +64,11 @@ test('next --for sam separates late, yours and waiting on others', async () => {
   assert.equal(code, 0);
   assert.deepEqual(headings(stdout), ['Next for Sam Okafor (2026-11-23)', 'Late', 'Yours', 'Waiting on others']);
   assert.deepEqual(section(stdout, 'Late'), ['TEAM-13 Need Logo files — Sam Okafor · late: due 2026-11-20']);
-  assert.deepEqual(section(stdout, 'Waiting on others'), ['TEAM-11 Work Address autocomplete — Sam Okafor · waiting on Jo Lindqvist']);
-  assert.equal(section(stdout, 'Yours')[2], 'TEAM-17 Work Brand the receipt page — Sam Okafor · undated · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor');
+  assert.deepEqual(section(stdout, 'Waiting on others'), [
+    'TEAM-11 Work Address autocomplete — Sam Okafor · waiting on Jo Lindqvist',
+    'TEAM-17 Work Brand the receipt page — Sam Okafor · waiting on Sam Okafor · ⚑ flagged · ⛔ TEAM-13 To Do, Sam Okafor',
+  ]);
+  assert.doesNotMatch(stdout, /backlog/);
   assert.doesNotMatch(stdout, /unavailable/);
 });
 
@@ -117,6 +125,79 @@ test('waiting on others names the requested reviewers of an item with no Verify 
   assert.ok(section(stdout, 'Waiting on others').includes('TEAM-12 Work Tax rounding — Sam Okafor · waiting on Jo Lindqvist, outside-dev · release 1.4'), stdout);
 });
 
+test('sprint mode with no sprint field: nothing is backlog for want of a sprint, and no count line', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.dating = { mode: 'sprint' }; delete config.fields.sprint; } });
+  const j = await nextJson(env, ['--for', 'sam']);
+  assert.equal(j.backlog, 0);
+  assert.ok(keys(j.yours).includes('TEAM-22'));
+  assert.doesNotMatch((await env.jac(['next', '--for', 'sam'])).stdout, /backlog/);
+});
+
+// verify.mode "status": the item sits in Verifying with the reviewer field set
+// and no Verify step; the owner stays the assignee.
+function statusModeEnv(reviewerId) {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      config.verify = { mode: 'status' };
+      config.fields.reviewer = 'customfield_10030';
+      issue(seed, 'TEAM-10').status = 'Verifying';
+    },
+  });
+  env.state.issueByKey('TEAM-10').custom.customfield_10030 = { accountId: reviewerId };
+  return env;
+}
+
+test('status mode: the reviewer sees the item under waiting on you, the owner under waiting on others', async () => {
+  const env = statusModeEnv('acc-jo');
+  const sam = await nextJson(env, ['--for', 'sam']);
+  const team10 = sam.waitingOnOthers.find((i) => i.key === 'TEAM-10');
+  assert.deepEqual(team10.waitingOn, [{ accountId: 'acc-jo', displayName: 'Jo Lindqvist' }]);
+  assert.ok(!keys(sam.yours).includes('TEAM-10'));
+  const jo = await nextJson(env, ['--for', 'jo']);
+  assert.deepEqual(keys(jo.waitingOnYou), ['TEAM-18', 'TEAM-10']);
+  const { stdout } = await env.jac(['next', '--for', 'jo']);
+  assert.ok(section(stdout, 'Waiting on you').includes('TEAM-10 Work Build the payment form — Sam Okafor · waiting on Jo Lindqvist'), stdout);
+
+  // Owner and reviewer at once: listed once, under waiting on you.
+  const both = await nextJson(statusModeEnv('acc-sam'), ['--for', 'sam']);
+  const all = [...both.late, ...both.waitingOnYou, ...both.yours, ...both.waitingOnOthers].map((i) => i.key);
+  assert.equal(all.filter((k) => k === 'TEAM-10').length, 1);
+  assert.ok(keys(both.waitingOnYou).includes('TEAM-10'));
+});
+
+test('GitLab: a reviewer who approved (seen in detail) is not waited on', async () => {
+  // Summary reviewers on GitLab are always "requested"; the detail read has the real state.
+  const summary = cr({ provider: 'gitlab', host: 'gitlab.com', id: 12, title: 'TEAM-12 Tax', reviewers: [{ login: 'jo-l', state: 'requested' }] });
+  const codeHost = fakeHost([summary], { provider: 'gitlab' });
+  const gets = [];
+  codeHost.get = async (project, id, options) => {
+    gets.push(id);
+    return { ...summary, reviewers: [{ login: 'jo-l', state: 'approved' }] };
+  };
+  const env = epicEnv({ codeHost, mutate: (seed) => { issue(seed, 'TEAM-12').status = 'In Review'; } });
+  const j = await nextJson(env, ['--for', 'sam']);
+  const team12 = j.waitingOnOthers.find((i) => i.key === 'TEAM-12');
+  assert.deepEqual(team12.waitingOn, []);
+  assert.deepEqual(gets, [12], 'one detail read, for sam\'s own merge request');
+  const { stdout } = await env.jac(['next', '--for', 'sam']);
+  assert.ok(section(stdout, 'Waiting on others').includes('TEAM-12 Work Tax rounding — Sam Okafor · waiting: in review · release 1.4'), stdout);
+});
+
+test('with nothing in Jira and an unreadable code host, next says review requests could not be checked', async () => {
+  const env = epicEnv({
+    codeHost: fakeHost([], { unavailable: 'gh is not installed' }),
+    mutate: (seed) => { for (const i of seed.issues) delete i.assignee; },
+  });
+  const { stdout } = await env.jac(['next', '--for', 'sam']);
+  assert.equal(stdout, 'Next for Sam Okafor (2026-11-23)\n\nNothing waiting in Jira; review requests could not be checked.\n\npull requests unavailable: gh is not installed\n');
+});
+
+test('a review request that names only a closed item is not waiting on you', async () => {
+  const codeHost = fakeHost([cr({ id: 41, title: 'TEAM-16 Cart summary follow-up', reviewers: [{ login: 'alex-r', state: 'requested' }] })]);
+  const j = await nextJson(epicEnv({ codeHost }), ['--for', 'alex']);
+  assert.deepEqual(j.waitingOnYou.map((e) => e.key || e.name), ['TEAM-20', 'TEAM-14']);
+});
+
 test('next --for me finds the caller\'s code-host login through whoami when people has none', async () => {
   const codeHost = fakeHost([cr({ id: 41, title: 'TEAM-11 Address autocomplete', reviewers: [{ login: 'alex-r', state: 'requested' }] })]);
   const env = epicEnv({ codeHost, mutate: (seed, config) => { delete config.people.alex.login; } });
@@ -137,9 +218,13 @@ test('sprint mode puts ended-sprint work in late and excludes backlog from yours
   // TEAM-13 is past its due date; TEAM-12 is only in the closed Sprint 7.
   assert.deepEqual(keys(j.late), ['TEAM-13', 'TEAM-12']);
   assert.equal(j.late[1].standing.reason, 'sprint Sprint 7 ended 2026-11-20');
-  // TEAM-17 and TEAM-22 are in no sprint: backlog, not yours.
+  // TEAM-22 is in no sprint: backlog, not yours, and counted. TEAM-17 (also in
+  // no sprint) is blocked, so it waits instead.
   assert.deepEqual(keys(j.yours), ['TEAM-10', 'TEAM-19']);
+  assert.deepEqual(keys(j.waitingOnOthers), ['TEAM-11', 'TEAM-17']);
+  assert.equal(j.backlog, 1);
   const { stdout } = await env.jac(['next', '--for', 'sam']);
+  assert.match(stdout, /\n\n1 of yours is in the backlog \(later or in no sprint\) — see jac focus\n$/);
   assert.match(stdout, /TEAM-12 Work Tax rounding — Sam Okafor · late: sprint Sprint 7 ended 2026-11-20 · release 1\.4/);
 });
 
@@ -223,7 +308,7 @@ test('an unavailable code host prints one line and every Jira section', async ()
   const j = await nextJson(env, ['--for', 'sam']);
   assert.equal(j.codeHostUnavailable, 'gh is not installed');
   assert.deepEqual(keys(j.late), ['TEAM-13']);
-  assert.equal(keys(j.yours).length, 5);
+  assert.equal(keys(j.yours).length, 4);
   // Jo's Jira part of "waiting on you" still prints.
   assert.deepEqual(keys((await nextJson(env, ['--for', 'jo'])).waitingOnYou), ['TEAM-18']);
 });
@@ -263,7 +348,7 @@ test('next reads no fact from description text: a "Waiting on PR:" line is not a
     mutate: (seed) => { issue(seed, 'TEAM-10').description = 'Waiting on PR: https://github.com/example/app/pull/57\nDue: 2026-11-01'; },
   });
   const j = await nextJson(env, ['--for', 'sam']);
-  assert.deepEqual(keys(j.waitingOnOthers), ['TEAM-11']);
+  assert.deepEqual(keys(j.waitingOnOthers), ['TEAM-11', 'TEAM-17']);
   assert.equal(j.yours[0].key, 'TEAM-10');
   assert.equal(j.yours[0].standing.state, 'undated');
 });
@@ -377,6 +462,7 @@ test('crForItem and itemKeysOf match change requests to board items', async () =
   const b = cr({ id: 2, title: 'TEAM-11 again' });
   const c = cr({ id: 3, title: 'TEAM-11 merged', state: 'merged' });
   assert.deepEqual(itemKeysOf(a, board), ['TEAM-11'], 'an Epic, a step and an unknown key are not items');
+  assert.deepEqual(itemKeysOf(cr({ id: 4, title: 'TEAM-16 and TEAM-12' }), board), ['TEAM-12'], 'a closed item is not listed');
   assert.deepEqual(crForItem([a, b, c], 'TEAM-11').map((x) => x.id), [1, 2]);
   assert.deepEqual(crForItem([a, b, c], 'team-11').map((x) => x.id), [1, 2]);
   assert.deepEqual(crForItem([a, b], 'TEAM-12'), []);
