@@ -52,34 +52,43 @@ test('fileStore tolerates missing and corrupt files, and round-trips', () => {
 });
 
 const add = (o) => n.checkAdd({
-  kind: 'need', name: 'Confirm the copy', withList: [], inMotion: false, due: null, today: '2026-11-23', config, ...o,
+  kind: 'need', summary: 'Confirm the copy', withList: [], inMotion: false, due: null, today: '2026-11-23', config, ...o,
 });
 
-test('checkAdd: handover Need', () => {
+test('checkAdd: a need that reads like a handover', () => {
   assert.deepEqual(add({}), []);
-  assert.equal(add({ name: 'Deliver the report' }).length, 1);
-  assert.equal(add({ name: 'design and implement the form' }).length, 1);
-  assert.equal(add({ name: 'Ship it' }).length, 1);
-  assert.deepEqual(add({ kind: 'dev', name: 'Build the thing' }), []);
-  assert.deepEqual(add({ name: 'Builder notes' }), []);
+  assert.deepEqual(add({ summary: 'Deliver the report' }),
+    ['this need reads like a handover — a need is a small ask; hand over real work as a work item']);
+  assert.equal(add({ summary: 'design and implement the form' }).length, 1);
+  assert.equal(add({ summary: 'Ship it' }).length, 1);
+  assert.deepEqual(add({ kind: 'work', summary: 'Build the thing' }), []);
+  assert.deepEqual(add({ kind: 'decision', summary: 'Build or buy', withList: ['sam'] }).filter((m) => /handover/.test(m)), []);
+  assert.deepEqual(add({ summary: 'Builder notes' }), []);
 });
 
-test('checkAdd: decide without with', () => {
-  assert.equal(add({ kind: 'decide', name: 'Pick a vendor', withList: [] }).length, 1);
-  assert.equal(add({ kind: 'work-through', name: 'Pick a vendor' }).length, 1);
-  assert.deepEqual(add({ kind: 'decide', name: 'Pick a vendor', withList: ['sam'] }), []);
+test('checkAdd: a decision without --with', () => {
+  assert.deepEqual(add({ kind: 'decision', summary: 'Pick a vendor', withList: [] }),
+    ['decision without --with — who is it to be decided with?']);
+  assert.equal(add({ kind: 'decision', summary: 'Pick a vendor', withList: undefined }).length, 1);
+  assert.deepEqual(add({ kind: 'decision', summary: 'Pick a vendor', withList: ['sam'] }), []);
+  assert.deepEqual(add({ kind: 'work', summary: 'Pick a vendor', withList: [] }), []);
+  assert.deepEqual(add({ kind: 'need', summary: 'Pick a vendor', withList: [] }), []);
 });
 
-test('checkAdd: small call', () => {
-  assert.equal(add({ kind: 'decide', name: 'Red?', withList: ['sam'] }).length, 1);
-  assert.equal(add({ name: 'Red or blue' }).length, 1);
-  assert.deepEqual(add({ kind: 'dev', name: 'Red or blue?' }), []);
+test('checkAdd: a decision or need that reads like a small call', () => {
+  assert.deepEqual(add({ kind: 'decision', summary: 'Red?', withList: ['sam'] }),
+    ['this reads like a small call — make it and note it instead of asking']);
+  assert.equal(add({ summary: 'Red or blue' }).length, 1);
+  assert.deepEqual(add({ kind: 'work', summary: 'Red or blue?' }), []);
+  assert.deepEqual(add({ summary: 'Order the prints' }), []); // "or" inside a word is not a choice
 });
 
 test('checkAdd: far out only for a focus in motion', () => {
   // 2026-12-02 is 7 working days after Monday 2026-11-23
-  assert.equal(add({ inMotion: true, due: '2026-12-02' }).length, 1);
+  assert.deepEqual(add({ inMotion: true, due: '2026-12-02' }),
+    ['due 7 working days out on a focus in motion — is it that far off?']);
   assert.equal(add({ inMotion: true, due: '2026-11-30' }).length, 0); // exactly 5
   assert.equal(add({ inMotion: false, due: '2026-12-02' }).length, 0);
   assert.equal(add({ inMotion: true, due: null }).length, 0);
+  assert.equal(add({ kind: 'work', inMotion: true, due: '2026-12-02' }).length, 1);
 });

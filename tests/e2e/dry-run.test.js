@@ -1,5 +1,6 @@
 'use strict';
 // Review Focus 4: under --dry-run no write reaches the transport; searches still do.
+// Old-model commands only: each command moves to dry-run-v2.test.js when it is ported.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,8 +15,6 @@ const file = path.join(tmpDir('jac-e2e-'), 'findings.md');
 fs.writeFileSync(file, '# findings');
 
 const COMMANDS = [
-  ['add', 'TEAM-3', '--kind', 'decide', '--name', 'Pick a font', '--with', 'sam', '--assignee', 'alex', '--notes', 'two options'],
-  ['add', 'TEAM-3', '--kind', 'need', '--name', 'Logo files', '--assignee', 'sam', '--notes', 'SVGs please'],
   ['done', 'TEAM-15', '--note', 'merged'],
   ['done', 'TEAM-12', '--note', 'looks good', '--approved'],
   ['link-pr', 'TEAM-3', '--pr', '41', '--item', 'TEAM-11', '--hand-to', 'jo'],
@@ -35,7 +34,7 @@ const COMMANDS = [
 ];
 
 for (const argv of COMMANDS) {
-  test(`dry-run sends no write: ${argv.slice(0, 2).join(' ')}${argv[0] === 'add' ? ` ${argv[4]}` : ''}`, async () => {
+  test(`dry-run sends no write: ${argv.slice(0, 2).join(' ')}`, async () => {
     const env = boardEnv({
       mutate: (seed) => {
         seed.workflows['Sub-task']['To Do'].push({ id: '31', name: 'Done', to: 'Done' });

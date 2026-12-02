@@ -180,10 +180,13 @@ test('chooseDates: bad flags and old kinds are JacErrors', () => {
   }
 });
 
-test('add and the review-item helper still date the old kinds through chooseDatesLegacy', () => {
+test('the review-item helper still dates the old kinds through chooseDatesLegacy (add uses chooseDates)', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  for (const file of ['../lib/commands/add.js', '../lib/commands/pr/review-item.js']) {
+  const add = fs.readFileSync(path.join(__dirname, '../lib/commands/add.js'), 'utf8');
+  assert.match(add, /\bchooseDates\(/);
+  assert.doesNotMatch(add, /chooseDatesLegacy/);
+  for (const file of ['../lib/commands/pr/review-item.js']) {
     const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
     assert.match(src, /chooseDatesLegacy\(/, file);
     assert.doesNotMatch(src, /\bchooseDates\(/, file);

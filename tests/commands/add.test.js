@@ -1,132 +1,345 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { run } = require('../../lib/cli/main');
+const fs = require('node:fs');
+const path = require('node:path');
 const { adfToText } = require('../../lib/adf');
-const { boardEnv } = require('../helpers');
+const { epicEnv, created, writes, commentTexts } = require('../helpers');
 
+// Epic fixture: TEAM-1 (In Progress, due 2026-12-04), TEAM-2 (To Do); next key TEAM-23.
+// Today is Monday 2026-11-23: next working day and next decide-by day are both 2026-11-24.
 const START = 'customfield_10015';
-
-async function jac(argv, opts) {
-  const env = boardEnv(opts);
-  const code = await run(argv, env.deps);
-  return { code, env, ...env.io.text() };
-}
-const created = (env, key) => {
-  const rec = env.state.issueByKey(key);
-  return { rec, text: adfToText(rec.description) };
+const sprintMode = (seed, config) => { config.dating = { mode: 'sprint' }; };
+const offScreen = (type, field) => (seed) => {
+  seed.createmetaFields[type] = seed.createmetaFields[type].filter((f) => f !== field);
 };
-const keyOf = (stdout) => /^created (TEAM-\d+)/.exec(stdout)[1];
-const writes = (env) => env.calls.filter((c) => c.method !== 'GET' && !c.path.endsWith('/search/jql'));
-const without = (field) => (seed) => {
-  seed.createmetaFields['Sub-task'] = seed.createmetaFields['Sub-task'].filter((f) => f !== field);
-};
+const OPTIONS_NOTES = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
-test('add need requires --assignee and --notes and prepends Asked by', async () => {
-  const noAssignee = await jac(['add', 'TEAM-3', '--kind', 'need', '--name', 'Logo files', '--notes', 'Need the SVGs']);
-  assert.equal(noAssignee.code, 1);
-  assert.match(noAssignee.stderr, /--assignee/);
-  const noNotes = await jac(['add', 'TEAM-3', '--kind', 'need', '--name', 'Logo files', '--assignee', 'sam']);
-  assert.equal(noNotes.code, 1);
-  assert.match(noNotes.stderr, /--notes/);
-  assert.equal(writes(noNotes.env).length, 0);
+test('add work creates a Story under the Epic with no label, no prefix and no due date in sprint mode', async () => {
+  const env = epicEnv({ mutate: sprintMode });
+  const { code, stdout, stderr } = await env.jac(['add', 'TEAM-1', 'work', 'Build the form', '--assignee', 'sam']);
+  assert.equal(code, 0, stderr);
+  const made = created(env);
+  assert.equal(made.key, 'TEAM-23');
+  assert.equal(made.type, 'Story');
+  assert.equal(made.parent, 'TEAM-1');
+  assert.equal(made.summary, 'Build the form');
+  assert.deepEqual(made.labels, []);
+  assert.equal(made.duedate, null);
+  assert.equal(made.start, null);
+  assert.equal(made.assignee, 'acc-sam');
+  assert.equal(made.description, null);
+  assert.match(stdout, /^TEAM-\d+ Work: Build the form/m);
+  assert.equal(stdout, 'TEAM-23 Work: Build the form\n');
+  // No comment and no watcher for a plain work item.
+  assert.deepEqual(writes(env).map((c) => `${c.method} ${c.path}`), ['POST /rest/api/3/issue']);
+});
 
-  const ok = await jac(['add', 'TEAM-3', '--kind', 'need', '--name', 'Logo files', '--assignee', 'sam', '--notes', 'Need the SVGs']);
+test('add work in dates mode takes the Epic due date; --type picks another work type', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'Fix the totals', '--type', 'bug']);
+  assert.equal(r.code, 0, r.stderr);
+  const made = created(env);
+  assert.equal(made.type, 'Bug');
+  assert.equal(made.duedate, '2026-12-04');
+  assert.equal(made.assignee, null);
+  assert.equal(r.stdout, 'TEAM-23 Work: Fix the totals\n  due: 2026-12-04 (focus due date)\n');
+
+  const bad = await env.jac(['add', 'TEAM-1', 'work', 'x', '--type', 'Chore']);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /unknown --type "Chore"; types\.work has Story, Task, Bug/);
+});
+
+test('add need is a labeled Task, assigned, dated next working day, reported by me, description is the notes only', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'sam', '--notes', 'SVGs please']);
+  assert.equal(r.code, 0, r.stderr);
+  const made = created(env);
+  assert.deepEqual([made.type, made.labels, made.assignee, made.reporter, made.duedate], ['Task', ['jac-need'], 'acc-sam', 'acc-alex', '2026-11-24']);
+  assert.equal(made.parent, 'TEAM-1');
+  assert.equal(made.summary, 'Logo files');
+  assert.equal(adfToText(made.description), 'SVGs please');
+  assert.equal(r.stdout, 'TEAM-23 Need: Logo files\n  due: 2026-11-24 (next working day)\n');
+  // The reporter is the caller by default: jac does not send the field.
+  const post = env.calls.find((c) => c.method === 'POST' && c.path === '/rest/api/3/issue');
+  assert.equal(post.body.fields.reporter, undefined);
+});
+
+test('add need without --assignee is refused', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'need', 'Logo files', '--notes', 'SVGs please']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--assignee is required for a need: who is being asked\?/);
+  assert.equal(writes(env).length, 0);
+  assert.equal(created(env), null);
+});
+
+test('--with adds watchers and one mention comment for a decision, none for work', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam,jo', '--assignee', 'alex', '--notes', 'Two options']);
+  assert.equal(r.code, 0, r.stderr);
+  const made = created(env);
+  assert.deepEqual([made.type, made.labels, made.duedate, made.start], ['Task', ['jac-decision'], '2026-11-24', '2026-11-23']);
+  assert.deepEqual([...made.watchers].sort(), ['acc-jo', 'acc-sam']);
+  assert.deepEqual(commentTexts(env, made.key), ['@Sam Okafor @Jo Lindqvist: Pick a font']);
+  const comment = env.state.issueByKey(made.key).comments[0].body;
+  assert.equal((JSON.stringify(comment).match(/"type":"mention"/g) || []).length, 2);
+  assert.equal(r.stdout, [
+    'TEAM-23 Decision: Pick a font',
+    '  due: 2026-11-24 (next decide-by day)',
+    '  start: 2026-11-23',
+    '  watchers: Sam Okafor, Jo Lindqvist',
+    '',
+  ].join('\n'));
+
+  const work = epicEnv();
+  const w = await work.jac(['add', 'TEAM-1', 'work', 'Build the form', '--with', 'jo']);
+  assert.equal(w.code, 0, w.stderr);
+  assert.deepEqual(created(work).watchers, ['acc-jo']);
+  assert.deepEqual(commentTexts(work, created(work).key), []);
+  assert.match(w.stdout, /^ {2}watchers: Jo Lindqvist$/m);
+
+  // A need's ask comment names the --with people; the caller is never mentioned.
+  const need = epicEnv();
+  const n = await need.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'sam', '--with', 'jo,me']);
+  assert.equal(n.code, 0, n.stderr);
+  assert.deepEqual([...created(need).watchers].sort(), ['acc-alex', 'acc-jo']);
+  assert.deepEqual(commentTexts(need, created(need).key), ['@Jo Lindqvist: Logo files']);
+});
+
+test('a decision without --with is nudged, and a question-shaped need is nudged as a small call', async () => {
+  const env = epicEnv();
+  const d = await env.jac(['add', 'TEAM-1', 'decision', 'Pick a font']);
+  assert.equal(d.code, 0, d.stderr);
+  assert.match(d.stderr, /decision without --with — who is it to be decided with\?/);
+  const n = await env.jac(['add', 'TEAM-1', 'need', 'Red or blue?', '--assignee', 'sam']);
+  assert.equal(n.code, 0, n.stderr);
+  assert.match(n.stderr, /small call/);
+});
+
+test('--asked-by sets the reporter; without Modify Reporter it refuses and creates nothing', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'jo', '--asked-by', 'sam']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(created(env).reporter, 'acc-sam');
+  assert.match(r.stdout, /^ {2}asked by: Sam Okafor$/m);
+
+  const denied = epicEnv({ mutate: (seed) => { seed.deniedPermissions = ['MODIFY_REPORTER']; } });
+  const no = await denied.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'jo', '--asked-by', 'sam']);
+  assert.equal(no.code, 1);
+  assert.match(no.stderr, /--asked-by needs the Modify Reporter permission \(MODIFY_REPORTER\) in TEAM/);
+  assert.equal(writes(denied).length, 0);
+  assert.equal(created(denied), null);
+
+  // Asked by me is the default: no reporter field, no permission check.
+  const self = await denied.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'jo', '--asked-by', 'me']);
+  assert.equal(self.code, 0, self.stderr);
+  assert.equal(created(denied).reporter, 'acc-alex');
+});
+
+test('a required create field jac does not set is named; --field supplies it', async () => {
+  // createmeta for Story requires customfield_10050 "Team"
+  const env = epicEnv({
+    mutate: (seed) => { seed.createmetaFields.Story.push({ fieldId: 'customfield_10050', name: 'Team', required: true }); },
+  });
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'x']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Team \(customfield_10050\)/);
+  assert.match(r.stderr, /--field <id>=<value>/);
+  assert.match(r.stderr, /createDefaults\.10002\.<id>/);
+  assert.equal(writes(env).length, 0);
+  const ok = await env.jac(['add', 'TEAM-1', 'work', 'x', '--field', 'customfield_10050={"id":"7"}']);
   assert.equal(ok.code, 0, ok.stderr);
-  const { rec, text } = created(ok.env, keyOf(ok.stdout));
-  assert.equal(rec.summary, 'Need: Logo files');
-  assert.deepEqual(rec.labels, ['kind-need']);
-  assert.equal(rec.assignee, 'acc-sam');
-  assert.equal(rec.parent, 'TEAM-3');
-  assert.equal(text, 'Asked by Alex Rivera, 2026-11-23.\n\nNeed the SVGs');
+  assert.deepEqual(env.state.issueByKey(created(env).key).custom.customfield_10050, { id: '7' });
 });
 
-test('add decide writes With:, watchers, start and decide-by', async () => {
-  const r = await jac(['add', 'TEAM-3', '--kind', 'decide', '--name', 'Ship behind a flag', '--due', 'next-decide-by', '--with', 'sam,jo', '--assignee', 'alex', '--notes', 'Flag or not']);
+test('createDefaults supplies a required field; repeated --field all apply and override the default', async () => {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      seed.createmetaFields.Story.push({ fieldId: 'customfield_10050', name: 'Team', required: true });
+      seed.createmetaFields.Story.push({ fieldId: 'customfield_10051', name: 'Area' });
+      config.createDefaults = { 10002: { customfield_10050: { id: '3' } } };
+    },
+  });
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'x']);
   assert.equal(r.code, 0, r.stderr);
-  const { rec, text } = created(r.env, keyOf(r.stdout));
-  assert.equal(rec.summary, 'Decide: Ship behind a flag');
-  assert.deepEqual(rec.labels, ['kind-decide']);
-  assert.equal(rec.duedate, '2026-11-24'); // the Tuesday decide-by day after Monday 2026-11-23
-  assert.equal(rec.custom[START], '2026-11-23');
-  assert.equal(text, 'With: Sam Okafor, Jo Lindqvist, Alex Rivera\n\nFlag or not');
-  assert.deepEqual([...rec.watchers].sort(), ['acc-alex', 'acc-jo', 'acc-sam']);
-  assert.match(r.stdout, /^created TEAM-\d+ Decide: Ship behind a flag — due 2026-11-24 \(next decide-by day\)\n$/);
+  assert.deepEqual(env.state.issueByKey(created(env).key).custom.customfield_10050, { id: '3' });
+
+  const two = await env.jac(['add', 'TEAM-1', 'work', 'y', '--field', 'customfield_10050={"id":"9"}', '--field', 'customfield_10051=checkout']);
+  assert.equal(two.code, 0, two.stderr);
+  const custom = env.state.issueByKey(created(env).key).custom;
+  assert.deepEqual(custom.customfield_10050, { id: '9' });
+  assert.equal(custom.customfield_10051, 'checkout');
+
+  const before = writes(env).length;
+  const off = await env.jac(['add', 'TEAM-1', 'work', 'z', '--field', 'customfield_10099=1']);
+  assert.equal(off.code, 1);
+  assert.match(off.stderr, /customfield_10099 is not on the create screen for Story/);
+  const malformed = await env.jac(['add', 'TEAM-1', 'work', 'z', '--field', 'customfield_10051']);
+  assert.equal(malformed.code, 1);
+  assert.match(malformed.stderr, /--field needs <id>=<value>/);
+  assert.equal(writes(env).length, before);
 });
 
-test('add dedupes the caller out of --with and falls back to an Opens: line without a start field', async () => {
-  const r = await jac(['add', 'TEAM-3', '--kind', 'work-through', '--name', 'Pricing page', '--due', '2026-12-02', '--with', 'alex,sam'], { mutate: without(START) });
+test('--due when the due date field is not on the create screen refuses and names the field', async () => {
+  const env = epicEnv({ mutate: offScreen('Story', 'duedate') });
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'Cache layer', '--due', '2026-12-02']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Due date \(duedate\) is not on the create screen for Story/);
+  assert.equal(writes(env).length, 0);
+  // A need is always dated, so the default due date refuses too.
+  const task = epicEnv({ mutate: offScreen('Task', 'duedate') });
+  const n = await task.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'sam']);
+  assert.equal(n.code, 1);
+  assert.match(n.stderr, /Due date \(duedate\) is not on the create screen for Task/);
+  assert.equal(writes(task).length, 0);
+});
+
+test('--start goes to the start date field; off the screen or unconfigured it refuses', async () => {
+  const env = epicEnv({ mutate: sprintMode });
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'Cache layer', '--start', '2026-11-30']);
   assert.equal(r.code, 0, r.stderr);
-  const { rec, text } = created(r.env, keyOf(r.stdout));
-  assert.match(text, /^With: Alex Rivera, Sam Okafor\nOpens: 2026-11-27$/);
-  assert.deepEqual(rec.custom, {});
-  assert.equal(rec.watchers.length, 2);
+  assert.equal(created(env).start, '2026-11-30');
+  assert.equal(r.stdout, 'TEAM-23 Work: Cache layer\n  start: 2026-11-30\n');
+
+  const off = epicEnv({ mutate: offScreen('Story', START) });
+  const o = await off.jac(['add', 'TEAM-1', 'work', 'Cache layer', '--start', '2026-11-30']);
+  assert.equal(o.code, 1);
+  assert.match(o.stderr, /Start date \(customfield_10015\) is not on the create screen for Story/);
+  assert.equal(writes(off).length, 0);
+
+  const unset = epicEnv({ mutate: (seed, config) => { config.fields.startDate = null; } });
+  const u = await unset.jac(['add', 'TEAM-1', 'work', 'Cache layer', '--start', '2026-11-30']);
+  assert.equal(u.code, 1);
+  assert.match(u.stderr, /fields\.startDate/);
+  assert.equal(writes(unset).length, 0);
+  // A decision's default start is a convenience: with no start field it is left off.
+  const d = await unset.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam']);
+  assert.equal(d.code, 0, d.stderr);
+  assert.equal(created(unset).duedate, '2026-11-24');
+  assert.doesNotMatch(d.stdout, /start:/);
 });
 
-test('add falls back to a Due: line when duedate is not on the screen', async () => {
-  const r = await jac(['add', 'TEAM-3', '--kind', 'dev', '--name', 'Cache layer', '--due', '2026-12-02'], { mutate: without('duedate') });
+test('--blocks-start needs Options and Recommendation in the notes, then links Blocks to the Epic', async () => {
+  const env = epicEnv();
+  const missing = await env.jac(['add', 'TEAM-2', 'decision', 'Choose the sender', '--blocks-start', '--notes', 'Options\n- A\n- B']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /--blocks-start needs .*Recommendation/);
+  const none = await env.jac(['add', 'TEAM-2', 'decision', 'Choose the sender', '--blocks-start']);
+  assert.equal(none.code, 1);
+  assert.match(none.stderr, /Options/);
+  const work = await env.jac(['add', 'TEAM-2', 'work', 'Choose the sender', '--blocks-start', '--notes', OPTIONS_NOTES]);
+  assert.equal(work.code, 1);
+  assert.match(work.stderr, /--blocks-start is for decisions only/);
+  assert.equal(writes(env).length, 0);
+
+  const r = await env.jac(['add', 'TEAM-2', 'decision', 'Choose the sender', '--blocks-start', '--with', 'sam', '--notes', `## ${OPTIONS_NOTES}`]);
   assert.equal(r.code, 0, r.stderr);
-  const { rec, text } = created(r.env, keyOf(r.stdout));
-  assert.equal(rec.duedate, null);
-  assert.match(text, /^Due: 2026-12-02/);
-  assert.equal((r.stderr.match(/due date field/g) || []).length, 1);
+  const made = created(env);
+  assert.equal(made.parent, 'TEAM-2');
+  // The brief is the description as written (ADF puts the list in its own block).
+  assert.equal(adfToText(made.description).replace(/\n+/g, '\n'), `## ${OPTIONS_NOTES}`);
+  const raw = await env.transport.request('GET', '/rest/api/3/issue/TEAM-2', { query: { fields: 'issuelinks' } });
+  const blockers = raw.fields.issuelinks.filter((l) => l.type.id === '10000' && l.inwardIssue).map((l) => l.inwardIssue.key);
+  assert.ok(blockers.includes(made.key), `TEAM-2 blocked by ${made.key}: ${JSON.stringify(blockers)}`);
+  assert.match(r.stdout, /^ {2}blocks: TEAM-2 \(its start\)$/m);
 });
 
-test('add prints the date and reason, nudges go to stderr', async () => {
-  const r = await jac(['add', 'TEAM-3', '--kind', 'decide', '--name', 'Which logo or which font?']);
+test('--later sets the label and refuses --assignee and --due', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'Polish the empty state', '--later']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^created TEAM-\d+ Decide: Which logo or which font\? — due 2026-11-25 \(follow-up on a focus in motion\)\n$/);
-  assert.match(r.stderr, /warning: decide without --with/);
-  assert.match(r.stderr, /small call/);
+  const made = created(env);
+  assert.deepEqual(made.labels, ['later']);
+  assert.equal(made.assignee, null);
+  assert.equal(made.duedate, null); // not the Epic's due date: a later item is undated
+  assert.equal(r.stdout, 'TEAM-23 Work: Polish the empty state\n  later\n');
+
+  const before = writes(env).length;
+  for (const extra of [['--assignee', 'sam'], ['--due', '2026-12-01']]) {
+    const bad = await env.jac(['add', 'TEAM-1', 'work', 'Polish', '--later', ...extra]);
+    assert.equal(bad.code, 1, extra[0]);
+    assert.match(bad.stderr, new RegExp(`--later cannot be combined with ${extra[0]}`));
+  }
+  const decision = await env.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--later']);
+  assert.equal(decision.code, 1);
+  assert.match(decision.stderr, /--later is for work items only/);
+  assert.equal(writes(env).length, before);
 });
 
-// Fails POST /watchers for other people with `error` (the caller may still watch).
-function failingWatchers(env, error) {
-  const real = env.deps.transport;
+test('--release sets an existing version and lists the choices for an unknown one', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'Ship the form', '--release', '1.5']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(created(env).fixVersions, [{ id: '10201', name: '1.5' }]);
+  assert.match(r.stdout, /^ {2}release: 1\.5$/m);
+
+  const before = writes(env).length;
+  const bad = await env.jac(['add', 'TEAM-1', 'work', 'Ship the form', '--release', '2.0']);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /no release "2\.0" in TEAM \(unreleased: 1\.4, 1\.5\)/);
+  assert.equal(writes(env).length, before);
+});
+
+test('add refuses an item key, an unknown kind and the old --kind form', async () => {
+  const env = epicEnv();
+  const item = await env.jac(['add', 'TEAM-10', 'work', 'x']);
+  assert.equal(item.code, 1);
+  assert.match(item.stderr, /TEAM-10 is an item under TEAM-1, not a focus/);
+  const kind = await env.jac(['add', 'TEAM-1', 'dev', 'x']);
+  assert.equal(kind.code, 1);
+  assert.match(kind.stderr, /unknown kind "dev" \(add creates work, need or decision\)/);
+  const step = await env.jac(['add', 'TEAM-1', 'step', 'x']);
+  assert.equal(step.code, 1);
+  assert.match(step.stderr, /unknown kind "step"/);
+  const old = await env.jac(['add', 'TEAM-1', '--kind', 'need', '--name', 'x']);
+  assert.equal(old.code, 1);
+  assert.match(old.stderr, /usage: jac add <focus> <work\|need\|decision> "<summary>"/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('add finds the focus by name within the branch initiative', async () => {
+  const env = epicEnv({ branch: 'feat/launch-emails' });
+  const r = await env.jac(['add', 'onboarding', 'work', 'Write the welcome email']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(created(env).parent, 'TEAM-2');
+});
+
+test('a failure after the create reports what was written and how to finish', async () => {
+  const env = epicEnv();
+  let failed = false;
+  const inner = env.deps.transport;
   env.deps.transport = {
-    request(method, route, opts) {
-      if (method === 'POST' && route.endsWith('/watchers') && opts.rawJsonString !== JSON.stringify('acc-alex')) return Promise.reject(error);
-      return real.request(method, route, opts);
+    request: async (method, p, opts) => {
+      if (!failed && method === 'POST' && /\/comment$/.test(p)) { failed = true; throw new Error('socket hang up'); }
+      return inner.request(method, p, opts);
     },
   };
-}
-
-test('add warns and continues when Jira refuses adding a watcher (403)', async () => {
-  const { JiraError } = require('../../lib/errors');
-  const { boardEnv } = require('../helpers');
-  const env = boardEnv();
-  failingWatchers(env, new JiraError(403, 'You do not have the permission to manage the watcher list.'));
-  const code = await run(['add', 'TEAM-3', '--kind', 'decide', '--name', 'Ship behind a flag', '--with', 'sam'], env.deps);
-  const { stdout, stderr } = env.io.text();
-  assert.equal(code, 0, stderr);
-  assert.match(stdout, /^created TEAM-\d+ Decide: Ship behind a flag/);
-  assert.match(stderr, /could not add Sam Okafor as a watcher of TEAM-\d+.*Manage watcher list/);
-  assert.deepEqual(created(env, keyOf(stdout)).rec.watchers, ['acc-alex']);
+  const r = await env.jac(['add', 'TEAM-1', 'decision', 'Pick a font', '--with', 'sam']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /written: created TEAM-23; Sam Okafor watching TEAM-23/);
+  assert.match(r.stdout, /to finish: jac comment TEAM-23 --text "@sam: Pick a font"/);
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(env.state.created.length, 1);
 });
 
-test('add reports what was written when a later write fails, and drops the snapshot cache', async () => {
-  const fs = require('node:fs');
-  const { boardEnv } = require('../helpers');
-  const env = boardEnv();
-  assert.equal(await run(['next'], env.deps), 0); // writes the snapshot cache
-  const cached = () => fs.readdirSync(env.cacheDir).some((f) => f.endsWith('-snapshot.json'));
-  assert.ok(cached());
-  failingWatchers(env, new Error('socket hang up'));
-  const code = await run(['add', 'TEAM-3', '--kind', 'decide', '--name', 'Ship behind a flag', '--with', 'sam'], env.deps);
-  const { stdout, stderr } = env.io.text();
-  assert.equal(code, 1);
-  assert.match(stdout, /^written: created TEAM-\d+/m);
-  assert.match(stdout, /^to finish: add Sam Okafor as a watcher of TEAM-\d+/m);
-  assert.match(stderr, /stopped partway: socket hang up/);
-  assert.ok(!cached(), 'snapshot cache dropped after the create');
+test('--dry-run prints the create and sends no write', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['add', 'TEAM-2', 'decision', 'Choose the sender', '--with', 'sam', '--blocks-start', '--release', '1.5', '--notes', OPTIONS_NOTES, '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^DRY RUN POST \/rest\/api\/3\/issue$/m);
+  assert.match(r.stdout, /"summary": "Choose the sender"/);
+  assert.match(r.stdout, /^DRY RUN POST \/rest\/api\/3\/issueLink$/m);
+  assert.match(r.stdout, /^DRY RUN POST \/rest\/api\/3\/issue\/DRY-RUN-1\/watchers$/m);
+  assert.match(r.stdout, /^DRY RUN POST \/rest\/api\/3\/issue\/DRY-RUN-1\/comment$/m);
+  assert.match(r.stdout, /^DRY-RUN-1 Decision: Choose the sender$/m);
+  assert.equal(writes(env).length, 0);
+  assert.equal(created(env), null);
 });
 
-test('add refuses an Epic as the target and unknown kinds', async () => {
-  const epic = await jac(['add', 'TEAM-1', '--kind', 'dev', '--name', 'x']);
-  assert.equal(epic.code, 3);
-  assert.match(epic.stderr, /override: --allow-top-level/);
-  assert.equal(writes(epic.env).length, 0);
-  const bad = await jac(['add', 'TEAM-3', '--kind', 'chore', '--name', 'x']);
-  assert.equal(bad.code, 1);
-  assert.match(bad.stderr, /kind/);
+test('add.js reads the board only (no snapshot, gh, meta, old kinds or legacy dating)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../lib/commands/add.js'), 'utf8');
+  for (const banned of [/ctx\.snapshot\(/, /ctx\.gh\b/, /model\/meta/, /model\/kinds/, /model\/initiative/, /chooseDatesLegacy/, /pr\/progress/]) {
+    assert.doesNotMatch(src, banned);
+  }
 });
