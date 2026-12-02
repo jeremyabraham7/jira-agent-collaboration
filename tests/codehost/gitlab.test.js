@@ -230,16 +230,13 @@ test('state, draft, reviewers and auto-merge map from the REST fields', async ()
   assert.equal((await singleWith({ draft: true, title: 'TEAM-11 build the form' })).draft, true);
   assert.equal((await singleWith({ draft: false, title: 'Draft: TEAM-11 build the form' })).draft, false, 'draft comes from the boolean only');
   assert.equal((await singleWith({ merge_when_pipeline_succeeds: false })).autoMerge, false);
+  // On the MR object `reviewers[].state` is the user's account state, never a review state.
   const cr = await singleWith({
-    reviewers: [
-      { username: 'alex-r', state: 'approved' }, { username: 'jo-k', state: 'requested_changes' },
-      { username: 'pat-q', state: 'reviewed' }, { username: 'sam-o', state: 'unreviewed' }, { username: 'lee-v' },
-    ],
+    reviewers: [{ username: 'alex-r', state: 'active' }, { username: 'jo-k', state: 'blocked' }, { username: 'lee-v' }],
     labels: [{ name: 'backend' }, 'ui'],
   });
   assert.deepEqual(cr.reviewers, [
-    { login: 'alex-r', state: 'approved' }, { login: 'jo-k', state: 'changes_requested' },
-    { login: 'pat-q', state: 'reviewed' }, { login: 'sam-o', state: 'requested' }, { login: 'lee-v', state: 'requested' },
+    { login: 'alex-r', state: 'requested' }, { login: 'jo-k', state: 'requested' }, { login: 'lee-v', state: 'requested' },
   ]);
   assert.deepEqual(cr.labels, ['backend', 'ui']);
 });
@@ -344,4 +341,33 @@ test('a failing reviewers endpoint keeps the requested fallback instead of faili
   const cr = await host.get('group/sub/app', 12, { detail: true });
   assert.deepEqual(cr.reviewers, [{ login: 'alex-r', state: 'requested' }]);
   assert.deepEqual(cr.approval, { approved: false, required: 2, left: 1 }, 'the rest of the detail read still lands');
+});
+
+test('approval rules with zero required count approvers instead of trusting approved', async () => {
+  const make = (approvals) => createGitlabHost({ exec: routed({ [MR]: getOf(), [`${MR}/approvals`]: JSON.stringify(approvals) }), host: HOST, projectKey: 'TEAM' })
+    .get('group/sub/app', 12, { detail: true });
+  const none = await make({ approved: true, approvals_required: 0, approvals_left: 0, approved_by: [] });
+  assert.deepEqual(none.approval, { approved: false, required: 0, left: 0 });
+  const one = await make({ approved: true, approvals_required: 0, approvals_left: 0, approved_by: [{ user: { username: 'jo-k' } }] });
+  assert.deepEqual(one.approval, { approved: true, required: 0, left: 0 });
+});
+
+test('a failing diffs endpoint leaves line counts and paths null and the read succeeds', async () => {
+  // routed() answers 404 for the missing /diffs route, as an older self-managed version might.
+  const host = createGitlabHost({ exec: routed({ [MR]: getOf({ changes_count: '2' }) }), host: HOST, projectKey: 'TEAM' });
+  const cr = await host.get('group/sub/app', 12, { lineCounts: true });
+  assert.equal(cr.id, 12);
+  assert.deepEqual(cr.size, { files: 2, additions: null, deletions: null });
+  assert.equal(cr.paths, null);
+});
+
+test('glab output with no JSON is a JacError, not a TypeError or an empty result', async () => {
+  const empty = (stdout) => createGitlabHost({ exec: async (cmd, args) => (args[0] === 'auth' ? '' : stdout), host: HOST, projectKey: 'TEAM' });
+  const isEmpty = (err) => err instanceof JacError && err.message === 'glab returned output jac could not read: empty';
+  for (const stdout of ['', '  \n']) {
+    await assert.rejects(empty(stdout).get('group/sub/app', 12), isEmpty);
+    await assert.rejects(empty(stdout).get('group/sub/app', 12, { detail: true }), isEmpty);
+    await assert.rejects(empty(stdout).whoami(), isEmpty);
+    await assert.rejects(empty(stdout).listOpen('group/sub/app'), isEmpty);
+  }
 });
