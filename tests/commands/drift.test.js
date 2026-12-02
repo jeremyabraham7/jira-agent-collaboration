@@ -1,177 +1,496 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fakeGh, board, commentTexts, issue, PR41 } = require('./pr-helpers');
-const { driftReport } = require('../../lib/commands/drift');
+const { epicEnv, cr, fakeHost, writes, commentTexts, failOnce } = require('../helpers');
 const { createContext } = require('../../lib/cli/context');
+const { driftReport, TITLES } = require('../../lib/commands/drift');
+const { JacError } = require('../../lib/errors');
 
-const SUBTASK = { type: 'Sub-task', reporter: 'acc-alex', created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z', comments: [], links: [], watchers: [] };
+const issue = (seed, key) => seed.issues.find((i) => i.key === key);
+const keys = (group) => group.map((e) => e.key);
+const JAC_FLAG = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
+const remoteLinksOf = (env, key) => env.state.issueByKey(key).remoteLinks;
+const propertyOf = (env, key) => (env.state.issueByKey(key).properties || {})['jac.flag'];
+const shortWrites = (env) => writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
 
-// The base board plus one trigger per drift group (see the comments).
-function mutate(seed) {
-  issue(seed, 'TEAM-9').duedate = '2026-11-20'; // overdue
-  // TEAM-20 (Work through, no due, no With:) is undated and without With: as shipped.
-  issue(seed, 'TEAM-8').comments.push({ author: 'acc-sam', body: 'Decided by Sam: ship it', created: '2026-11-22T10:00:00.000Z' });
-  seed.issues.push({ ...SUBTASK, key: 'TEAM-27', summary: 'Need: Legal review of terms', labels: ['kind-need'], status: 'To Do', parent: 'TEAM-3', assignee: 'acc-sam', created: '2026-11-22T10:00:00.000Z', duedate: '2026-12-30' }); // far out
-  seed.issues.push({ key: 'TEAM-28', type: 'Task', summary: 'Stray task', status: 'To Do', reporter: 'acc-alex', labels: [], created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z', comments: [], links: [], watchers: [] });
-  issue(seed, 'TEAM-10').comments.push({ author: 'acc-alex', body: 'Flagged by jac: blocked by TEAM-16', created: '2026-11-19T10:00:00.000Z' }); // stale flag
-  issue(seed, 'TEAM-16').duedate = '2026-12-05'; // TEAM-15 (due 11-28) is due before its blocker
-  issue(seed, 'TEAM-14').links.push({ type: 'Blocks', inward: 'TEAM-17' }); // blocker done, no ping
-  issue(seed, 'TEAM-13').links.push({ type: 'Blocks', inward: 'TEAM-17' });
-  issue(seed, 'TEAM-13').comments.push({ author: 'acc-alex', body: 'Unblocked: TEAM-17 (Dev: x) is done.', created: '2026-11-21T10:00:00.000Z' }); // pinged
+async function report(env, options) {
+  const ctx = await createContext(env.deps, {});
+  return driftReport(ctx, options);
 }
 
-const prs = [
-  { ...PR41, repo: 'example/app' },
-  { number: 99, title: 'Unrelated cleanup', url: 'https://github.com/example/app/pull/99', author: { login: 'sam-o' }, state: 'OPEN', headRefName: 'chore/x', body: '' },
-  { number: 50, title: 'Old', url: 'https://github.com/example/app/pull/50', author: { login: 'sam-o' }, state: 'MERGED', mergedAt: '2026-10-01T10:00:00Z', headRefName: 'old', body: '' },
-  { number: 60, title: 'Fresh merge', url: 'https://github.com/example/app/pull/60', author: { login: 'jo-l' }, state: 'MERGED', mergedAt: '2026-11-20T10:00:00Z', headRefName: 'fresh', body: '' },
-  { number: 57, title: 'Named in TEAM-23 only', url: 'https://github.com/example/app/pull/57', author: { login: 'sam-o' }, state: 'OPEN', headRefName: 'p', body: '' },
-];
+// Seeds an extra issue (TEAM-23 is the next free key).
+const addIssue = (seed, fields) => seed.issues.push({
+  type: 'Story', status: 'To Do', reporter: 'acc-alex', labels: [],
+  created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z', ...fields,
+});
 
-const report = async (env) => {
-  const ctx = await createContext(env.deps, {});
-  return driftReport(ctx);
+// TEAM-10 waits on example/app#<id> for each id (jac waits), flagged for them.
+const waitLink = (id, title = 'API change') => ({
+  globalId: `jac-wait:https://github.com/example/app/pull/${id}`,
+  relationship: 'waits on',
+  object: { url: `https://github.com/example/app/pull/${id}`, title: `PR #${id}: ${title}` },
+});
+const waitingOn = (ids, { jacFlag = true } = {}) => (seed) => {
+  const ten = issue(seed, 'TEAM-10');
+  ten.remoteLinks = ids.map((id) => waitLink(id));
+  ten.flagged = true;
+  if (jacFlag) ten.properties = { ...JAC_FLAG };
 };
-const keysOf = (lines) => lines.map((l) => l.split(' ')[0]).sort();
 
-test('drift reports each group from the team-board fixture', async () => {
-  const env = board({ gh: fakeGh({ list: prs }), mutate });
-  const g = await report(env);
-  assert.deepEqual(keysOf(g.overdue), ['TEAM-9']);
-  assert.ok(keysOf(g.undated).includes('TEAM-20') && !keysOf(g.undated).includes('TEAM-9'));
-  assert.deepEqual(keysOf(g['no-with']), ['TEAM-20']);
-  assert.deepEqual(keysOf(g['decided-open']), ['TEAM-8']);
-  assert.deepEqual(keysOf(g['far-out']), ['TEAM-27']);
-  // #41 names TEAM-11, #57 is in TEAM-23's description, #50 merged too long ago; #60 and #99 match nothing.
-  assert.deepEqual(g['prs-not-on-board'].map((l) => l.split(' ')[0]), ['example/app#99', 'example/app#60']);
-  assert.deepEqual(g['developing-no-pr'], []);
-  assert.deepEqual(keysOf(g['outside-epics']), ['TEAM-28']);
-  assert.deepEqual(keysOf(g['stale-flags']), ['TEAM-10']);
-  assert.deepEqual(keysOf(g['due-before-blocker']), ['TEAM-15']);
-  assert.deepEqual(keysOf(g['never-pinged']), ['TEAM-14']);
-  assert.deepEqual(keysOf(g['column-mismatch']), ['TEAM-4', 'TEAM-5']);
+// ---- Jira groups -------------------------------------------------------------
+
+test('late and undated come from standing (dates mode, then sprint mode)', async () => {
+  const env = epicEnv();
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups.late), ['TEAM-13']);
+  assert.deepEqual(keys(groups.undated), ['TEAM-10', 'TEAM-12', 'TEAM-21', 'TEAM-22']);
+  assert.equal(groups.late[0].text, 'TEAM-13 Need Logo files — Sam Okafor · late: due 2026-11-20');
+  assert.equal(writes(env).length, 0);
+
+  // Sprint mode: TEAM-12's only sprint (7) has ended; work in no sprint is backlog, not undated.
+  const sprint = epicEnv({ mutate: (seed, config) => { config.dating = { mode: 'sprint' }; } });
+  const s = (await report(sprint)).groups;
+  assert.deepEqual(keys(s.late), ['TEAM-12', 'TEAM-13']);
+  assert.deepEqual(keys(s.undated), []);
 });
 
-test('drift reports a focus in developing that no open PR names', async () => {
-  const env = board({ gh: fakeGh({ list: [] }), mutate });
-  const g = await report(env);
-  assert.deepEqual(keysOf(g['developing-no-pr']), ['TEAM-3']);
-});
+test('flagged-stale: flagged with no open blocker and no wait, and whose flag it is', async () => {
+  const handSet = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-13').status = 'Done'; } });
+  const { groups } = await report(handSet);
+  assert.deepEqual(keys(groups['flagged-stale']), ['TEAM-17']);
+  assert.match(groups['flagged-stale'][0].text, /flagged, but nothing blocks it .*not set by jac/);
 
-test('drift skips PR checks with a warning when gh is unavailable', async () => {
-  const env = board({ gh: fakeGh({ prs: null }), mutate });
-  const r = await env.jac(['drift', '--json']);
+  const jacs = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-13').status = 'Done'; issue(seed, 'TEAM-17').properties = { ...JAC_FLAG }; } });
+  const r = await jacs.jac(['drift', '--fix']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /PR checks skipped/);
-  const g = JSON.parse(r.stdout);
-  assert.deepEqual(g['prs-not-on-board'], []);
-  assert.deepEqual(g['developing-no-pr'], []);
+  assert.match(r.stdout, /TEAM-17 .*flagged, but nothing blocks it .*jac's flag/);
+  // Not fixable: --fix leaves the flag.
+  assert.equal(writes(jacs).length, 0);
+
+  // An open blocker (TEAM-13 in the fixture) or a wait keeps a flag from being stale.
+  assert.deepEqual(keys((await report(epicEnv())).groups['flagged-stale']), []);
+  const waiting = epicEnv({ mutate: waitingOn([57]), codeHost: fakeHost([cr({ id: 57, title: 'API change' })]) });
+  assert.deepEqual(keys((await report(waiting)).groups['flagged-stale']), []);
 });
 
-test('drift prints groups with counts, or says there is none', async () => {
-  const env = board({ gh: fakeGh({ list: prs }), mutate });
-  const r = await env.jac(['drift']);
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^Overdue \(1\)\n {2}TEAM-9 /m);
-  assert.match(r.stdout, /^Unblocked but never pinged \(1\)/m);
-  const clean = board({ gh: fakeGh({ list: [] }), mutate: (seed) => { seed.issues = seed.issues.filter((i) => i.key === 'TEAM-1' || i.key === 'TEAM-2'); } });
-  assert.equal((await clean.jac(['drift'])).stdout, 'No drift.\n');
-});
-
-test('a later edit or comment on a closed blocker does not make an earlier ping look stale', async () => {
-  const touched = (seed) => {
-    mutate(seed);
-    // TEAM-17 closed 11-19 (before the 11-21 ping on TEAM-13) but was edited on 11-22.
-    Object.assign(issue(seed, 'TEAM-17'), { updated: '2026-11-22T10:00:00.000Z', statuscategorychangedate: '2026-11-19T10:00:00.000Z' });
-  };
-  const g = await report(board({ gh: fakeGh({ list: prs }), mutate: touched }));
-  assert.deepEqual(keysOf(g['never-pinged']), ['TEAM-14']);
-});
-
-test('items whose due date lives in a Due: line are dated like any other', async () => {
-  const dueLine = (seed) => {
-    mutate(seed);
-    Object.assign(issue(seed, 'TEAM-20'), { description: 'Due: 2026-11-20\n\nTalk it through.' });
-  };
-  const g = await report(board({ gh: fakeGh({ list: prs }), mutate: dueLine }));
-  assert.ok(!keysOf(g.undated).includes('TEAM-20'));
-  assert.ok(keysOf(g.overdue).includes('TEAM-20'));
-});
-
-test('drift only reads; drift --fix pings missed unblocks and clears stale flags', async () => {
-  const env = board({ gh: fakeGh({ list: prs }), mutate });
-  const plain = await env.jac(['drift']);
-  assert.equal(plain.code, 0, plain.stderr);
-  assert.ok(!env.calls.some((c) => c.method !== 'GET' && !c.path.endsWith('/search/jql')), 'plain drift must not write');
-
+test('flag-orphan: a jac.flag mark on an unflagged issue is reported and --fix removes only the mark', async () => {
+  const env = epicEnv({ mutate: (seed) => { const t = issue(seed, 'TEAM-17'); t.flagged = false; t.properties = { ...JAC_FLAG }; } });
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups['flag-orphan']), ['TEAM-17']);
+  assert.equal(writes(env).length, 0);
   const r = await env.jac(['drift', '--fix']);
   assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-14'), ['Unblocked: TEAM-17 (Dev: Spike the payment sandbox) is done.']);
-  assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
-  assert.deepEqual(commentTexts(env, 'TEAM-10').slice(-1), ['Flag cleared by jac']);
-  assert.deepEqual(commentTexts(env, 'TEAM-13'), ['Unblocked: TEAM-17 (Dev: x) is done.']);
-  assert.match(r.stdout, /unblocked: pinged TEAM-14/);
-  assert.match(r.stdout, /cleared stale flag on TEAM-10/);
-
-  // A second run finds nothing left to fix.
-  const again = await env.jac(['drift', '--fix']);
-  assert.doesNotMatch(again.stdout, /never pinged|Flagged by jac|cleared stale/);
-  assert.equal(commentTexts(env, 'TEAM-14').length, 1);
+  assert.deepEqual(shortWrites(env), ['DELETE /issue/TEAM-17/properties/jac.flag']);
+  assert.equal(propertyOf(env, 'TEAM-17'), undefined);
+  assert.equal(env.state.issueByKey('TEAM-17').flagged, false);
+  assert.match(r.stdout, /removed jac's flag mark from TEAM-17/);
+  assert.deepEqual(keys((await report(env)).groups['flag-orphan']), []);
 });
 
-test('drift --json --fix keeps stdout valid JSON and reports the fixes on stderr', async () => {
-  const env = board({ gh: fakeGh({ list: prs }), mutate });
-  const r = await env.jac(['drift', '--json', '--fix']);
-  assert.equal(r.code, 0, r.stderr);
-  assert.ok(JSON.parse(r.stdout)['never-pinged']);
-  assert.match(r.stderr, /unblocked: pinged TEAM-14/);
-  assert.match(r.stderr, /cleared stale flag on TEAM-10/);
+test('epic-mismatch: an Epic still in To Do with an item in progress', async () => {
+  // TEAM-3 (To Do) already has TEAM-22 in Parked, an unmapped in-progress status (ruling 8).
+  const plain = epicEnv();
+  assert.deepEqual(keys((await report(plain)).groups['epic-mismatch']), ['TEAM-3']);
+
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-21').status = 'In Progress'; } });
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups['epic-mismatch']), ['TEAM-2', 'TEAM-3']);
+  assert.equal(groups['epic-mismatch'][0].text,
+    'TEAM-2 Onboarding emails: the Epic is To Do but TEAM-21 is In Progress; Sam Okafor (its assignee) or a Jira Automation rule should move it, jac does not');
+  assert.equal(writes(env).length, 0);
 });
 
-test('drift --fix leaves a flag a person set by hand', async () => {
-  const env = board({ gh: fakeGh({ list: prs }), mutate: (seed) => { mutate(seed); issue(seed, 'TEAM-9').flagged = true; } });
-  const r = await env.jac(['drift', '--fix']);
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(env.state.issueByKey('TEAM-9').flagged, true);
-  assert.ok(!commentTexts(env, 'TEAM-9').some((t) => t.startsWith('Flag cleared by jac')));
-  assert.doesNotMatch(r.stdout, /TEAM-9.*flagged, but nothing/);
+test('epic-mismatch: an open Epic whose items are all closed, and a closed Epic with open items', async () => {
+  const allDone = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-22').status = 'Done'; } });
+  const g1 = (await report(allDone)).groups['epic-mismatch'];
+  assert.deepEqual(keys(g1), ['TEAM-3']);
+  assert.match(g1[0].text, /^TEAM-3 Search indexing: every item is done but the Epic is To Do; Sam Okafor \(its assignee\)/);
+
+  const closed = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-1').status = 'Done'; } });
+  const g2 = (await report(closed)).groups['epic-mismatch'];
+  assert.deepEqual(keys(g2), ['TEAM-1', 'TEAM-3']);
+  assert.match(g2[0].text, /^TEAM-1 Checkout redesign: the Epic is Done but 7 items are open \(TEAM-10, TEAM-11, TEAM-12, …\); Alex Rivera \(its assignee\)/);
+  assert.equal(writes(closed).length, 0);
+
+  // An Epic with no items is not a mismatch.
+  const empty = epicEnv({ mutate: (seed) => { seed.issues = seed.issues.filter((i) => i.key !== 'TEAM-22'); } });
+  assert.deepEqual(keys((await report(empty)).groups['epic-mismatch']), []);
 });
 
-test('drift --fix --dry-run applies neither the flag clear nor the ping', async () => {
-  const env = board({ gh: fakeGh({ list: prs }), mutate });
-  const r = await env.jac(['drift', '--fix', '--dry-run']);
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
-  assert.deepEqual(commentTexts(env, 'TEAM-14'), []);
-  assert.match(r.stdout, /DRY RUN PUT .*TEAM-10/);
-  assert.match(r.stdout, /DRY RUN POST .*TEAM-14\/comment/);
-  assert.ok(!env.calls.some((c) => c.method !== 'GET' && !c.path.endsWith('/search/jql')));
-});
-
-test('drift keeps open PRs that have been quiet, and skips PR groups when gh fails mid-run', async () => {
-  const seen = [];
-  const quiet = { number: 70, title: 'TEAM-3 quiet work', url: 'https://github.com/example/app/pull/70', author: { login: 'sam-o' }, headRefName: 'q', body: '' };
-  const { createGithub } = require('../../lib/github');
-  const gh = createGithub({
-    exec: async (cmd, args) => {
-      seen.push(args);
-      if (args[0] === 'auth') return 'ok';
-      return JSON.stringify(args.includes('--search') ? [] : [quiet]); // the recent search misses it
+test('outside: open Epics of the project that no initiative lists', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      addIssue(seed, { key: 'TEAM-23', type: 'Epic', summary: 'Mobile app', assignee: 'acc-jo' });
+      addIssue(seed, { key: 'TEAM-24', type: 'Epic', summary: 'Old migration', status: 'Done', resolution: 'Done' });
     },
   });
-  const g = await report(board({ gh, mutate }));
-  assert.deepEqual(g['developing-no-pr'], []);
-  assert.ok(seen.some((a) => a.includes('open')) && seen.some((a) => a.includes('--search')));
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups.outside), ['TEAM-23']);
+  assert.match(groups.outside[0].text, /^TEAM-23 Mobile app — Jo Lindqvist: in no initiative/);
+});
 
-  const broken = createGithub({ exec: async (cmd, args) => (args[0] === 'auth' ? 'ok' : 'not json') });
-  const env = board({ gh: broken, mutate });
+test('release-overdue names version 1.4 and its open item TEAM-12', async () => {
+  const env = epicEnv();
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups['release-overdue']), ['1.4']);
+  assert.deepEqual(groups['release-overdue'][0].items, ['TEAM-12']);
+  assert.equal(groups['release-overdue'][0].text, '1.4: release date 2026-11-20 passed, not released, open: TEAM-12');
+
+  const shipped = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-12').status = 'Done'; } });
+  assert.deepEqual(keys((await report(shipped)).groups['release-overdue']), []);
+  const released = epicEnv({ mutate: (seed) => { seed.versions.find((v) => v.name === '1.4').released = true; } });
+  assert.deepEqual(keys((await report(released)).groups['release-overdue']), []);
+});
+
+// ---- waits -------------------------------------------------------------------
+
+test('wait-over is fixable: --fix removes the wait and clears the jac flag', async () => {
+  const codeHost = fakeHost([cr({ id: 57, title: 'API change', state: 'merged', mergedAt: '2026-11-22T10:00:00.000Z' })]);
+  const env = epicEnv({ mutate: waitingOn([57]), codeHost });
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups['wait-over']), ['TEAM-10']);
+  assert.equal(groups['wait-over'][0].text, 'TEAM-10 Build the payment form: waits on PR #57 API change, which is merged');
+  assert.deepEqual(keys(groups['flagged-stale']), []);
+  assert.equal(writes(env).length, 0);
+
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  const linkId = 10001; // the fake numbers remote links from 10001
+  assert.deepEqual(shortWrites(env), [
+    `DELETE /issue/TEAM-10/remotelink/${linkId}`, 'DELETE /issue/TEAM-10/properties/jac.flag', 'PUT /issue/TEAM-10',
+  ]);
+  assert.deepEqual(remoteLinksOf(env, 'TEAM-10'), []);
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
+  assert.equal(propertyOf(env, 'TEAM-10'), undefined);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [], 'spec section 14: no comment');
+  assert.match(r.stdout, /TEAM-10 is no longer waiting on PR #57: API change/);
+  assert.match(r.stdout, /cleared the flag on TEAM-10/);
+
+  // Converged: nothing left to report or fix.
+  const again = await report(env);
+  assert.deepEqual(keys(again.groups['wait-over']), []);
+  assert.deepEqual(keys(again.groups['flagged-stale']), []);
+});
+
+test('wait-over: a closed change request counts; another open wait keeps the flag; a flag not set by jac stays', async () => {
+  const host = () => fakeHost([
+    cr({ id: 57, title: 'API change', state: 'closed', closedAt: '2026-11-21T10:00:00.000Z' }),
+    cr({ id: 58, title: 'Schema change' }),
+  ]);
+  const both = epicEnv({ mutate: waitingOn([57, 58]), codeHost: host() });
+  const g = (await report(both)).groups['wait-over'];
+  assert.deepEqual(keys(g), ['TEAM-10']);
+  assert.equal(g[0].text, 'TEAM-10 Build the payment form: waits on PR #57 API change, which is closed');
+  const r = await both.jac(['drift', '--fix']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(shortWrites(both), ['DELETE /issue/TEAM-10/remotelink/10001']);
+  assert.equal(both.state.issueByKey('TEAM-10').flagged, true);
+
+  const notJacs = epicEnv({ mutate: waitingOn([57], { jacFlag: false }), codeHost: host() });
+  const r2 = await notJacs.jac(['drift', '--fix']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.deepEqual(shortWrites(notJacs), ['DELETE /issue/TEAM-10/remotelink/10001']);
+  assert.match(r2.stdout, /TEAM-10 stays flagged: the flag was not set by jac/);
+});
+
+test('drift --fix stopped partway says what was written and what is left, and a re-run converges', async () => {
+  const codeHost = fakeHost([cr({ id: 57, title: 'API change', state: 'merged' })]);
+  const env = epicEnv({ mutate: waitingOn([57]), codeHost });
+  failOnce(env, (method, p) => method === 'DELETE' && p.endsWith('/remotelink/10001'));
+  const r = await env.jac(['drift', '--fix']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: nothing$/m);
+  assert.match(r.stdout, /^to finish: jac drift --fix$/m);
+  assert.match(r.stdout, /^to finish: clear Flagged on TEAM-10 in Jira$/m);
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(writes(env).length, 0);
+
+  const again = await env.jac(['drift', '--fix']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual(remoteLinksOf(env, 'TEAM-10'), []);
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
+});
+
+test('drift --fix --dry-run sends nothing', async () => {
+  const codeHost = fakeHost([cr({ id: 57, title: 'API change', state: 'merged' })]);
+  const env = epicEnv({ mutate: waitingOn([57]), codeHost });
+  const r = await env.jac(['drift', '--fix', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /DRY RUN DELETE \/rest\/api\/3\/issue\/TEAM-10\/remotelink\/10001/);
+  assert.equal(writes(env).length, 0);
+  assert.equal(remoteLinksOf(env, 'TEAM-10').length, 1);
+});
+
+// ---- change requests -----------------------------------------------------------
+
+test('cr-not-on-board lists open change requests that name no item on the board', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 40, title: 'Refactor logging', sourceBranch: 'chore/logging', author: { login: 'jo-l' } }),
+    cr({ id: 41, title: 'TEAM-99 something else' }),
+    cr({ id: 42, title: 'TEAM-1 epic-wide cleanup' }),
+    cr({ id: 43, title: 'TEAM-10 build the form' }),
+    cr({ id: 44, title: 'TEAM-16 cart follow-up' }),
+  ]);
+  const env = epicEnv({ codeHost });
+  const { groups } = await report(env);
+  assert.deepEqual(keys(groups['cr-not-on-board']), ['PR #40', 'PR #41', 'PR #42']);
+  assert.equal(groups['cr-not-on-board'][0].text, 'PR #40 Refactor logging — jo-l: names no item on the board');
+});
+
+test('cr-ambiguous lists a change request naming two item keys and it appears in no other cr group', async () => {
+  const codeHost = fakeHost([cr({
+    id: 45, title: 'TEAM-10 and TEAM-12 shared rounding', mergeability: 'conflict', checks: 'failure', draft: true,
+    updatedAt: '2026-11-02T10:00:00.000Z', approval: { approved: true, required: null, left: null },
+  })]);
+  const gets = [];
+  const inner = codeHost.get;
+  codeHost.get = async (...a) => { gets.push(a[1]); return inner(...a); };
+  const { groups } = await report(epicEnv({ codeHost }));
+  assert.deepEqual(keys(groups['cr-ambiguous']), ['PR #45']);
+  assert.equal(groups['cr-ambiguous'][0].text, 'PR #45 TEAM-10 and TEAM-12 shared rounding — sam-o: names TEAM-10, TEAM-12; put one item key in the title');
+  for (const id of Object.keys(groups).filter((g) => g.startsWith('cr-') && g !== 'cr-ambiguous')) {
+    assert.deepEqual(groups[id], [], id);
+  }
+  assert.deepEqual(gets, [], 'not read in detail');
+});
+
+test('cr-approved-unmerged skips auto-merge and adds the tier note on gitlab without required approvals', async () => {
+  const approved = { approved: true, required: null, left: null };
+  const github = fakeHost([
+    cr({ id: 50, title: 'TEAM-10 form', approval: approved }),
+    cr({ id: 51, title: 'TEAM-12 tax', approval: approved, autoMerge: true }),
+    cr({ id: 52, title: 'TEAM-21 email', approval: approved, draft: true }),
+    cr({ id: 53, title: 'TEAM-22 index', approval: { approved: false, required: null, left: null } }),
+  ]);
+  const g = (await report(epicEnv({ codeHost: github }))).groups['cr-approved-unmerged'];
+  assert.deepEqual(keys(g), ['PR #50']);
+  assert.equal(g[0].text, 'PR #50 TEAM-10 form — sam-o: approved, not merged');
+
+  const gl = (o) => cr({ provider: 'gitlab', host: 'gitlab.com', checks: 'success', mergeability: 'clean', ...o });
+  const gitlab = fakeHost([
+    gl({ id: 12, title: 'TEAM-10 form', approval: { approved: true, required: null, left: null } }),
+    // No required approvals: "approved" also needs passing checks and a clean merge (ruling 11).
+    gl({ id: 13, title: 'TEAM-12 tax', approval: { approved: true, required: 0, left: 0 }, checks: 'failure' }),
+    gl({ id: 14, title: 'TEAM-21 email', approval: { approved: true, required: 1, left: 0 }, mergeability: 'blocked', mergeDetail: 'discussions_not_resolved' }),
+    gl({ id: 15, title: 'TEAM-22 index', approval: { approved: true, required: null, left: null }, mergeability: 'blocked', mergeDetail: 'discussions_not_resolved' }),
+  ], { provider: 'gitlab' });
+  const l = (await report(epicEnv({ codeHost: gitlab }))).groups['cr-approved-unmerged'];
+  assert.deepEqual(keys(l), ['MR !12', 'MR !14']);
+  assert.equal(l[0].text, 'MR !12 TEAM-10 form — sam-o: approved, not merged (at least one approval; this project has no required approvals)');
+  assert.equal(l[1].text, 'MR !14 TEAM-21 email — sam-o: approved, not merged · GitLab: discussions not resolved');
+});
+
+test('cr-conflict lists judged change requests with merge conflicts', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 60, title: 'TEAM-10 form', mergeability: 'conflict' }),
+    cr({ id: 61, title: 'TEAM-12 tax', mergeability: 'behind' }),
+  ]);
+  const g = (await report(epicEnv({ codeHost }))).groups['cr-conflict'];
+  assert.deepEqual(keys(g), ['PR #60']);
+  assert.equal(g[0].text, 'PR #60 TEAM-10 form — sam-o: merge conflict');
+});
+
+test('cr-checks-failing lists judged change requests whose checks fail', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 62, title: 'TEAM-10 form', checks: 'failure' }),
+    cr({ id: 63, title: 'TEAM-12 tax', checks: 'pending' }),
+  ]);
+  const g = (await report(epicEnv({ codeHost }))).groups['cr-checks-failing'];
+  assert.deepEqual(keys(g), ['PR #62']);
+  assert.equal(g[0].text, 'PR #62 TEAM-10 form — sam-o: checks failing');
+});
+
+test('cr-idle-draft lists drafts not updated for more than 5 working days', async () => {
+  const codeHost = fakeHost([
+    // 2026-11-13 (Fri) to 2026-11-23 (Mon): 6 working days.
+    cr({ id: 64, title: 'TEAM-10 form', draft: true, updatedAt: '2026-11-13T10:00:00.000Z' }),
+    // 2026-11-16 (Mon): 5 working days, not idle yet.
+    cr({ id: 65, title: 'TEAM-12 tax', draft: true, updatedAt: '2026-11-16T10:00:00.000Z' }),
+    cr({ id: 66, title: 'TEAM-21 email', updatedAt: '2026-11-02T10:00:00.000Z' }),
+  ]);
+  const g = (await report(epicEnv({ codeHost }))).groups['cr-idle-draft'];
+  assert.deepEqual(keys(g), ['PR #64']);
+  assert.equal(g[0].text, 'PR #64 TEAM-10 form — sam-o: draft, not updated since 2026-11-13');
+});
+
+test('cr-major-unreviewed uses lines on github and files on gitlab', async () => {
+  const big = { files: 3, additions: 300, deletions: 150 };
+  const github = fakeHost([
+    cr({ id: 70, title: 'TEAM-10 form', size: big }),
+    cr({ id: 71, title: 'TEAM-12 tax', size: big, reviewers: [{ login: 'jo-l', state: 'requested' }] }),
+    cr({ id: 72, title: 'TEAM-21 email', size: { files: 2, additions: 10, deletions: 5 } }),
+  ]);
+  const g = (await report(epicEnv({ codeHost: github }))).groups['cr-major-unreviewed'];
+  assert.deepEqual(keys(g), ['PR #70']);
+  assert.equal(g[0].text, 'PR #70 TEAM-10 form — sam-o: looks major (450 lines), no reviewer');
+
+  const gl = (o) => cr({ provider: 'gitlab', host: 'gitlab.com', ...o });
+  const gitlab = fakeHost([
+    gl({ id: 20, title: 'TEAM-10 form', size: big }),
+    gl({ id: 21, title: 'TEAM-12 tax', size: { files: 25, additions: null, deletions: null } }),
+  ], { provider: 'gitlab' });
+  const options = [];
+  const inner = gitlab.get;
+  gitlab.get = async (p, id, o) => { options.push({ id, ...o }); return inner(p, id, o); };
+  const l = (await report(epicEnv({ codeHost: gitlab }))).groups['cr-major-unreviewed'];
+  assert.deepEqual(keys(l), ['MR !21'], 'file count only without --sizes');
+  assert.equal(l[0].text, 'MR !21 TEAM-12 tax — sam-o: looks major (25 files), no reviewer');
+  assert.ok(options.length === 2 && options.every((o) => o.detail === true && !o.lineCounts), JSON.stringify(options));
+
+  options.length = 0;
+  const sized = (await report(epicEnv({ codeHost: gitlab }), { sizes: true })).groups['cr-major-unreviewed'];
+  assert.deepEqual(keys(sized), ['MR !20', 'MR !21']);
+  assert.ok(options.length === 2 && options.every((o) => o.detail === true && o.lineCounts === true), JSON.stringify(options));
+
+  // The command line flag reaches the report.
+  options.length = 0;
+  const viaCli = epicEnv({ codeHost: gitlab });
+  const r = await viaCli.jac(['drift', '--sizes']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /MR !20 TEAM-10 form — sam-o: looks major \(450 lines\), no reviewer/);
+});
+
+test('cr-major-unreviewed: a changed path under codeHost.major.sensitivePaths; an approval counts as review', async () => {
+  const small = { files: 1, additions: 2, deletions: 1 };
+  const codeHost = fakeHost([
+    cr({ id: 73, title: 'TEAM-10 form', size: small, paths: ['db/migrations/0042_add.sql'] }),
+    cr({ id: 74, title: 'TEAM-12 tax', size: small, paths: ['lib/auth/session.js'] }),
+    cr({ id: 75, title: 'TEAM-21 email', size: small, paths: ['README.md', 'lib/auth/deep/x.js'] }),
+    cr({ id: 76, title: 'TEAM-22 index', size: small, paths: ['db/schema.sql'], approval: { approved: true, required: null, left: null } }),
+  ]);
+  const env = epicEnv({ codeHost, mutate: (seed, config) => { config.codeHost.major = { sensitivePaths: ['db/', 'lib/auth/*.js'] }; } });
+  const g = (await report(env)).groups['cr-major-unreviewed'];
+  assert.deepEqual(keys(g), ['PR #73', 'PR #74']);
+  assert.equal(g[0].text, 'PR #73 TEAM-10 form — sam-o: looks major (touches db/migrations/0042_add.sql), no reviewer');
+});
+
+test('cr-merged-open-verify lists a merged change request whose item still has an open Verify step', async () => {
+  const codeHost = fakeHost([
+    cr({ id: 80, title: 'TEAM-11 address autocomplete', state: 'merged', mergedAt: '2026-11-21T10:00:00.000Z', updatedAt: '2026-11-21T10:00:00.000Z' }),
+    cr({ id: 81, title: 'TEAM-10 form', state: 'merged', updatedAt: '2026-11-21T10:00:00.000Z' }),
+    cr({ id: 82, title: 'TEAM-11 follow-up' }),
+  ]);
+  const env = epicEnv({ codeHost });
+  const g = (await report(env)).groups['cr-merged-open-verify'];
+  assert.deepEqual(keys(g), ['PR #80']);
+  assert.equal(g[0].text, 'PR #80 TEAM-11 address autocomplete — sam-o: merged, but TEAM-11 still has the open Verify step TEAM-18 (Jo Lindqvist)');
+  // Verify step closed: nothing to report.
+  const closed = epicEnv({ codeHost, mutate: (seed) => { issue(seed, 'TEAM-18').status = 'Done'; } });
+  assert.deepEqual(keys((await report(closed)).groups['cr-merged-open-verify']), []);
+});
+
+test('judged change requests are read in detail and the detail is what is judged', async () => {
+  // The summary says nothing about conflicts; the detail read does.
+  const summary = cr({ id: 90, title: 'TEAM-10 form' });
+  const codeHost = fakeHost([summary]);
+  codeHost.get = async () => ({ ...summary, mergeability: 'conflict' });
+  const g = (await report(epicEnv({ codeHost }))).groups['cr-conflict'];
+  assert.deepEqual(keys(g), ['PR #90']);
+});
+
+// ---- the code host unavailable (Review Focus 4) --------------------------------
+
+test('an unavailable code host: every Jira group, one line, and --fix applies only what Jira alone decides', async () => {
+  for (const codeHost of [fakeHost([], { unavailable: 'gh is not installed' }), fakeHost([], { hang: true })]) {
+    const env = epicEnv({
+      codeHost,
+      mutate: (seed) => {
+        waitingOn([57])(seed);
+        const t = issue(seed, 'TEAM-17');
+        t.flagged = false;
+        t.properties = { ...JAC_FLAG };
+      },
+    });
+    const r = await env.jac(['drift']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout.match(/unavailable/g).length, 1, r.stdout);
+    assert.match(r.stdout, /\npull requests unavailable: gh (is not installed|timed out)\n$/);
+    assert.match(r.stdout, /^Late \(1\)$/m);
+    assert.match(r.stdout, /^Releases past their date with open items \(1\)$/m);
+    assert.doesNotMatch(r.stdout, /Waits on a/);
+
+    const fix = await env.jac(['drift', '--fix']);
+    assert.equal(fix.code, 0, fix.stderr);
+    // The orphan mark goes; the wait on #57 stays: "could not read" is not "merged".
+    assert.deepEqual(shortWrites(env), ['DELETE /issue/TEAM-17/properties/jac.flag']);
+    assert.equal(remoteLinksOf(env, 'TEAM-10').length, 1);
+  }
+});
+
+test('a code host that fails after saying it is available is one line too, never "merged"', async () => {
+  const codeHost = fakeHost([cr({ id: 57, title: 'API change', state: 'merged' })]);
+  codeHost.get = async () => { throw Object.assign(new JacError('pull requests unavailable: gh timed out'), { code: 'ETIMEDOUT' }); };
+  const env = epicEnv({ codeHost, mutate: waitingOn([57]) });
+  const { groups, unavailable } = await report(env);
+  assert.equal(unavailable, 'gh timed out');
+  assert.equal(groups['wait-over'], undefined);
+  const fix = await env.jac(['drift', '--fix']);
+  assert.equal(fix.code, 0, fix.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.equal(fix.stdout.match(/unavailable/g).length, 1);
+
+  // Timing out on the merged list (or a detail read) is the same one line.
+  const slowList = fakeHost([cr({ id: 41, title: 'TEAM-10 form', mergeability: 'conflict' })]);
+  slowList.listUpdatedSince = async () => { throw Object.assign(new JacError('pull requests unavailable: gh timed out'), { code: 'ETIMEDOUT' }); };
+  const r = await report(epicEnv({ codeHost: slowList }));
+  assert.equal(r.unavailable, 'gh timed out');
+  assert.equal(r.groups['cr-conflict'], undefined);
+  const slowDetail = fakeHost([cr({ id: 41, title: 'TEAM-10 form', mergeability: 'conflict' })]);
+  slowDetail.get = codeHost.get;
+  assert.equal((await report(epicEnv({ codeHost: slowDetail }))).unavailable, 'gh timed out');
+});
+
+test('a read that fails for another reason is a warning; the rest of the report stands', async () => {
+  const codeHost = fakeHost([cr({ id: 60, title: 'TEAM-10 form', mergeability: 'conflict' })]);
+  codeHost.listUpdatedSince = async () => { throw new JacError('pull requests in example/app could not be read: HTTP 404'); };
+  const env = epicEnv({ codeHost, mutate: waitingOn([99]) });
+  const r = await env.jac(['drift']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^ {2}PR #60 TEAM-10 form — sam-o: merge conflict$/m);
+  assert.doesNotMatch(r.stdout, /unavailable/);
+  assert.match(r.stderr, /could not read merged pull requests in example\/app: .*HTTP 404/);
+  assert.match(r.stderr, /could not check the wait "PR #99: API change" on TEAM-10: PR #99 not found/);
+});
+
+// ---- output --------------------------------------------------------------------
+
+test('text output: a heading with a count per non-empty group, in order, with the provider\'s noun', async () => {
+  const codeHost = fakeHost([cr({ id: 40, title: 'Refactor logging' })]);
+  const env = epicEnv({ codeHost });
+  const { stdout, code } = await env.jac(['drift']);
+  assert.equal(code, 0);
+  const headings = stdout.split('\n').filter((l) => l && !l.startsWith(' '));
+  assert.deepEqual(headings, [
+    'Late (1)', 'Open work with no due date (4)', 'Epic status disagrees with its items (1)',
+    'Releases past their date with open items (1)', 'Pull requests that name no item on the board (1)',
+  ]);
+  assert.match(stdout, /^ {2}PR #40 Refactor logging — sam-o: names no item on the board$/m);
+  assert.equal(TITLES['wait-over'], 'Waits on a {noun} that is merged or closed');
+});
+
+test('--json prints the groups with their entries and the unavailable reason', async () => {
+  const env = epicEnv({ codeHost: fakeHost([], { unavailable: 'gh is not installed' }) });
   const r = await env.jac(['drift', '--json']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stderr, /could not read PRs/);
-  assert.deepEqual(JSON.parse(r.stdout)['developing-no-pr'], []);
+  const j = JSON.parse(r.stdout);
+  assert.deepEqual(keys(j.groups.late), ['TEAM-13']);
+  assert.deepEqual(j.groups['release-overdue'][0], { key: '1.4', items: ['TEAM-12'], text: '1.4: release date 2026-11-20 passed, not released, open: TEAM-12' });
+  assert.equal(j.codeHostUnavailable, 'gh is not installed');
+  assert.equal(j.groups['cr-conflict'], undefined);
+});
 
-  const full = createGithub({ exec: async (cmd, args) => (args[0] === 'auth' ? 'ok' : JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: 200 + i, title: 'x', state: 'OPEN' })))) });
-  const warned = await board({ gh: full, mutate }).jac(['drift', '--json']);
-  assert.match(warned.stderr, /may be truncated/);
+test('drift reads remote links and properties only for the issues that need them', async () => {
+  const env = epicEnv();
+  await report(env);
+  const extra = env.calls.filter((c) => c.method === 'GET' && /\/(remotelink|properties)/.test(c.path)).map((c) => c.path.replace('/rest/api/3', ''));
+  // TEAM-17 is flagged (its waits); TEAM-2 is unflagged but blocked (an orphan mark?).
+  assert.deepEqual(extra.sort(), ['/issue/TEAM-17/remotelink', '/issue/TEAM-2/properties/jac.flag']);
+});
+
+test('sync-status is no longer a command', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['sync-status']);
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /unknown command "sync-status"/);
+  assert.match(r.stderr, /jac drift/);
 });

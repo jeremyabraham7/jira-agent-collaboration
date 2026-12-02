@@ -122,13 +122,20 @@ test('<command> --help prints usage and never touches Jira or GitHub, for every 
   }
 });
 
-test('sync-status --help and sync-prs --help make zero transport calls', async () => {
+test('sync-prs --help makes zero transport calls', async () => {
   const { boardEnv } = require('../helpers');
-  for (const name of ['sync-status', 'sync-prs']) {
-    const env = boardEnv();
-    assert.equal(await run([name, '--help'], env.deps), 0);
-    assert.deepEqual(env.calls, []);
-  }
+  const env = boardEnv();
+  assert.equal(await run(['sync-prs', '--help'], env.deps), 0);
+  assert.deepEqual(env.calls, []);
+});
+
+test('sync-status is removed: unknown (exit 2), with a pointer to drift and no calls', async () => {
+  const { boardEnv } = require('../helpers');
+  const env = boardEnv();
+  assert.equal(await run(['sync-status', '--help'], env.deps), 2);
+  assert.match(env.io.text().stderr, /unknown command "sync-status"[\s\S]*"jac drift" reports an Epic/);
+  assert.deepEqual(env.calls, []);
+  assert.ok(!Object.hasOwn(COMMANDS, 'sync-status'));
 });
 
 test('a command whose module is not built yet reports it and exits 1', async () => {

@@ -118,7 +118,7 @@ them before you push on.
 | Close an item | `jac done TEAM-141 --note "..."` |
 | Comment / own update | `jac comment TEAM-141 --text "..."` / `jac note TEAM-140 --text "..."` |
 | Assign | `jac assign TEAM-141 --to sam` |
-| Board health | `jac drift`, `jac sync-status` |
+| Board health | `jac drift` |
 
 ## When to touch the board
 

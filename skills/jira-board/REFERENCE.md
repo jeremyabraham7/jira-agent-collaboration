@@ -80,14 +80,17 @@ comments (Updates comments merged by date).
 `jac focuses [--initiative x]`: one line per focus.
 
 ### drift
-`jac drift [--json] [--fix]`: overdue or undated items; decided-but-open;
-Decide without `With:`; far-out follow-ups; open PRs not linked to any item;
-focuses in developing with no open PR; items outside any initiative; board
-column mismatches; flagged-by-jac items with no open blocker; blocked items due
-before their blocker; unblocked items never pinged. `--fix` sends the missing
-unblocked pings and clears the flags the tool set (with `--json`, what it did
-goes to stderr). Read-only otherwise. "Never pinged" means no `Unblocked:`
-comment after the blocker closed; later edits to the blocker do not count.
+`jac drift [--json] [--fix] [--sizes]`: late and undated work; flags with
+nothing blocking; a `jac.flag` mark on an unflagged issue; Epics whose status
+disagrees with their items (jac never moves an Epic); Epics outside every
+initiative; waits on a merged or closed pull/merge request; releases past
+their date with open items; and pull/merge requests that name no item or
+several, are approved but unmerged, conflict, fail checks, are idle drafts,
+look major with no reviewer, or merged while a Verify step is open. `--fix`
+removes finished waits (clearing jac's flag when nothing else blocks) and
+orphan `jac.flag` marks; with `--json`, what it did goes to stderr. `--sizes`
+reads GitLab line counts (one call per merge request). When the code host
+cannot be read, one line replaces its groups. Full text: Task 26.
 
 ## Write commands
 
@@ -156,12 +159,6 @@ stopped partway (its `to finish:` line is that re-run). `jac unblock <key> --fro
 <ref>` removes the link or the wait; Flagged (and the property) is cleared,
 with no comment, only when the flag is jac's and no open blocker and no wait
 remains. `done` and `decide` clear a blocked item's flag by the same rule.
-
-### sync-status
-`jac sync-status [--dry-run]` derives each focus's stage from its items
-(assigned open Dev item or open PR: developing; all Dev done with open
-Review/test items: testing; otherwise unchanged) and transitions the focus
-using `actions.focus`. If `gh` fails, stages are derived from items alone.
 
 ## The four rules and overrides
 
