@@ -167,7 +167,7 @@ test('flag ownership is the jac.flag issue property: set with the flag, cleared 
   assert.equal(FLAG_PROPERTY, 'jac.flag');
   for (const step of flagSteps(ctx, 'TEAM-10', 'blocked by TEAM-13')) await step.run();
   assert.deepEqual(writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`), [
-    'PUT /issue/TEAM-10', 'POST /issue/TEAM-10/comment', 'PUT /issue/TEAM-10/properties/jac.flag',
+    'PUT /issue/TEAM-10/properties/jac.flag', 'PUT /issue/TEAM-10', 'POST /issue/TEAM-10/comment',
   ]);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13']);
   assert.equal(await jacOwnsFlag(ctx, 'TEAM-10'), true);
@@ -188,4 +188,10 @@ test('flag ownership is the jac.flag issue property: set with the flag, cleared 
   // Still blocked: no steps and no note.
   env.state.issueByKey('TEAM-17').properties = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
   assert.deepEqual(await flagClearPlan(ctx, board.byKey['TEAM-17'], board, {}), { steps: [], note: null });
+});
+
+test('a wait globalId is lower-cased, so a case-variant URL names the same wait', () => {
+  const { waitGlobalId } = require('../lib/waits');
+  assert.equal(waitGlobalId('https://github.com/Example/App/pull/57'), 'jac-wait:https://github.com/example/app/pull/57');
+  assert.equal(waitGlobalId('https://github.com/Example/App/pull/57'), waitGlobalId('https://github.com/example/app/pull/57'));
 });

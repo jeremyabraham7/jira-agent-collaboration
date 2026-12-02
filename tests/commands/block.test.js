@@ -13,7 +13,7 @@ const path = require('node:path');
 const { createContext } = require('../../lib/cli/context');
 const { createCodeHost } = require('../../lib/codehost');
 const { listWaits } = require('../../lib/waits');
-const { JiraError } = require('../../lib/errors');
+const { JiraError, JacError } = require('../../lib/errors');
 const {
   epicEnv, cr, fakeHost, writes, commentTexts, descriptionText, failOnce,
 } = require('../helpers');
@@ -60,10 +60,10 @@ test('block --on an issue key creates a Blocks link by id and flags with one com
   assert.deepEqual(inwardBlockers(env, 'TEAM-10'), ['TEAM-13']);
   assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13']);
-  // The flag is marked as jac's by an issue property, written last.
+  // The flag is marked as jac's by an issue property, written before the field.
   assert.deepEqual(propertyOf(env, 'TEAM-10'), { by: 'acc-alex', at: '2026-11-23T12:00:00.000Z' });
   assert.deepEqual(writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`), [
-    'POST /issueLink', 'PUT /issue/TEAM-10', 'POST /issue/TEAM-10/comment', 'PUT /issue/TEAM-10/properties/jac.flag',
+    'POST /issueLink', 'PUT /issue/TEAM-10/properties/jac.flag', 'PUT /issue/TEAM-10', 'POST /issue/TEAM-10/comment',
   ]);
   assert.match(r.stdout, /^TEAM-10: blocked by TEAM-13; flagged$/m);
 });
@@ -238,15 +238,141 @@ test('no flagged field configured -> links only, one warning', async () => {
   assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
 });
 
-test('a failure after a write says what was written and what is left', async () => {
+const toFinish = (stdout) => stdout.split('\n').filter((l) => l.startsWith('to finish: ')).map((l) => l.slice('to finish: '.length));
+const writtenLine = (stdout) => (stdout.split('\n').find((l) => l.startsWith('written: ')) || '').slice('written: '.length);
+// Fails the nth request `match` accepts (1-based) like a dropped connection.
+const failNth = (env, n, match) => {
+  let seen = 0;
+  failOnce(env, (method, p) => match(method, p) && (seen += 1) === n);
+};
+const isLinkPost = (method, p) => method === 'POST' && p.endsWith('/issueLink');
+
+// A re-run of the same block does every link, wait and flag write it has not
+// done, so while a link or wait is unfinished that one command is the only
+// `to finish:` line (finishSteps collapses identical lines).
+test('the first link fails: the whole re-run is the one thing left', async () => {
+  const env = githubEnv();
+  failNth(env, 1, isLinkPost);
+  const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,TEAM-12']);
+  assert.equal(r.code, 1);
+  assert.equal(writtenLine(r.stdout), 'nothing');
+  assert.deepEqual(toFinish(r.stdout), ['jac block TEAM-10 --on TEAM-13,TEAM-12']);
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+});
+
+test('the second of two links fails: one re-run line, and the re-run finishes the job', async () => {
+  const env = githubEnv();
+  failNth(env, 2, isLinkPost);
+  const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,TEAM-12']);
+  assert.equal(r.code, 1);
+  assert.equal(writtenLine(r.stdout), 'linked TEAM-13 blocks TEAM-10');
+  assert.deepEqual(toFinish(r.stdout), ['jac block TEAM-10 --on TEAM-13,TEAM-12']);
+  const again = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,TEAM-12']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual(inwardBlockers(env, 'TEAM-10'), ['TEAM-12', 'TEAM-13']);
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13, TEAM-12']);
+});
+
+test('the wait fails: one re-run line with the quoted refs and reason', async () => {
   const env = githubEnv();
   failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-10/remotelink'));
-  const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', "it's the API"]);
+  const argv = ['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', "it's the API"];
+  const r = await env.jac(argv);
   assert.equal(r.code, 1);
-  assert.match(r.stdout, /^written: linked TEAM-13 blocks TEAM-10$/m);
-  assert.match(r.stdout, /^to finish: jac block TEAM-10 --on '#57' --reason 'it'\\''s the API'$/m);
-  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(writtenLine(r.stdout), 'linked TEAM-13 blocks TEAM-10');
+  assert.deepEqual(toFinish(r.stdout), ["jac block TEAM-10 --on 'TEAM-13,#57' --reason 'it'\\''s the API'"]);
   assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
+  const again = await env.jac(argv);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal((await waitsOf(env, 'TEAM-10')).length, 1);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ["Flagged by jac: it's the API"]);
+  assert.ok(propertyOf(env, 'TEAM-10'));
+});
+
+// Each flag write failing in turn: the property is written first, so jac never
+// leaves a flag of its own without the property; a re-run converges.
+for (const [name, match, written, left] of [
+  ['the property write', (m, p) => m === 'PUT' && p.endsWith('/issue/TEAM-10/properties/jac.flag'),
+    'linked TEAM-13 blocks TEAM-10', ['jac block TEAM-10 --on TEAM-13']],
+  ['the Flagged field write', (m, p) => m === 'PUT' && p.endsWith('/issue/TEAM-10'),
+    "linked TEAM-13 blocks TEAM-10; marked the flag on TEAM-10 as jac's", ['jac block TEAM-10 --on TEAM-13']],
+  ['the reason comment', (m, p) => m === 'POST' && p.endsWith('/issue/TEAM-10/comment'),
+    "linked TEAM-13 blocks TEAM-10; marked the flag on TEAM-10 as jac's; flagged TEAM-10",
+    ["jac comment TEAM-10 --text 'Flagged by jac: blocked by TEAM-13'"]],
+]) {
+  test(`${name} fails: the output says what is left, and following it converges`, async () => {
+    const env = githubEnv();
+    failOnce(env, match);
+    const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13']);
+    assert.equal(r.code, 1);
+    assert.equal(writtenLine(r.stdout), written);
+    assert.deepEqual(toFinish(r.stdout), left);
+    // Follow the line: a re-run of block, or the comment hint.
+    const follow = left[0].split(' ').slice(1);
+    const fixed = follow[0] === 'comment'
+      ? await env.jac(['comment', 'TEAM-10', '--text', 'Flagged by jac: blocked by TEAM-13'])
+      : await env.jac(follow);
+    assert.equal(fixed.code, 0, fixed.stderr);
+    // A further re-run has nothing left to do.
+    const seen = writes(env).length;
+    const again = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13']);
+    assert.equal(again.code, 0, again.stderr);
+    assert.equal(writes(env).length, seen);
+    assert.match(again.stdout, /^TEAM-10: already up to date$/m);
+    assert.doesNotMatch(again.stdout, /not by jac/);
+    assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
+    assert.ok(propertyOf(env, 'TEAM-10'));
+    assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13']);
+    const un = await env.jac(['unblock', 'TEAM-10', '--from', 'TEAM-13']);
+    assert.equal(un.code, 0, un.stderr);
+    assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
+    assert.equal(propertyOf(env, 'TEAM-10'), undefined);
+  });
+}
+
+// Ruling: a code host that answers available() but then times out (or turns
+// unavailable) on the read is treated as unavailable; "not found" still refuses.
+for (const [name, error] of [
+  ['times out', Object.assign(new JacError('PR #57 could not be read in example/app: timed out'), { code: 'ETIMEDOUT' })],
+  ['becomes unavailable', new JacError('pull requests unavailable: gh is not authenticated for github.com')],
+]) {
+  test(`a change request read that ${name} after available() still records the wait under the short ref`, async () => {
+    const host = fakeHost([PR57]);
+    host.get = async () => { throw error; };
+    const env = epicEnv({ codeHost: host });
+    const r = await env.jac(['block', 'TEAM-10', '--on', '#57', '--reason', 'needs the API change']);
+    assert.equal(r.code, 0, r.stderr);
+    const [wait] = await waitsOf(env, 'TEAM-10');
+    assert.equal(wait.title, 'example/app#57');
+    assert.equal(`${r.stdout}${r.stderr}`.split('pull requests unavailable:').length - 1, 1, `${r.stdout}${r.stderr}`);
+    assert.equal(env.state.issueByKey('TEAM-10').flagged, true);
+  });
+}
+
+test('a change request the code host does not find is refused before any write', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,#58', '--reason', 'x']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /PR #58 not found in example\/app/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('a ref differing only in the case of its project adds no second wait', async () => {
+  const env = githubEnv();
+  const first = await env.jac(['block', 'TEAM-10', '--on', 'Example/App#57', '--reason', 'needs the API change']);
+  assert.equal(first.code, 0, first.stderr);
+  const seen = writes(env).length;
+  const again = await env.jac(['block', 'TEAM-10', '--on', 'example/app#57', '--reason', 'needs the API change']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(writes(env).length, seen);
+  const waits = await waitsOf(env, 'TEAM-10');
+  assert.equal(waits.length, 1);
+  assert.equal(waits[0].url, 'https://github.com/example/app/pull/57');
+  assert.equal(remoteLinksOf(env, 'TEAM-10')[0].globalId, 'jac-wait:https://github.com/example/app/pull/57');
+  const un = await env.jac(['unblock', 'TEAM-10', '--from', 'EXAMPLE/app#57']);
+  assert.equal(un.code, 0, un.stderr);
+  assert.deepEqual(await waitsOf(env, 'TEAM-10'), []);
 });
 
 test('unblock removes the wait and clears the flag only when nothing else blocks', async () => {
