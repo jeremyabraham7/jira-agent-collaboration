@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createFakeJira } = require('../../lib/transport/fake');
 const { JiraError } = require('../../lib/errors');
-const { loadFixture } = require('../helpers');
+const { loadFixture, EPIC_CONFIG } = require('../helpers');
 
 const API = '/rest/api/3';
 const adf = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
@@ -334,4 +334,224 @@ test('jql: issueLinkType matches issues carrying a link of that type', async () 
   const { req } = make();
   assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "Blocks"'), ['TEAM-2', 'TEAM-3']);
   assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "Relates"'), []);
+});
+
+// ---- the Epic board fixture (tests/fixtures/epic-board.json) ----------------
+
+function epic(mutate) {
+  const seed = loadFixture('epic-board');
+  if (mutate) mutate(seed);
+  const fake = createFakeJira(seed);
+  return { ...fake, seed, t: fake.transport };
+}
+
+test('a remote link POST with an existing globalId updates in place', async () => {
+  const { t } = epic();
+  const a = await t.request('POST', '/rest/api/3/issue/TEAM-10/remotelink', { body: { globalId: 'g1', object: { url: 'https://x/1', title: 'one' } } });
+  const b = await t.request('POST', '/rest/api/3/issue/TEAM-10/remotelink', { body: { globalId: 'g1', object: { url: 'https://x/1', title: 'two' } } });
+  assert.equal(a.id, b.id);
+  const list = await t.request('GET', '/rest/api/3/issue/TEAM-10/remotelink');
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].globalId, list[0].object.title, list[0].object.url], ['g1', 'two', 'https://x/1']);
+});
+
+test('remote links: a new globalId adds, PUT replaces by id, DELETE removes, and a link needs a url and title', async () => {
+  const { t } = epic();
+  const path = '/rest/api/3/issue/TEAM-10/remotelink';
+  const one = await t.request('POST', path, { body: { globalId: 'g1', relationship: 'waits on', object: { url: 'https://x/1', title: 'one' } } });
+  const two = await t.request('POST', path, { body: { globalId: 'g2', object: { url: 'https://x/2', title: 'two' } } });
+  assert.notEqual(one.id, two.id);
+  assert.match(one.self, new RegExp(`/issue/TEAM-10/remotelink/${one.id}$`));
+  assert.equal(await t.request('PUT', `${path}/${two.id}`, { body: { globalId: 'g2', object: { url: 'https://x/2b', title: 'two b' } } }), null);
+  let list = await t.request('GET', path);
+  assert.deepEqual(list.map((l) => [l.id, l.globalId, l.relationship || null, l.object.url]), [
+    [one.id, 'g1', 'waits on', 'https://x/1'],
+    [two.id, 'g2', null, 'https://x/2b'],
+  ]);
+  assert.equal(await t.request('DELETE', `${path}/${one.id}`), null);
+  list = await t.request('GET', path);
+  assert.deepEqual(list.map((l) => l.globalId), ['g2']);
+  await rejects(t.request('DELETE', `${path}/${one.id}`), 404);
+  await rejects(t.request('POST', path, { body: { globalId: 'g3', object: { title: 'no url' } } }), 400, /url/);
+  await rejects(t.request('POST', path, { body: { object: { url: 'https://x/4' } } }), 400, /title/);
+  assert.deepEqual(await t.request('GET', '/rest/api/3/issue/TEAM-11/remotelink'), []);
+});
+
+test('transitions expand screen fields and a required resolution is enforced', async () => {
+  const { t } = epic();
+  const { transitions } = await t.request('GET', '/rest/api/3/issue/TEAM-10/transitions', { query: { expand: 'transitions.fields' } });
+  const done = transitions.find((x) => x.to.id === '10103');
+  assert.equal(done.fields.resolution.required, true);
+  assert.equal(done.to.statusCategory.key, 'done');
+  await assert.rejects(t.request('POST', '/rest/api/3/issue/TEAM-10/transitions', { body: { transition: { id: done.id } } }), /Resolution is required/);
+  assert.equal((await t.request('GET', '/rest/api/3/issue/TEAM-10')).fields.status.id, '10101');
+  await t.request('POST', '/rest/api/3/issue/TEAM-10/transitions', { body: { transition: { id: done.id }, fields: { resolution: { id: '10001' } } } });
+  const after = await t.request('GET', '/rest/api/3/issue/TEAM-10');
+  assert.deepEqual([after.fields.status.id, after.fields.resolution.name], ['10103', "Won't Do"]);
+});
+
+test('without expand a transition has no fields; a step closes with no screen and gets a resolution set by Jira', async () => {
+  const { t } = epic();
+  const plain = await t.request('GET', '/rest/api/3/issue/TEAM-10/transitions');
+  assert.ok(plain.transitions.length > 0);
+  assert.ok(plain.transitions.every((x) => !Object.hasOwn(x, 'fields')));
+  const { transitions } = await t.request('GET', '/rest/api/3/issue/TEAM-19/transitions', { query: { expand: 'transitions.fields' } });
+  const close = transitions.find((x) => x.to.id === '10103');
+  assert.deepEqual(close.fields, {});
+  await rejects(t.request('POST', '/rest/api/3/issue/TEAM-19/transitions', { body: { transition: { id: close.id }, fields: { resolution: { id: '10000' } } } }), 400, /resolution/);
+  await t.request('POST', '/rest/api/3/issue/TEAM-19/transitions', { body: { transition: { id: close.id } } });
+  const after = await t.request('GET', '/rest/api/3/issue/TEAM-19');
+  assert.deepEqual([after.fields.status.id, after.fields.resolution.name], ['10103', 'Done']);
+});
+
+test('the old fixture keeps its transitions: no screens, resolution optional', async () => {
+  const { req } = make();
+  const { transitions } = await req('GET', '/issue/TEAM-2/transitions', { query: { expand: 'transitions.fields' } });
+  const done = transitions.find((x) => x.name === 'Done');
+  assert.deepEqual(done.fields, {});
+  await req('POST', '/issue/TEAM-2/transitions', { body: { transition: { id: done.id } } });
+  const after = await req('GET', '/issue/TEAM-2');
+  assert.deepEqual([after.fields.status.name, after.fields.resolution], ['Done', null]);
+});
+
+test('a seeded validator rejects the transition with its message', async () => {
+  const { t, seed } = epic((s) => { s.validators = { 31: 'All checklist items must be complete.' }; });
+  assert.ok(seed.validators);
+  const { transitions } = await t.request('GET', '/rest/api/3/issue/TEAM-12/transitions', { query: { expand: 'transitions.fields' } });
+  const done = transitions.find((x) => x.to.id === '10103');
+  assert.equal(done.id, '31');
+  await assert.rejects(
+    t.request('POST', '/rest/api/3/issue/TEAM-12/transitions', { body: { transition: { id: '31' }, fields: { resolution: { id: '10000' } } } }),
+    (err) => err instanceof JiraError && err.status === 400 && err.message === 'All checklist items must be complete.',
+  );
+  const after = await t.request('GET', '/rest/api/3/issue/TEAM-12');
+  assert.deepEqual([after.fields.status.id, after.fields.resolution], ['10101', null]);
+  // Other transitions are not affected.
+  await t.request('POST', '/rest/api/3/issue/TEAM-12/transitions', { body: { transition: { id: '21' } } });
+  assert.equal((await t.request('GET', '/rest/api/3/issue/TEAM-12')).fields.status.id, '10102');
+});
+
+test('createmeta reports required fields and POST /issue names a missing one', async () => {
+  const { t } = epic((s) => {
+    s.createmetaFields.Story.push(
+      { fieldId: 'customfield_10050', name: 'Team', required: true, schema: { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textfield', customId: 10050 } },
+      { fieldId: 'customfield_10051', name: 'Area', required: true, schema: { type: 'string' } },
+      { fieldId: 'customfield_10052', name: 'Size', required: true, hasDefaultValue: true, schema: { type: 'string' } },
+    );
+  });
+  const meta = await t.request('GET', '/rest/api/3/issue/createmeta/TEAM/issuetypes/10002');
+  const byId = Object.fromEntries(meta.fields.map((f) => [f.fieldId, f]));
+  assert.deepEqual(
+    ['fieldId', 'name', 'required', 'hasDefaultValue', 'schema'].map((k) => byId.customfield_10050[k]),
+    ['customfield_10050', 'Team', true, false, { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textfield', customId: 10050 }],
+  );
+  assert.equal(byId.summary.required, true);
+  assert.equal(byId.labels.required, false);
+  assert.equal(byId.customfield_10020.name, 'Sprint');
+  assert.equal(byId.customfield_10020.schema.custom, 'com.pyxis.greenhopper.jira:gh-sprint');
+  for (const id of ['duedate', 'customfield_10015', 'labels', 'parent', 'reporter', 'assignee', 'fixVersions']) assert.ok(byId[id], `Story createmeta lists ${id}`);
+  const base = { project: { key: 'TEAM' }, issuetype: { id: '10002' }, summary: 'Build the form', parent: { key: 'TEAM-1' } };
+  await assert.rejects(t.request('POST', '/rest/api/3/issue', { body: { fields: base } }), (err) => {
+    assert.ok(err instanceof JiraError);
+    assert.equal(err.status, 400);
+    assert.match(err.message, /customfield_10050: Team is required\./);
+    assert.match(err.message, /customfield_10051: Area is required\./);
+    assert.doesNotMatch(err.message, /customfield_10052/);
+    assert.deepEqual(err.errors.map((e) => e.field).sort(), ['customfield_10050', 'customfield_10051']);
+    return true;
+  });
+  // Strings in createmetaFields stay optional, as before.
+  const task = await t.request('POST', '/rest/api/3/issue', { body: { fields: { ...base, issuetype: { id: '10003' } } } });
+  assert.match(task.key, /^TEAM-\d+$/);
+});
+
+test('versions list for the project and fixVersions are set by id on create and edit', async () => {
+  const { t } = epic();
+  const versions = await t.request('GET', '/rest/api/3/project/TEAM/versions');
+  assert.deepEqual(versions.map((v) => [v.name, v.released, v.releaseDate]), [['1.4', false, '2026-11-20'], ['1.5', false, '2026-12-10']]);
+  const [v14, v15] = versions;
+  assert.deepEqual((await t.request('GET', '/rest/api/3/issue/TEAM-12')).fields.fixVersions.map((v) => v.name), ['1.4']);
+  const made = await t.request('POST', '/rest/api/3/issue', { body: { fields: { project: { key: 'TEAM' }, issuetype: { id: '10003' }, summary: 'Ship it', parent: { key: 'TEAM-1' }, fixVersions: [{ id: v15.id }] } } });
+  assert.deepEqual((await t.request('GET', `/rest/api/3/issue/${made.key}`)).fields.fixVersions.map((v) => [v.id, v.name]), [[v15.id, '1.5']]);
+  await t.request('PUT', '/rest/api/3/issue/TEAM-10', { body: { fields: { fixVersions: [{ id: v14.id }] } } });
+  assert.deepEqual((await t.request('GET', '/rest/api/3/issue/TEAM-10')).fields.fixVersions.map((v) => v.name), ['1.4']);
+  await rejects(t.request('PUT', '/rest/api/3/issue/TEAM-10', { body: { fields: { fixVersions: [{ id: '99999' }] } } }), 400, /fixVersions/);
+  await rejects(t.request('GET', '/rest/api/3/project/NOPE/versions'), 404);
+});
+
+test('the sprint field is stored per issue and returned as stored; it can be set by sprint id', async () => {
+  const { t } = epic();
+  const t12 = await t.request('GET', '/rest/api/3/issue/TEAM-12', { query: { fields: 'customfield_10020' } });
+  assert.deepEqual(t12.fields.customfield_10020, [{ id: 7, name: 'Sprint 7', state: 'closed', endDate: '2026-11-20T17:00:00.000Z' }]);
+  assert.equal((await t.request('GET', '/rest/api/3/issue/TEAM-21')).fields.customfield_10020, null);
+  await t.request('PUT', '/rest/api/3/issue/TEAM-12', { body: { fields: { customfield_10020: 8 } } });
+  const moved = await t.request('GET', '/rest/api/3/issue/TEAM-12');
+  assert.deepEqual(moved.fields.customfield_10020.map((s) => [s.id, s.state]), [[7, 'closed'], [8, 'active']]);
+  await rejects(t.request('PUT', '/rest/api/3/issue/TEAM-12', { body: { fields: { customfield_10020: 99 } } }), 400, /customfield_10020/);
+});
+
+test('jql filters by type id, label, parent and fixVersion', async () => {
+  const { t } = epic();
+  const keys = async (jql) => (await t.request('POST', '/rest/api/3/search/jql', { body: { jql, fields: ['summary'], maxResults: 100 } })).issues.map((i) => i.key);
+  assert.deepEqual(await keys('project = TEAM AND type in (10002, 10005) ORDER BY key'), ['TEAM-10', 'TEAM-11', 'TEAM-15', 'TEAM-16', 'TEAM-17', 'TEAM-21']);
+  assert.deepEqual(await keys('project = TEAM AND labels = "jac-decision" ORDER BY key'), ['TEAM-14', 'TEAM-20']);
+  assert.deepEqual(await keys('project = TEAM AND labels in ("jac-need", "jac-verify") ORDER BY key'), ['TEAM-13', 'TEAM-18']);
+  assert.deepEqual(await keys('parent in (TEAM-10, TEAM-11) ORDER BY key'), ['TEAM-18', 'TEAM-19']);
+  assert.deepEqual(await keys('parent in (TEAM-2, TEAM-3) AND type in (10002, 10003, 10005) ORDER BY key'), ['TEAM-20', 'TEAM-21', 'TEAM-22']);
+  assert.deepEqual(await keys('project = TEAM AND fixVersion = "1.4"'), ['TEAM-12']);
+  assert.deepEqual(await keys('project = TEAM AND fixVersion = "1.5"'), []);
+});
+
+test('the board endpoint and /field answer from the seed', async () => {
+  const { t } = epic();
+  const boards = await t.request('GET', '/rest/agile/1.0/board', { query: { projectKeyOrId: 'TEAM' } });
+  assert.deepEqual(boards.values.map((b) => [b.id, b.name, b.type]), [[1, 'TEAM board', 'scrum']]);
+  const kanban = epic((s) => { s.boards = [{ id: 2, name: 'Flow', type: 'kanban' }]; });
+  assert.deepEqual((await kanban.t.request('GET', '/rest/agile/1.0/board?projectKeyOrId=TEAM')).values.map((b) => b.type), ['kanban']);
+  await rejects(t.request('GET', '/rest/agile/1.0/board', { query: { projectKeyOrId: 'NOPE' } }), 400);
+  const fields = await t.request('GET', '/rest/api/3/field');
+  const byId = Object.fromEntries(fields.map((f) => [f.id, f]));
+  assert.deepEqual(Object.keys(byId.customfield_10020).sort(), ['custom', 'id', 'name', 'schema']);
+  assert.equal(byId.customfield_10020.schema.custom, 'com.pyxis.greenhopper.jira:gh-sprint');
+  assert.equal(byId.customfield_10021.schema.custom, 'com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes');
+  assert.equal(byId.customfield_10015.schema.custom, 'com.atlassian.jira.plugin.system.customfieldtypes:datepicker');
+  assert.deepEqual([byId.duedate.custom, byId.customfield_10021.custom], [false, true]);
+  // Other agile paths are still loud.
+  await assert.rejects(t.request('GET', '/rest/agile/1.0/sprint/8'), (err) => !(err instanceof JiraError) && /sprint\/8/.test(err.message));
+  await assert.rejects(t.request('GET', '/rest/other/1/thing'), (err) => !(err instanceof JiraError) && /unsupported path/.test(err.message));
+});
+
+test('epic-board loads and matches its _notes table', async () => {
+  const { t, seed, state } = epic();
+  const noted = Object.keys(seed._notes.issues);
+  assert.deepEqual(noted, seed.issues.map((i) => i.key));
+  assert.equal(seed.project.key, 'TEAM');
+  assert.equal(state.me, 'acc-alex');
+  assert.equal(seed.now, '2026-11-23T12:00:00.000Z');
+  const get = (key) => t.request('GET', `/rest/api/3/issue/${key}`);
+  const t12 = await get('TEAM-12');
+  assert.match(seed._notes.issues['TEAM-12'], /Sprint 7/);
+  assert.deepEqual(t12.fields.customfield_10020.map((s) => s.name), ['Sprint 7']);
+  const t18 = await get('TEAM-18');
+  assert.match(seed._notes.issues['TEAM-18'], /TEAM-11/);
+  assert.deepEqual([t18.fields.parent.key, t18.fields.issuetype.id, t18.fields.labels, t18.fields.assignee.accountId, t18.fields.duedate],
+    ['TEAM-11', '10004', ['jac-verify'], 'acc-jo', '2026-11-24']);
+  const t22 = await get('TEAM-22');
+  assert.match(seed._notes.issues['TEAM-22'], /10199/);
+  assert.deepEqual([t22.fields.status.id, t22.fields.status.name, t22.fields.status.statusCategory.key], ['10199', 'Parked', 'indeterminate']);
+  assert.equal((await get('TEAM-21')).fields.assignee.displayName, 'Pat Quinn');
+  const t17 = await get('TEAM-17');
+  assert.deepEqual(t17.fields.issuelinks.map((l) => [l.type.id, l.inwardIssue && l.inwardIssue.key]), [['10000', 'TEAM-13']]);
+  assert.ok(t17.fields.customfield_10021);
+  assert.equal((await get('TEAM-2')).fields.customfield_10015, '2026-11-27');
+  assert.equal((await get('TEAM-16')).fields.resolution.name, 'Done');
+  const watchers = await t.request('GET', '/rest/api/3/issue/TEAM-14/watchers');
+  assert.deepEqual(watchers.watchers.map((w) => w.accountId), ['acc-sam', 'acc-pat']);
+  // Every type carries a hierarchy level; every id the v2 config names exists.
+  const project = await t.request('GET', '/rest/api/3/project/TEAM');
+  assert.deepEqual(project.issueTypes.map((x) => [x.id, x.name, x.hierarchyLevel]),
+    [['10001', 'Epic', 1], ['10002', 'Story', 0], ['10003', 'Task', 0], ['10005', 'Bug', 0], ['10004', 'Sub-task', -1]]);
+  const statusIds = new Set(seed.statuses.map((s) => s.id));
+  for (const id of Object.keys(EPIC_CONFIG.statuses)) assert.ok(statusIds.has(id), `status ${id}`);
+  assert.ok(!Object.hasOwn(EPIC_CONFIG.statuses, '10199'));
 });
