@@ -127,6 +127,37 @@ test('attach skips the repo check when git cannot answer', async () => {
   assert.deepEqual(commentTexts(env, 'TEAM-13'), ['📎 Attached a.md: s']);
 });
 
+test('attach stopped after the upload says the file is attached and how to finish', async () => {
+  const outside = tmpDir('jac-outside-');
+  const md = path.join(outside, 'a.md');
+  fs.writeFileSync(md, 'x');
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-13/comment'));
+  const r = await env.jac(['attach', 'TEAM-13', md, '--summary', 'the "raw" data']);
+  assert.equal(r.code, 1);
+  assert.equal(r.stdout, [
+    'written: attached a.md to TEAM-13',
+    'to finish: jac comment TEAM-13 --text "📎 Attached a.md: the \\"raw\\" data"',
+  ].join('\n') + '\n');
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(env.state.issueByKey('TEAM-13').attachments.length, 1);
+  assert.deepEqual(commentTexts(env, 'TEAM-13'), []);
+});
+
+test('attach under --dry-run prints the writes and sends none', async () => {
+  const outside = tmpDir('jac-outside-');
+  const md = path.join(outside, 'a.md');
+  fs.writeFileSync(md, 'x');
+  const env = epicEnv();
+  const r = await env.jac(['attach', 'TEAM-13', md, '--summary', 's', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/attachments/);
+  assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/comment/);
+  assert.match(r.stdout, /attached a\.md to TEAM-13\n$/);
+  assert.deepEqual(writes(env), []);
+  assert.equal(env.state.issueByKey('TEAM-13').attachments.length, 0);
+});
+
 test('note appends to my Updates comment on an Epic, creates it when missing, recovers from 400', async () => {
   const env = epicEnv({ mutate: withUpdates });
   const appended = await env.jac(['note', 'TEAM-1', '--text', 'Shipped the flag']);
