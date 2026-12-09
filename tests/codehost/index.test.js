@@ -179,3 +179,11 @@ test('createContext refuses a checked-in codeHost.host the user did not allow, b
   const byFile = await createContext(env.deps);
   assert.equal(byFile.codeHost.host, 'ghe.example.com');
 });
+
+test('the refusal with no origin remote reads as a sentence', () => {
+  const exec = async () => { throw new Error('no process'); };
+  assert.throws(() => createCodeHost({ config: cfg({ provider: 'github', host: 'ghe.example.com' }), exec }),
+    (e) => e.message.startsWith('codeHost.host "ghe.example.com" in .jira-agent.json is not github.com, and there is no origin remote;') && !/is not no origin/.test(e.message));
+  assert.throws(() => createCodeHost({ config: cfg({ provider: 'github', host: 'ghe.example.com' }), exec, remoteUrl: 'git@work-alias:example/app.git' }),
+    (e) => e.message.startsWith('codeHost.host "ghe.example.com" in .jira-agent.json is not github.com or the origin remote\'s host work-alias;'));
+});

@@ -233,3 +233,16 @@ test('the timeout also bounds reading the body, and defaults to 60 s', async () 
   const transport = createRestTransport({ site: 'x.atlassian.net', email: 'me@x.io', token: TOKEN, fetch, timeoutMs: 30 });
   await assert.rejects(transport.request('POST', '/search/jql', { body: {} }), (err) => err instanceof JiraError && /did not answer POST \/search\/jql within 0\.03 s/.test(err.message));
 });
+
+test('a timed-out WRITE says it may or may not have been applied and is marked outcomeUnknown; a timed-out read is not', async () => {
+  const seen = [];
+  const transport = createRestTransport({ site: 'x.atlassian.net', email: 'me@x.io', token: TOKEN, fetch: stalled(seen), timeoutMs: 30 });
+  await assert.rejects(transport.request('POST', '/issue/TEAM-10/comment', { body: {} }), (err) => {
+    assert.ok(err instanceof JiraError);
+    assert.equal(err.outcomeUnknown, true);
+    assert.equal(err.message, 'Jira did not answer POST /issue/TEAM-10/comment within 0.03 s: the write may or may not have been applied; check the issue in Jira before re-running');
+    return true;
+  });
+  await assert.rejects(transport.request('POST', '/rest/api/3/search/jql', { body: {} }), (err) => !err.outcomeUnknown && /within 0\.03 s; nothing more was sent$/.test(err.message));
+  assert.equal(seen.length, 2);
+});

@@ -276,6 +276,11 @@ disagree, in these groups:
   `discussions not resolved` or `Jira association missing`, and an approval on
   a project without required approvals says so.
 
+**Foreign hosts.** A stored wait whose URL names a host other than
+`codeHost.host` is never read: drift prints a warning naming that host
+(`points at <host>, not <code host>: not followed`) and judges nothing about
+it.
+
 **Read scope.** Beyond the board, drift reads remote links (waits) only on
 flagged issues, and the `jac.flag` property only on flagged issues with nothing
 blocking them and on unflagged issues with a Blocks link into them. So a wait
@@ -560,7 +565,7 @@ ids; names are for display only.
 | `dating.mode` | `sprint` or `dates` (default `dates`) |
 | `verify.mode` | `subtask` (Verify steps, default) or `status` (a verifying status plus `fields.reviewer`) |
 | `codeHost.provider`, `codeHost.host` | `github` or `gitlab`, and the host; detected from the `origin` remote for `github.com` and `gitlab.com`. `host` is used only when it is the `origin` remote's host, `github.com`/`gitlab.com`, or a host you allowed (below); otherwise every command stops with a config error |
-| `codeHost.projects`, `codeHost.defaultProject` | the projects jac reads, and the one a bare `#41` means |
+| `codeHost.projects`, `codeHost.defaultProject` | the projects jac reads, and the one a bare `#41` means. Each is a plain project path: GitHub exactly `owner/repo`, GitLab two or more segments (nested groups); segments are letters, digits, `_`, `.` and `-`, not starting with `-`, never `.` or `..`. A scheme, a host form or a `:` is a config error naming the key (checked at load, and against the provider's shape once it is known from the remote); `link --project` follows the same rule |
 | `codeHost.devPanel` | `true` when Jira's development panel shows your pull/merge requests; `false` writes a remote link instead |
 | `codeHost.major` | `{ lines: 400, files: 20, sensitivePaths: [] }`: when `drift` calls a change major |
 | `createDefaults` | `"<type id>": { "<field id>": <value> }` for required fields jac does not set |
@@ -681,9 +686,18 @@ detect pull/merge requests by key, never by text.
   names a code host you have not allowed. If you trust it, allow it as the
   message says (`JAC_CODE_HOSTS` or `codeHosts` in the credentials file).
 - **`Jira did not answer … within 60 s`:** one Jira request got no answer in
-  time (each request has a 60-second limit). Nothing more was sent and it is
-  not retried; check your connection, then re-run (a command that stopped
-  partway prints its `to finish:` lines).
+  time (each request has a 60-second limit). It is not retried and nothing
+  more is sent. For a read, check your connection and re-run. For a write the
+  message says it may or may not have been applied: check the issue in Jira
+  before re-running. A command that stopped partway then prints
+  `outcome unknown: …` after its `written:` line (never `written: nothing`)
+  and its `to finish:` lines; skip any of them the issue already shows.
+- **`… is on <host>, not <code host>`:** a pull/merge request URL on another
+  host. jac reads change requests only on `codeHost.host` (see Configuration).
+- **`codeHost.projects[0] is "…"; expected a … project path`:** a project in
+  the config is not a plain path (`owner/repo` on GitHub, `group/sub/project`
+  on GitLab): no scheme, no host, no `:`, no leading `-`. The host comes only
+  from `codeHost.host`.
 - **"this jac is X; this repository needs Y or newer":** update the plugin, or
   pass `--allow-stale` when a person says the write is safe.
 - **`add` or `link` still refuses after an admin fixed a create screen:** they
