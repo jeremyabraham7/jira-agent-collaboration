@@ -3,265 +3,559 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { run } = require('../../lib/cli/main');
-const { JiraError } = require('../../lib/errors');
-const { boardEnv, tmpDir, BOARD_CONFIG } = require('../helpers');
+const { epicEnv, fakeHost, tmpDir, writes } = require('../helpers');
+const { normalizeConfig } = require('../../lib/config');
 
-async function jac(argv, opts = {}) {
-  const env = boardEnv(opts);
-  if (opts.noConfig) fs.rmSync(path.join(env.cwd, '.jira-agent.json'));
-  const code = await run(argv, env.deps);
-  return { code, env, ...env.io.text() };
+const configFile = (env) => path.join(env.cwd, '.jira-agent.json');
+const readConfig = (env) => JSON.parse(fs.readFileSync(configFile(env), 'utf8'));
+// The JSON proposal discover prints before its `//` notes.
+const proposalOf = (stdout) => JSON.parse(stdout.slice(0, stdout.indexOf('\n}\n') + 2));
+
+// An env with no .jira-agent.json yet, for init.
+function initEnv(opts = {}) {
+  const env = epicEnv(opts);
+  fs.rmSync(configFile(env));
+  return env;
 }
 
-const configOf = (env) => JSON.parse(fs.readFileSync(path.join(env.cwd, '.jira-agent.json'), 'utf8'));
-const proposalOf = (stdout) => JSON.parse(stdout.slice(0, stdout.lastIndexOf('\n}') + 2));
-
-test('init writes config with project id, issue type ids and hierarchy; refuses overwrite', async () => {
-  const r = await jac(['init', '--project', 'TEAM'], { noConfig: true });
-  assert.equal(r.code, 0, r.stderr);
-  const file = path.join(r.env.cwd, '.jira-agent.json');
-  const text = fs.readFileSync(file, 'utf8');
-  assert.ok(text.endsWith('}\n'));
-  const config = JSON.parse(text);
-  assert.deepEqual(config.project, { key: 'TEAM', id: '10000' });
-  assert.deepEqual(config.issueTypeIds, { Epic: '10001', Task: '10002', Bug: '10003', 'Sub-task': '10004' });
-  assert.deepEqual(config.hierarchy, { initiative: 'Epic', focus: ['Task'], item: 'Sub-task' });
-  assert.deepEqual(config.people, { alex: { accountId: 'acc-alex', name: 'Alex Rivera' } });
-  assert.deepEqual(config.initiatives, {});
-  assert.equal(config.decideByWeekdays.length, 2);
-  assert.match(r.stdout, /jac workflow discover --write/);
-  assert.match(r.stdout, /jac users find/);
-  assert.doesNotMatch(text, /token/i);
-
-  const again = await run(['init', '--project', 'TEAM'], r.env.deps);
-  assert.equal(again, 3);
-  assert.match(r.env.io.text().stderr, /already exists/);
-  assert.equal(fs.readFileSync(file, 'utf8'), text);
-  assert.equal(await run(['init', '--project', 'TEAM', '--force'], r.env.deps), 0);
-});
-
-test('init writes into the git root and derives an ASCII alias, falling back to me', async () => {
-  const root = tmpDir('jac-root-');
-  const env = boardEnv({ mutate: (seed) => { seed.users[0].displayName = 'Élodie Martin'; } });
-  fs.rmSync(path.join(env.cwd, '.jira-agent.json'));
-  env.deps.exec = (cmd, args, opts, cb) => cb(null, `${root}\n`, '');
-  assert.equal(await run(['init', '--project', 'TEAM'], env.deps), 0, env.io.text().stderr);
-  const written = JSON.parse(fs.readFileSync(path.join(root, '.jira-agent.json'), 'utf8'));
-  assert.deepEqual(Object.keys(written.people), ['elodie']);
-
-  const env2 = boardEnv({ mutate: (seed) => { seed.users[0].displayName = '田中 太郎'; } });
-  fs.rmSync(path.join(env2.cwd, '.jira-agent.json'));
-  assert.equal(await run(['init', '--project', 'TEAM'], env2.deps), 0);
-  assert.deepEqual(Object.keys(configOf(env2).people), ['me']);
-});
-
-test('init without --project is an error', async () => {
-  const r = await jac(['init'], { noConfig: true });
-  assert.equal(r.code, 1);
-  assert.match(r.stderr, /--project/);
-});
-
-test('workflow discover proposes stages and actions from the fake workflows', async () => {
-  const r = await jac(['workflow', 'discover']);
-  assert.equal(r.code, 0, r.stderr);
-  const proposal = proposalOf(r.stdout);
-  assert.deepEqual(proposal.stages, {
-    backlog: ['To Do'], developing: ['In Progress'], 'in-review': ['In Review'], testing: ['Testing'], done: ['Done'],
-  });
-  assert.equal(proposal.actions.item.start, 'Start');
-  assert.equal(proposal.actions.item.close, 'Done');
-  assert.equal(proposal.actions.focus.start, 'Start');
-  assert.equal(proposal.actions.focus.close, 'Done');
-  assert.deepEqual(proposal.fields, { flagged: 'customfield_10021', startDate: 'customfield_10015' });
-  assert.equal(proposal.itemHasDueDate, true);
-  // Probed from a To Do issue the review transitions are not visible: guessed and flagged.
-  assert.match(r.stdout, /\/\/ unverified: actions\.item\.submit-review/);
-  assert.equal(proposal.actions.item['submit-review'], 'In Review');
-});
-
-test('workflow discover sees review transitions when the probe issue is in review', async () => {
-  const r = await jac(['workflow', 'discover'], {
-    mutate: (seed) => {
-      for (const i of seed.issues) {
-        if (i.type === 'Sub-task' || i.typeId === '10004') i.status = 'In Review';
-      }
-    },
-  });
-  assert.equal(r.code, 0, r.stderr);
-  const proposal = proposalOf(r.stdout);
-  assert.equal(proposal.actions.item['request-changes'], 'Back to work');
-  assert.equal(proposal.actions.item['submit-review'], 'In Review');
-});
-
-test('workflow discover --write keeps people and initiatives', async () => {
-  const r = await jac(['workflow', 'discover', '--write']);
-  assert.equal(r.code, 0, r.stderr);
-  const text = fs.readFileSync(path.join(r.env.cwd, '.jira-agent.json'), 'utf8');
-  assert.ok(text.endsWith('}\n'));
-  assert.ok(text.includes('\n  "project"'));
-  const config = JSON.parse(text);
-  assert.deepEqual(config.people, BOARD_CONFIG.people);
-  assert.deepEqual(config.initiatives, BOARD_CONFIG.initiatives);
-  assert.deepEqual(config.github, BOARD_CONFIG.github);
-  assert.deepEqual(config.stages.done, ['Done']);
-  assert.equal(config.actions.item.start, 'Start');
-  assert.match(r.stdout, /wrote .*\.jira-agent\.json/);
-});
-
-test('workflow without a known subcommand is an error', async () => {
-  const r = await jac(['workflow']);
-  assert.equal(r.code, 1);
-  assert.match(r.stderr, /discover/);
-});
-
-test('users find prints accountIds and explains empty results', async () => {
-  const found = await jac(['users', 'find', 'sam']);
-  assert.equal(found.code, 0);
-  assert.equal(found.stdout, 'acc-sam  Sam Okafor  sam@example.com\n');
-  const none = await jac(['users', 'find', 'nobody-here'], { noConfig: true });
-  assert.equal(none.code, 0);
-  assert.equal(none.stdout, 'no users found (an empty result can also mean you lack "Browse users and groups")\n');
-  assert.equal((await jac(['users', 'find'])).code, 1);
-});
-
-test('doctor reports ok lines and exits 0 on a healthy board', async () => {
-  const r = await jac(['doctor']);
-  assert.equal(r.code, 0, r.stdout + r.stderr);
-  const lines = r.stdout.trim().split('\n');
-  assert.ok(lines.every((l) => /^(ok  |warn|fail) /.test(l)), r.stdout);
-  assert.ok(lines.some((l) => l.startsWith('ok   myself')));
-  assert.ok(lines.some((l) => /^ok   link type Blocks/.test(l) && l.includes('blocks') && l.includes('is blocked by')));
-  assert.ok(lines.some((l) => /^ok   Blocks link direction: TEAM-\d+ blocks TEAM-\d+ \(outward side = blocker\)/.test(l)), r.stdout);
-  assert.ok(lines.some((l) => l.startsWith('ok   issueLinkType query')));
-  assert.ok(lines.some((l) => l.startsWith('ok   epic-children query')));
-  assert.ok(lines.some((l) => l.startsWith('ok   epic TEAM-1')));
-  assert.ok(lines.some((l) => /^(ok  |warn) gh/.test(l)));
-});
-
-test('doctor reports ok/warn/fail lines and exits 1 on a missing epic', async () => {
-  const env = boardEnv();
-  const config = configOf(env);
-  config.initiatives.Ghost = { epic: 'TEAM-999', branches: [] };
-  config.stages.testing = ['Testing', 'Nope'];
-  fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify(config));
-  const code = await run(['doctor'], env.deps);
-  const { stdout } = env.io.text();
-  assert.equal(code, 1);
-  assert.match(stdout, /^fail epic TEAM-999: /m);
-  assert.match(stdout, /^fail status "Nope": /m);
-  assert.match(stdout, /^ok   epic TEAM-1/m);
-});
-
-// Answers 400 to every search whose JQL includes `fragment`.
-function rejectingJql(env, fragment) {
-  const real = env.deps.transport.request;
+// Answers the development-panel probe with one hit (the fake rejects the
+// `development[...]` field, as a site without the field would).
+function devPanelHits(env) {
+  const inner = env.deps.transport;
   env.deps.transport = {
     request: async (method, p, opts) => {
       const jql = opts && opts.body && opts.body.jql;
-      if (jql && jql.includes(fragment)) throw new JiraError(400, 'Error in the JQL Query: unsupported field');
-      return real(method, p, opts);
+      if (jql && jql.includes('development[')) return { issues: [{ id: '10004', key: 'TEAM-10', fields: {} }], isLast: true };
+      return inner.request(method, p, opts);
     },
   };
 }
 
-test('doctor turns a rejected issueLinkType query into a warn', async () => {
-  const env = boardEnv();
-  rejectingJql(env, 'issueLinkType');
-  const code = await run(['doctor'], env.deps);
-  const { stdout } = env.io.text();
-  assert.equal(code, 0, stdout);
-  assert.match(stdout, /^warn issueLinkType query: .*unsupported field/m);
+// Makes every request whose path matches `re` fail with `message`.
+function failing(env, re, message = 'Internal server error') {
+  const inner = env.deps.transport;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      if (re.test(String(p))) throw new Error(message);
+      return inner.request(method, p, opts);
+    },
+  };
+}
+
+async function doctor(env) {
+  const r = await env.jac(['doctor']);
+  const lines = r.stdout.split('\n').filter((l) => l && l !== 'Assumptions');
+  return { ...r, lines };
+}
+const lineFor = (lines, re) => lines.find((l) => re.test(l));
+
+// ---- init ------------------------------------------------------------------
+
+test('init writes type ids, the code host from the remote and dating.mode from the board type', async () => {
+  const env = initEnv({ remote: 'git@gitlab.example.com:group/sub/app.git' });
+  const r = await env.jac(['init', '--project', 'TEAM']);
+  assert.equal(r.code, 0, r.stderr);
+  const written = readConfig(env);
+  assert.deepEqual(written.project, { key: 'TEAM', id: '10000' });
+  assert.deepEqual(written.types.focus, { id: '10001', name: 'Epic' });
+  assert.deepEqual(written.types.work.map((t) => t.name), ['Story', 'Task', 'Bug']);
+  assert.deepEqual(written.types.work.map((t) => t.id), ['10002', '10003', '10005']);
+  assert.deepEqual(written.types.task, { id: '10003', name: 'Task' });
+  assert.deepEqual(written.types.step, { id: '10004', name: 'Sub-task' });
+  assert.equal(written.types.decision, null);
+  assert.equal(written.dating.mode, 'sprint');
+  assert.equal(written.codeHost.provider, null);
+  assert.equal(written.codeHost.host, 'gitlab.example.com');
+  assert.deepEqual(written.codeHost.projects, ['group/sub/app']);
+  assert.equal(written.codeHost.defaultProject, 'group/sub/app');
+  assert.deepEqual(written.people.alex, { accountId: 'acc-alex', name: 'Alex Rivera' });
+  assert.deepEqual(written.initiatives, {});
+  // Only v2 keys, never a request base, and the file loads.
+  for (const old of ['baseUrl', 'hierarchy', 'issueTypeIds', 'stages', 'github']) assert.ok(!(old in written), old);
+  assert.doesNotThrow(() => normalizeConfig(written));
+  // The unknown host gets a printed instruction, including the SSH alias case.
+  assert.match(r.stdout, /set codeHost\.provider/);
+  assert.match(r.stdout, /gitlab\.example\.com is an SSH host alias/);
+  assert.match(r.stdout, /jac workflow discover --write/);
+  assert.match(r.stdout, /jac doctor/);
 });
 
-test('doctor fails on a rejected epic-children query (every command runs it)', async () => {
-  const env = boardEnv();
-  rejectingJql(env, 'type in');
-  const code = await run(['doctor'], env.deps);
-  const { stdout } = env.io.text();
-  assert.equal(code, 1, stdout);
-  assert.match(stdout, /^fail epic-children query: .*unsupported field/m);
+test('init on gitlab.com sets provider gitlab; on github.com github, with the login and dates on a kanban board', async () => {
+  const gl = initEnv({ remote: 'https://gitlab.com/group/sub/app.git' });
+  assert.equal((await gl.jac(['init', '--project', 'TEAM'])).code, 0);
+  const glConfig = readConfig(gl);
+  assert.equal(glConfig.codeHost.provider, 'gitlab');
+  assert.equal(glConfig.codeHost.host, 'gitlab.com');
+  assert.deepEqual(glConfig.codeHost.projects, ['group/sub/app']);
+
+  const gh = initEnv({
+    remote: 'git@github.com:example/app.git',
+    mutate: (seed) => {
+      seed.boards = [{ id: 1, name: 'TEAM board', type: 'kanban' }];
+      seed.issueTypes.push({ id: '10006', name: 'Decision', subtask: false, hierarchyLevel: 0 });
+    },
+  });
+  const r = await gh.jac(['init', '--project', 'TEAM']);
+  assert.equal(r.code, 0, r.stderr);
+  const ghConfig = readConfig(gh);
+  assert.equal(ghConfig.codeHost.provider, 'github');
+  assert.equal(ghConfig.codeHost.host, 'github.com');
+  assert.deepEqual(ghConfig.codeHost.projects, ['example/app']);
+  assert.equal(ghConfig.dating.mode, 'dates');
+  assert.deepEqual(ghConfig.types.decision, { id: '10006', name: 'Decision' });
+  // The Decision type is not a work type.
+  assert.deepEqual(ghConfig.types.work.map((t) => t.name), ['Story', 'Task', 'Bug']);
+  // The code host's own login fills people.<alias>.login.
+  assert.deepEqual(ghConfig.people.alex, { accountId: 'acc-alex', name: 'Alex Rivera', login: 'alex-r' });
+  assert.doesNotMatch(r.stdout, /set codeHost\.provider/);
 });
 
-test('doctor warns about each missing project permission', async () => {
-  const env = boardEnv({ mutate: (seed) => { seed.deniedPermissions = ['MANAGE_WATCHERS', 'VIEW_VOTERS_AND_WATCHERS']; } });
-  const code = await run(['doctor'], env.deps);
-  const { stdout } = env.io.text();
-  assert.equal(code, 0, stdout);
-  assert.match(stdout, /^warn permission MANAGE_WATCHERS: missing on TEAM: .*watchers/m);
-  assert.match(stdout, /^warn permission VIEW_VOTERS_AND_WATCHERS: /m);
-  assert.match(stdout, /^ok   permission LINK_ISSUES$/m);
-  assert.match(stdout, /^ok   permission TRANSITION_ISSUES$/m);
+test('init with no standard types named Story, Task or Bug takes every level-0 type', async () => {
+  const env = initEnv({
+    mutate: (seed) => {
+      const renamed = { Story: 'Feature', Task: 'Chore', Bug: 'Defect' };
+      for (const t of seed.issueTypes) t.name = renamed[t.name] || t.name;
+      for (const issue of seed.issues) issue.type = renamed[issue.type] || issue.type;
+      for (const table of [seed.workflows, seed.createmetaFields]) {
+        for (const [from, to] of Object.entries(renamed)) { table[to] = table[from]; delete table[from]; }
+      }
+    },
+  });
+  assert.equal((await env.jac(['init', '--project', 'TEAM'])).code, 0);
+  const written = readConfig(env);
+  assert.deepEqual(written.types.work.map((t) => t.name), ['Feature', 'Chore', 'Defect']);
+  assert.deepEqual(written.types.task, { id: '10002', name: 'Feature' });
 });
 
-test('doctor fails without a config file', async () => {
-  const r = await jac(['doctor'], { noConfig: true });
+test('init refuses to overwrite, needs --project, writes at the git root and fails clearly on a read', async () => {
+  const env = epicEnv();
+  const before = fs.readFileSync(configFile(env), 'utf8');
+  const again = await env.jac(['init', '--project', 'TEAM']);
+  assert.equal(again.code, 3);
+  assert.match(again.stderr, /already exists/);
+  assert.equal(fs.readFileSync(configFile(env), 'utf8'), before);
+  // --force is not an override.
+  assert.equal((await env.jac(['init', '--project', 'TEAM', '--force'])).code, 3);
+  assert.equal(fs.readFileSync(configFile(env), 'utf8'), before);
+
+  const bare = initEnv();
+  const missing = await bare.jac(['init']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /--project/);
+
+  const root = tmpDir('jac-root-');
+  const rooted = initEnv({ branch: root });
+  assert.equal((await rooted.jac(['init', '--project', 'TEAM'])).code, 0);
+  assert.ok(fs.existsSync(path.join(root, '.jira-agent.json')));
+
+  const broken = initEnv();
+  failing(broken, /\/rest\/agile\/1\.0\/board/);
+  const r = await broken.jac(['init', '--project', 'TEAM']);
   assert.equal(r.code, 1);
-  assert.match(r.stdout, /^fail config: /m);
+  assert.match(r.stderr, /could not read the boards of TEAM: Internal server error/);
+  assert.ok(!fs.existsSync(configFile(broken)));
+});
+
+// ---- workflow discover ------------------------------------------------------
+
+test('discover proposes statuses and actions by id and finds the sprint and flagged fields by schema', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['workflow', 'discover']);
+  assert.equal(r.code, 0, r.stderr);
+  const p = proposalOf(r.stdout);
+  assert.deepEqual(p.statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
+  assert.deepEqual(p.statuses['10102'], { name: 'In Review', category: 'indeterminate', stage: 'in-review' });
+  assert.deepEqual(p.statuses['10104'], { name: 'Verifying', category: 'indeterminate', stage: 'verifying' });
+  assert.deepEqual(p.statuses['10199'], { name: 'Parked', category: 'indeterminate', stage: 'developing' });
+  assert.deepEqual(p.statuses['10103'], { name: 'Done', category: 'done', stage: 'done' });
+  // Parked is a second developing status: the start target is the one a transition from To Do reaches.
+  assert.deepEqual(p.actions.work, {
+    start: '10101', 'submit-review': '10102', 'submit-verify': '10104', 'request-changes': '10101', close: '10103',
+  });
+  assert.deepEqual(p.actions.step, { start: '10101', close: '10103' });
+  assert.deepEqual(p.resolutions, { done: '10000', wontDo: '10001' });
+  assert.deepEqual(p.links.blocks, { id: '10000', name: 'Blocks' });
+  assert.deepEqual(p.fields, {
+    flagged: 'customfield_10021', startDate: 'customfield_10015', sprint: 'customfield_10020', reviewer: null,
+  });
+  assert.equal(p.verify.mode, 'subtask');
+  // Name-based guesses are listed as guesses; the reviewer field is listed, not chosen.
+  assert.match(r.stdout, /^\/\/ guessed: statuses\.10102\.stage in-review \(from the name "In Review"/m);
+  assert.match(r.stdout, /^\/\/ guessed: statuses\.10104\.stage verifying/m);
+  assert.match(r.stdout, /^\/\/ guessed: resolutions\.done Done \(10000\).*choices: Done \(10000\), Won't Do \(10001\)/m);
+  assert.match(r.stdout, /^\/\/ fields\.reviewer is not set; user-picker candidates: Reviewer \(customfield_10030\)/m);
+  assert.match(r.stdout, /^\/\/ close work: "Done" \(31\) screen: resolution \(required\)/m);
+  assert.match(r.stdout, /^\/\/ close step: "Done" \(41\) has no screen/m);
+  // Read-only: nothing written to Jira or the file.
+  assert.deepEqual(writes(env), []);
+  assert.deepEqual(readConfig(env), env.config);
+});
+
+test('discover --write keeps hand-set values and unions the rest', async () => {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      config.statuses = { 10102: { name: 'Code review', category: 'indeterminate', stage: 'in-review' } };
+      config.actions = { work: { close: '10103', start: null }, step: {} };
+      config.fields = { flagged: 'customfield_10099', startDate: null };
+      delete config.resolutions;
+      delete config.links;
+    },
+  });
+  const r = await env.jac(['workflow', 'discover', '--write']);
+  assert.equal(r.code, 0, r.stderr);
+  const after = readConfig(env);
+  // Hand-set: kept, even where the proposal differs.
+  assert.deepEqual(after.statuses['10102'], { name: 'Code review', category: 'indeterminate', stage: 'in-review' });
+  assert.equal(after.fields.flagged, 'customfield_10099');
+  assert.equal(after.actions.work.close, '10103');
+  // Unset: filled from the proposal.
+  assert.deepEqual(after.statuses['10199'], { name: 'Parked', category: 'indeterminate', stage: 'developing' });
+  assert.equal(after.statuses['10100'].stage, 'backlog');
+  assert.equal(after.actions.work.start, '10101');
+  assert.equal(after.actions.work['submit-review'], '10102');
+  assert.deepEqual(after.actions.step, { start: '10101', close: '10103' });
+  assert.equal(after.fields.startDate, 'customfield_10015');
+  assert.equal(after.fields.sprint, 'customfield_10020');
+  assert.equal(after.fields.reviewer, undefined);
+  assert.deepEqual(after.resolutions, { done: '10000', wontDo: '10001' });
+  assert.deepEqual(after.links.blocks, { id: '10000', name: 'Blocks' });
+  assert.equal(after.verify.mode, 'subtask');
+  // Everything else is untouched.
+  assert.deepEqual(after.people, env.config.people);
+  assert.deepEqual(after.initiatives, env.config.initiatives);
+  assert.deepEqual(after.codeHost, env.config.codeHost);
+  assert.ok(!('baseUrl' in after));
+  assert.match(r.stdout, /^wrote .*\.jira-agent\.json$/m);
+  assert.match(r.stdout, /kept \(already set\): .*statuses\.10102.*fields\.flagged/);
+  assert.match(r.stdout, /written: .*actions\.work\.start = 10101/);
+  assert.doesNotThrow(() => normalizeConfig(after));
+});
+
+test('discover lists several schema candidates as guesses and --write leaves the field unset', async () => {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      seed.fieldCatalog.push({
+        id: 'customfield_10040', name: 'Blocked flag', custom: true,
+        schema: { type: 'array', items: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes' },
+      });
+      config.fields = { flagged: null };
+    },
+  });
+  const r = await env.jac(['workflow', 'discover', '--write']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(proposalOf(r.stdout).fields.flagged, null);
+  assert.match(r.stdout, /^\/\/ guessed: fields\.flagged has 2 candidates: Flagged \(customfield_10021\), Blocked flag \(customfield_10040\); set one by hand/m);
+  assert.equal(readConfig(env).fields.flagged, null);
+});
+
+test('discover fails clearly when a read fails, and writes nothing', async () => {
+  const env = epicEnv();
+  failing(env, /\/resolution\/search/);
+  const r = await env.jac(['workflow', 'discover', '--write']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /could not read the resolutions: Internal server error/);
+  assert.deepEqual(readConfig(env), env.config);
+  const bad = await env.jac(['workflow']);
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /discover/);
+});
+
+// ---- users find ------------------------------------------------------------
+
+test('users find prints accountIds and explains empty results', async () => {
+  const env = epicEnv();
+  const found = await env.jac(['users', 'find', 'sam']);
+  assert.equal(found.code, 0);
+  assert.equal(found.stdout, 'acc-sam  Sam Okafor  sam@example.com\n');
+  fs.rmSync(configFile(env));
+  const none = await env.jac(['users', 'find', 'nobody-here']);
+  assert.equal(none.code, 0);
+  assert.equal(none.stdout, 'no users found (an empty result can also mean you lack "Browse users and groups")\n');
+  assert.equal((await env.jac(['users', 'find'])).code, 1);
+});
+
+// ---- doctor ----------------------------------------------------------------
+
+test('doctor is all ok on a healthy board and prints an Assumptions block', async () => {
+  const env = epicEnv();
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.equal(r.code, 0, r.stdout);
+  const bad = r.lines.filter((l) => !l.startsWith('ok   '));
+  assert.deepEqual(bad, [], r.stdout);
+  for (const re of [
+    /^ok {3}config /, /^ok {3}credentials \(injected transport\)/, /^ok {3}myself \(Alex Rivera\)/, /^ok {3}project TEAM \(id 10000\)/,
+    /^ok {3}type focus: Epic \(10001\)/, /^ok {3}type step: Sub-task \(10004\)/, /^ok {3}kind need: Task \(10003\) \+ label "jac-need"/,
+    /^ok {3}epic TEAM-1 \(Launch\)/, /^ok {3}epic TEAM-3 \(Platform\)/,
+    /^ok {3}status 10199 Parked is not in config: stage from its category \(developing\)/,
+    /^ok {3}action work\.start -> In Progress \(10101\), reachable from .*To Do/,
+    /^ok {3}action step\.close -> Done \(10103\)/,
+    /^ok {3}close work: "Done" \(31\) asks for a resolution; jac sends Done \(10000\)/,
+    /^ok {3}close step: "Done" \(41\) has no resolution field; Jira sets it/,
+    /^ok {3}link type Blocks \(10000\): outward "blocks", inward "is blocked by"/,
+    /^ok {3}field sprint: Sprint \(customfield_10020\)/,
+    /^ok {3}create screen Story \(10002\) has Start date/,
+    /^ok {3}edit screen of TEAM-\d+ \(Story\) has Flagged/,
+    /^ok {3}create screen Sub-task \(10004\) has every field a Verify step needs/,
+    /^ok {3}permission EDIT_OWN_COMMENTS/, /^ok {3}permission MODIFY_REPORTER/,
+    /^ok {3}item search under the configured Epics/,
+    /^ok {3}code host github on github\.com/, /^ok {3}github\.com CLI is installed and logged in/,
+    /^ok {3}project example\/app is readable/, /^ok {3}you are alex-r on github\.com = alex/,
+    /^ok {3}every person has a code-host login/,
+  ]) assert.ok(lineFor(r.lines, re), `${re} in\n${r.stdout}`);
+  // The Assumptions block comes last.
+  const tail = r.stdout.slice(r.stdout.indexOf('\nAssumptions\n'));
+  assert.ok(r.stdout.includes('\nAssumptions\n'), r.stdout);
+  for (const re of [
+    /^ok {3}remote-link upsert is not relied on/m,
+    /^ok {3}development panel has data; set codeHost\.devPanel true/m,
+    /^ok {3}sprint field is readable/m,
+    /^ok {3}resolution is on the close screen/m,
+    /^ok {3}tool\.minVersion is not set/m,
+    /^ok {3}issue property jac\.flag: reads work and EDIT_ISSUES is granted; a write was not tried \(doctor is read-only\)/m,
+  ]) assert.match(tail, re);
+  // Read-only, and nothing printed on stderr.
+  assert.deepEqual(writes(env), []);
+  assert.equal(r.stderr, '');
+});
+
+test('doctor warns when the development panel probe is rejected', async () => {
+  const env = epicEnv();
+  const r = await doctor(env);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(lineFor(r.lines, /^warn development panel: the probe query was rejected .*codeHost\.devPanel stays false/), r.stdout);
+});
+
+test('doctor fails for each missing required permission and only warns for MODIFY_REPORTER and watchers', async () => {
+  const env = epicEnv({
+    mutate: (seed) => { seed.deniedPermissions = ['CREATE_ISSUES', 'LINK_ISSUES', 'MODIFY_REPORTER', 'MANAGE_WATCHERS', 'VIEW_VOTERS_AND_WATCHERS']; },
+  });
+  const r = await doctor(env);
+  assert.equal(r.code, 1);
+  assert.ok(lineFor(r.lines, /^fail permission CREATE_ISSUES: missing on TEAM: add and link cannot create issues/), r.stdout);
+  assert.ok(lineFor(r.lines, /^fail permission LINK_ISSUES: missing on TEAM: /));
+  assert.ok(lineFor(r.lines, /^warn permission MODIFY_REPORTER: missing on TEAM: add --asked-by/));
+  assert.ok(lineFor(r.lines, /^warn permission MANAGE_WATCHERS: missing on TEAM: .*decision participants/));
+  assert.ok(lineFor(r.lines, /^warn permission VIEW_VOTERS_AND_WATCHERS: /));
+  assert.ok(lineFor(r.lines, /^ok {3}permission TRANSITION_ISSUES$/));
+  assert.doesNotMatch(r.stdout, /Review owners/);
+});
+
+test('doctor reports an unavailable code host as a warn with its reason and still exits 0', async () => {
+  for (const host of [
+    fakeHost([], { unavailable: 'gh is not authenticated for github.com (run "gh auth login --hostname github.com")' }),
+    fakeHost([], { hang: true }),
+  ]) {
+    const env = epicEnv({ codeHost: host });
+    devPanelHits(env);
+    const r = await doctor(env);
+    assert.equal(r.code, 0, r.stdout);
+    assert.ok(lineFor(r.lines, /^warn github\.com CLI: (gh is not authenticated for github\.com|gh timed out)/), r.stdout);
+    assert.ok(lineFor(r.lines, /^warn not checked \(code host unavailable\): project example\/app is readable, your code-host login/), r.stdout);
+    // Every Jira check still ran.
+    assert.ok(lineFor(r.lines, /^ok {3}epic TEAM-1 /));
+    assert.ok(lineFor(r.lines, /^ok {3}action work\.close -> Done/));
+    assert.ok(lineFor(r.lines, /^ok {3}every person has a code-host login/));
+  }
+});
+
+test('doctor names the fix when no code host is configured or the remote host is an SSH alias', async () => {
+  const env = epicEnv({
+    remote: 'git@work-alias:example/app.git',
+    mutate: (seed, config) => { config.codeHost = { provider: null, projects: ['example/app'] }; },
+  });
+  delete env.deps.codeHost;
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(lineFor(r.lines, /^warn code host: not configured: the origin remote's host work-alias is not github\.com or gitlab\.com; set codeHost\.provider, and codeHost\.host if work-alias is an SSH host alias/), r.stdout);
+  assert.ok(lineFor(r.lines, /^warn not checked \(no code host\): CLI login, project example\/app is readable, your code-host login/), r.stdout);
+});
+
+test('doctor warns when the GitLab Jira integration has transitions enabled', async () => {
+  const gitlab = (options) => fakeHost([], { provider: 'gitlab', host: 'gitlab.example.com', project: 'group/sub/app', me: { login: 'alex-r' }, ...options });
+  const configure = (seed, config) => {
+    config.codeHost = { provider: 'gitlab', host: 'gitlab.example.com', projects: ['group/sub/app'], defaultProject: 'group/sub/app' };
+  };
+  const on = epicEnv({
+    mutate: configure,
+    codeHost: gitlab({
+      jiraIntegration: { active: true, commit_events: true, merge_requests_events: true, jira_issue_transition_automatic: true },
+      approvalsRequired: 0,
+    }),
+  });
+  const r = await doctor(on);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(lineFor(r.lines, /^warn GitLab Jira integration on group\/sub\/app transitions issues on commit and merge request events/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}merge request approvals on group\/sub\/app: none required; "approved" means at least one approval, a passing pipeline and a mergeable state/), r.stdout);
+
+  const off = epicEnv({
+    mutate: configure,
+    codeHost: gitlab({ jiraIntegration: { active: true, commit_events: true, merge_requests_events: true, jira_issue_transition_id: '' }, approvalsRequired: 2 }),
+  });
+  const r2 = await doctor(off);
+  assert.ok(lineFor(r2.lines, /^ok {3}GitLab Jira integration on group\/sub\/app: issue transitions are off/), r2.stdout);
+  assert.ok(lineFor(r2.lines, /^ok {3}merge request approvals on group\/sub\/app: 2 required/), r2.stdout);
+
+  const unreadable = epicEnv({ mutate: configure, codeHost: gitlab({}) });
+  const r3 = await doctor(unreadable);
+  assert.ok(lineFor(r3.lines, /^warn GitLab Jira integration on group\/sub\/app: could not read/), r3.stdout);
+  assert.ok(lineFor(r3.lines, /^warn merge request approvals on group\/sub\/app: could not read/), r3.stdout);
+});
+
+test('doctor fails when an action status id is not a status of the project', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.actions.work.close = '99999'; } });
+  const r = await doctor(env);
+  assert.equal(r.code, 1);
+  assert.ok(lineFor(r.lines, /^fail action work\.close: 99999 is not a status of TEAM; run: jac workflow discover --write, or fix actions\.work\.close/), r.stdout);
+});
+
+test('doctor fails for unknown ids and a missing reviewer field, and warns for screens and logins', async () => {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      config.initiatives.Launch.epics = ['TEAM-1', 'TEAM-10'];
+      config.statuses['10555'] = { name: 'Gone', category: 'indeterminate', stage: 'developing' };
+      config.types.work.push({ id: '10777', name: 'Spike' });
+      config.links.blocks = { id: '10999', name: 'Blocks' };
+      config.resolutions.wontDo = '10888';
+      config.fields.startDate = 'customfield_10666';
+      config.verify = { mode: 'status' };
+      config.dating = { mode: 'sprint' };
+      config.fields.sprint = null;
+      config.people.pat = { accountId: 'acc-pat', name: 'Pat Quinn' };
+    },
+  });
+  const r = await doctor(env);
+  assert.equal(r.code, 1);
+  for (const re of [
+    /^fail epic TEAM-10 \(Launch\): a Story, not an Epic/,
+    /^fail status 10555: not a status of TEAM/,
+    /^fail type work: 10777 is not an issue type of TEAM/,
+    /^fail link type 10999: not a link type on this site/,
+    /^fail resolution wontDo: 10888 is not a resolution on this site/,
+    /^fail field startDate: customfield_10666 is not a field on this site/,
+    /^fail field reviewer: verify\.mode is "status" but fields\.reviewer is not set/,
+    /^warn field sprint: dating\.mode is "sprint" but fields\.sprint is not set/,
+    /^warn people without a code-host login: pat \(add people\.pat\.login\)/,
+  ]) assert.ok(lineFor(r.lines, re), `${re} in\n${r.stdout}`);
+});
+
+test('doctor checks the create and edit screens each command needs', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.createmetaFields.Bug = seed.createmetaFields.Bug.filter((f) => f !== 'customfield_10015' && f !== 'customfield_10021');
+      seed.createmetaFields['Sub-task'] = seed.createmetaFields['Sub-task'].filter((f) => f !== 'duedate');
+    },
+  });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.equal(r.code, 1, r.stdout);
+  assert.ok(lineFor(r.lines, /^warn create screen Bug \(10005\) lacks Start date \(customfield_10015\): add --start refuses for Bug/), r.stdout);
+  assert.ok(lineFor(r.lines, /^warn edit screen of TEAM-15 \(Bug\) lacks Flagged \(customfield_10021\): block cannot flag a Bug/), r.stdout);
+  // Verify steps (verify.mode subtask): link refuses, so it is a failure.
+  assert.ok(lineFor(r.lines, /^fail create screen Sub-task \(10004\): Due date \(duedate\) is not on the create screen for Sub-task; link cannot create Verify steps/), r.stdout);
+  assert.ok(lineFor(r.lines, /^warn edit screen of TEAM-18 \(Sub-task\) lacks Due date \(duedate\): link cannot re-date a Verify step/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}create screen Story \(10002\) has Start date/));
+});
+
+test('doctor checks the reviewer field is on the submit-verify screen or the edit screen in status mode', async () => {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      config.verify = { mode: 'status' };
+      config.fields.reviewer = 'customfield_10030';
+    },
+  });
+  devPanelHits(env);
+  const off = await doctor(env);
+  assert.equal(off.code, 1, off.stdout);
+  assert.ok(lineFor(off.lines, /^fail field reviewer Reviewer \(customfield_10030\) is on neither the "Verify" \(24\) transition screen nor the edit screen of TEAM-\d+: link cannot name a verifier/), off.stdout);
+
+  const on = epicEnv({
+    mutate: (seed, config) => {
+      config.verify = { mode: 'status' };
+      config.fields.reviewer = 'customfield_10030';
+      seed.transitionScreens['24'] = { customfield_10030: { required: false } };
+    },
+  });
+  devPanelHits(on);
+  const r = await doctor(on);
+  assert.ok(lineFor(r.lines, /^ok {3}field reviewer Reviewer \(customfield_10030\) is on the "Verify" \(24\) transition screen/), r.stdout);
+  // No Verify steps in status mode, so the Sub-task screens are not needed.
+  assert.ok(!lineFor(r.lines, /Verify step needs/), r.stdout);
+});
+
+test('doctor explains a baseUrl in the repo config and a JIRA_BASE_URL that is ignored', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.baseUrl = 'https://example.atlassian.net'; } });
+  const r = await doctor(env);
+  assert.equal(r.code, 1);
+  assert.ok(lineFor(r.lines, /^fail config: "baseUrl" is not allowed in \.jira-agent\.json: .*JIRA_BASE_URL.*credentials\.json/), r.stdout);
+
+  const ignored = epicEnv({ env: { JIRA_BASE_URL: 'https://api.atlassian.com/ex/jira/abc', JIRA_SITE: 'fake.atlassian.net' } });
+  devPanelHits(ignored);
+  const r2 = await doctor(ignored);
+  assert.equal(r2.code, 0, r2.stdout);
+  assert.ok(lineFor(r2.lines, /^warn JIRA_BASE_URL is set but ignored: it is used only when JIRA_SITE, JIRA_EMAIL and JIRA_API_TOKEN are all set/), r2.stdout);
 });
 
 test('doctor never prints credentials', async () => {
-  const env = boardEnv();
+  const env = epicEnv();
   delete env.deps.transport;
-  env.deps.env = { ...env.deps.env, JIRA_SITE: 'x.atlassian.net', JIRA_EMAIL: 'me@example.com', JIRA_API_TOKEN: 'sekrit-token' };
+  env.deps.env = { ...env.deps.env, JIRA_SITE: 'fake.atlassian.net', JIRA_EMAIL: 'me@example.com', JIRA_API_TOKEN: 'sekrit-token' };
   env.deps.fetch = async () => ({
     ok: false, status: 401, statusText: 'Unauthorized', headers: new Headers(), text: async () => '{}', json: async () => ({}),
   });
-  const code = await run(['doctor'], env.deps);
-  const { stdout, stderr } = env.io.text();
-  assert.equal(code, 1);
-  assert.match(stdout, /^ok   credentials \(env\)/m);
-  assert.doesNotMatch(stdout + stderr, /sekrit-token/);
-});
-
-test('discover --write keeps a hand-set action over a guess and unions stage names', async () => {
-  const env = boardEnv();
-  const config = configOf(env);
-  config.actions.item['request-changes'] = 'Send back';
-  config.actions.item['submit-review'] = 'Ready for review';
-  config.stages.testing = ['Testing', 'UAT'];
-  fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify(config));
-  const code = await run(['workflow', 'discover', '--write'], env.deps);
-  const { stdout } = env.io.text();
-  assert.equal(code, 0);
-  const after = configOf(env);
-  // The To Do probe cannot see review transitions, so both are guesses and must not win.
-  assert.equal(after.actions.item['request-changes'], 'Send back');
-  assert.equal(after.actions.item['submit-review'], 'Ready for review');
-  assert.deepEqual(after.stages.testing, ['Testing', 'UAT']);
-  assert.match(stdout, /skipped as guess: .*actions\.item\.request-changes/);
-  assert.match(stdout, /kept \(already set\): .*actions\.item\.start/);
-});
-
-test('discover --write fills an empty key from a verified transition and not over a guess', async () => {
-  const env = boardEnv();
-  const config = configOf(env);
-  config.actions.item.start = null;
-  config.actions.item.close = 'Old name';
-  config.stages.done = [];
-  fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify(config));
-  assert.equal(await run(['workflow', 'discover', '--write'], env.deps), 0);
-  const after = configOf(env);
-  assert.equal(after.actions.item.start, 'Start');
-  assert.equal(after.actions.item.close, 'Old name');
-  assert.deepEqual(after.stages.done, ['Done']);
+  const r = await doctor(env);
+  assert.equal(r.code, 1);
+  assert.ok(lineFor(r.lines, /^ok {3}credentials \(env\)/), r.stdout);
+  assert.ok(lineFor(r.lines, /^fail myself: /), r.stdout);
+  // The code host is still checked when Jira is not reachable.
+  assert.ok(lineFor(r.lines, /^ok {3}code host github on github\.com/), r.stdout);
+  assert.doesNotMatch(r.stdout + r.stderr, /sekrit-token/);
+  assert.doesNotMatch(r.stdout + r.stderr, /me@example\.com/);
 });
 
 test('doctor prints credential warnings once, on stdout', async () => {
-  const env = boardEnv();
+  const env = epicEnv();
   delete env.deps.transport;
   const home = tmpDir('jac-home-');
   fs.mkdirSync(path.join(home, '.config', 'jira-agent'), { recursive: true });
   const file = path.join(home, '.config', 'jira-agent', 'credentials.json');
-  fs.writeFileSync(file, JSON.stringify({ site: 'x.atlassian.net', email: 'me@example.com', token: 'sekrit-token' }));
+  fs.writeFileSync(file, JSON.stringify({ site: 'fake.atlassian.net', email: 'me@example.com', token: 'sekrit-token' }));
   fs.chmodSync(file, 0o644);
   env.deps.home = home;
   env.deps.env = { JAC_TODAY: '2026-11-23' };
   env.deps.fetch = async () => ({
     ok: false, status: 401, statusText: 'Unauthorized', headers: new Headers(), text: async () => '{}', json: async () => ({}),
   });
-  await run(['doctor'], env.deps);
-  const { stdout, stderr } = env.io.text();
-  assert.equal(stdout.match(/readable by other users/g).length, 1);
-  assert.doesNotMatch(stderr, /readable by other users/);
+  const r = await doctor(env);
+  assert.equal(r.stdout.match(/readable by other users/g).length, 1);
+  assert.doesNotMatch(r.stderr, /readable by other users/);
+  assert.doesNotMatch(r.stdout + r.stderr, /sekrit-token/);
+});
+
+test('doctor checks the sprint field is readable in sprint mode and says when it cannot tell', async () => {
+  const env = epicEnv({
+    mutate: (seed, config) => {
+      config.dating = { mode: 'sprint' };
+      for (const issue of seed.issues) delete issue.sprints;
+    },
+  });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(lineFor(r.lines, /^warn sprint field: could not verify: no item under the configured Epics is in a sprint/), r.stdout);
+});
+
+test('doctor fails without a config file and with a minVersion above this version', async () => {
+  const env = epicEnv();
+  fs.rmSync(configFile(env));
+  const r = await doctor(env);
+  assert.equal(r.code, 1);
+  assert.ok(lineFor(r.lines, /^fail config: /));
+
+  const newer = epicEnv({ mutate: (seed, config) => { config.tool = { minVersion: '99.0.0' }; } });
+  devPanelHits(newer);
+  const r2 = await doctor(newer);
+  assert.equal(r2.code, 1);
+  assert.ok(lineFor(r2.lines, /^fail tool\.minVersion 99\.0\.0 is newer than this jac \(\d+\.\d+\.\d+\)/), r2.stdout);
 });

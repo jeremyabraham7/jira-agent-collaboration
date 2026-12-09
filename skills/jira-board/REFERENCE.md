@@ -25,8 +25,9 @@ initiative comes from the git branch, or `--initiative <name>`.
 ## Setup commands
 
 ### init
-`jac init --project TEAM [--force]` writes a `.jira-agent.json` skeleton in the
-repo root and checks the credentials against `/myself`. `--force` overwrites.
+`jac init --project TEAM` writes `.jira-agent.json` in the repo root: type ids,
+the code host from the git remote, `dating.mode` from the board type, and you in
+`people`. It never overwrites an existing file.
 
 ### workflow discover
 `jac workflow discover [--write]` reads the project's statuses and transitions
