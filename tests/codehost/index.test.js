@@ -7,8 +7,8 @@ const { createCodeHost, codeProjectFor, NO_CODE_HOST } = require('../../lib/code
 const { createFakeCodeHost } = require('../../lib/codehost/fake');
 const { createContext } = require('../../lib/cli/context');
 const { normalizeConfig } = require('../../lib/config');
-const { JacError } = require('../../lib/errors');
-const { boardEnv, EPIC_CONFIG } = require('../helpers');
+const { JacError, ConfigError } = require('../../lib/errors');
+const { epicEnv, EPIC_CONFIG } = require('../helpers');
 
 const cfg = (codeHost) => normalizeConfig({ project: { key: 'TEAM' }, codeHost });
 const exec = async () => { throw new Error('exec is not expected here'); };
@@ -74,9 +74,11 @@ test('codeProjectFor: the remote when listed or the list is empty, else defaultP
   assert.equal(codeProjectFor({ projects: [], defaultProject: null }, null), null);
 });
 
-// A board env whose .jira-agent.json is EPIC_CONFIG with `codeHost` overlaid.
+// An epic env whose .jira-agent.json is EPIC_CONFIG with `codeHost` overlaid
+// and no deps.codeHost, so createContext builds one.
 function epicEnvWith(codeHost, opts) {
-  const env = boardEnv(opts);
+  const env = epicEnv(opts);
+  delete env.deps.codeHost;
   fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify({ ...EPIC_CONFIG, codeHost }));
   return env;
 }
@@ -106,19 +108,21 @@ test('createContext builds ctx.codeHost from the origin remote read through git'
   assert.equal(ctx.branch, 'feat/launch-checkout');
 });
 
-test('an old config still loads: ctx.gh and ctx.snapshot stay, and the code host is unavailable', async () => {
-  const env = boardEnv({ branch: 'feat/launch-checkout' });
+test('an old config is refused, and with no provider the code host is unavailable', async () => {
+  const env = epicEnvWith({ provider: null, projects: [], defaultProject: null }, { branch: 'feat/launch-checkout', remote: null });
   const ctx = await createContext(env.deps);
-  assert.equal(typeof ctx.gh.available, 'function');
-  assert.equal(typeof ctx.snapshot, 'function');
+  assert.equal('gh' in ctx, false);
+  assert.equal('snapshot' in ctx, false);
   assert.equal(ctx.codeHost.provider, null);
   assert.equal(await ctx.codeHost.available(), false);
   assert.equal(ctx.codeHost.unavailableReason, NO_CODE_HOST);
   assert.equal(await ctx.codeProject(), null);
+  fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify({ ...EPIC_CONFIG, github: { repos: ['example/app'] } }));
+  await assert.rejects(createContext(env.deps), (e) => e instanceof ConfigError && e.message.endsWith('github is from an older jac; run "jac init" and "jac workflow discover --write"'));
 });
 
 test('deps.codeHost replaces the built code host', async () => {
-  const env = boardEnv();
+  const env = epicEnv();
   const fake = createFakeCodeHost({ provider: 'gitlab', project: 'group/sub/app' });
   const ctx = await createContext({ ...env.deps, codeHost: fake });
   assert.equal(ctx.codeHost, fake);
