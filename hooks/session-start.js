@@ -7,9 +7,11 @@
 // line is left out.
 //
 // It skips next's detail reads (compute(..., { detail: false })) to stay inside
-// its time bound: it needs counts and names only. The cost: on GitLab, summary
-// reviewers are always "requested", so the "waiting on you" count may include a
-// merge request the caller has already approved (`jac next` reads them in detail).
+// its time bound: it needs counts and names only. The cost: on GitLab the list
+// read carries no reviewer states, and a review request whose states were not
+// read never counts (lib/model/standing.js requestedReviewers), so the
+// "waiting on you" count leaves GitLab review requests out (`jac next` reads
+// them in detail).
 
 const { findConfigPath } = require('../lib/config');
 const { createContext } = require('../lib/cli/context');

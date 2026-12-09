@@ -375,6 +375,31 @@ test('a ref differing only in the case of its project adds no second wait', asyn
   assert.deepEqual(await waitsOf(env, 'TEAM-10'), []);
 });
 
+test('the stored wait keeps the project case the host reports; only the globalId and matching ignore case', async () => {
+  // Available: the URL is the one the host returned.
+  const host = fakeHost([PR57]);
+  const inner = host.get;
+  host.get = async (...a) => ({ ...(await inner(...a)), project: 'Example/App', url: 'https://github.com/Example/App/pull/57' });
+  const env = epicEnv({ codeHost: host });
+  assert.equal((await env.jac(['block', 'TEAM-10', '--on', '#57', '--reason', 'needs the API change'])).code, 0);
+  const [link] = remoteLinksOf(env, 'TEAM-10');
+  assert.equal(link.object.url, 'https://github.com/Example/App/pull/57');
+  assert.equal(link.globalId, 'jac-wait:https://github.com/example/app/pull/57');
+  // Unavailable: the URL and title keep the project as the ref spelled it.
+  const down = epicEnv({ codeHost: fakeHost([PR57], { unavailable: 'gh is not installed' }) });
+  assert.equal((await down.jac(['block', 'TEAM-10', '--on', 'Example/App#57', '--reason', 'needs the API change'])).code, 0);
+  const [wait] = remoteLinksOf(down, 'TEAM-10');
+  assert.equal(wait.object.url, 'https://github.com/Example/App/pull/57');
+  assert.equal(wait.object.title, 'Example/App#57');
+  assert.equal(wait.globalId, 'jac-wait:https://github.com/example/app/pull/57');
+  // Matching ignores case: a lower-cased ref adds nothing and unblock finds it.
+  const seen = writes(down).length;
+  assert.equal((await down.jac(['block', 'TEAM-10', '--on', 'example/app#57', '--reason', 'needs the API change'])).code, 0);
+  assert.equal(writes(down).length, seen);
+  assert.equal((await down.jac(['unblock', 'TEAM-10', '--from', 'example/app#57'])).code, 0);
+  assert.deepEqual(await waitsOf(down, 'TEAM-10'), []);
+});
+
 test('unblock removes the wait and clears the flag only when nothing else blocks', async () => {
   const env = githubEnv();
   assert.equal((await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', 'needs the API change'])).code, 0);

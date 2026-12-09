@@ -69,7 +69,7 @@ test('the defaults hold only the v2 keys', () => {
 });
 
 test('a config with an old key is rejected with the re-init instruction', () => {
-  assert.throws(() => normalizeConfig({ hierarchy: { initiative: 'Epic' } }), /hierarchy is from an older jac; run "jac init"/);
+  assert.throws(() => normalizeConfig({ hierarchy: { initiative: 'Epic' } }), /hierarchy is from an older jac; move the old .jira-agent.json away, then run "jac init"/);
   assert.throws(() => normalizeConfig({ github: { repos: [] } }), /github is from an older jac/);
   const cases = [
     [{ issueTypeIds: { Epic: '10001' } }, 'issueTypeIds'],
@@ -83,7 +83,7 @@ test('a config with an old key is rejected with the re-init instruction', () => 
   ];
   for (const [raw, key] of cases) {
     assert.throws(() => normalizeConfig(raw), (e) => e instanceof ConfigError
-      && e.message === `${key} is from an older jac; run "jac init" and "jac workflow discover --write"`, key);
+      && e.message === `${key} is from an older jac; move the old .jira-agent.json away, then run "jac init" and "jac workflow discover --write"`, key);
   }
   // A null value is still the old key.
   assert.throws(() => normalizeConfig({ github: null }), /github is from an older jac/);
@@ -94,7 +94,7 @@ test('loadConfig names the file when it rejects an old key', () => {
   const file = path.join(root, '.jira-agent.json');
   fs.writeFileSync(file, JSON.stringify({ ...RAW, stages: { done: ['Done'] } }));
   assert.throws(() => loadConfig({ cwd: root }), (e) => e instanceof ConfigError
-    && e.message === `${file}: stages is from an older jac; run "jac init" and "jac workflow discover --write"`);
+    && e.message === `${file}: stages is from an older jac; move the old .jira-agent.json away, then run "jac init" and "jac workflow discover --write"`);
 });
 
 test('a person with the old github key is told to rename it to login', () => {

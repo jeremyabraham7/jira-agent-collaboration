@@ -198,6 +198,17 @@ test('--days must be a whole number of working days', async () => {
   assert.deepEqual((await openingJson(env, ['--days', '4'])).map((e) => e.key), ['TEAM-2']);
 });
 
+test('--days is capped at 366: a larger value is a usage error, not a hang', async () => {
+  const env = epicEnv();
+  for (const days of ['367', '99999999999']) {
+    const r = await env.jac(['opening', '--days', days]);
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, new RegExp(`--days must be at most 366 working days \\(got ${days}\\)`));
+    assert.equal(env.calls.length, 0, 'nothing read');
+  }
+  assert.equal((await env.jac(['opening', '--days', '366'])).code, 0);
+});
+
 test('the text view heads with the window', async () => {
   const env = epicEnv();
   const { stdout } = await env.jac(['opening']);

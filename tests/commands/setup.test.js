@@ -263,7 +263,7 @@ test('discover maps backlog when exactly one status is in category new, and an i
   });
   const d = await env.jac(['workflow', 'discover', '--write']);
   assert.equal(d.code, 0, d.stderr);
-  assert.match(d.stdout, /^\/\/ guessed: statuses\.10100\.stage backlog \(the only status in category new\)/m);
+  assert.match(d.stdout, /^\/\/ guessed: statuses\.10100\.stage backlog \(the only work-level status in category new\)/m);
   const statuses = readConfig(env).statuses;
   assert.deepEqual(statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
   assert.equal(statuses['10199'].stage, undefined);
@@ -290,7 +290,7 @@ test('discover maps no backlog status when several are in category new, and noth
   const d = await env.jac(['workflow', 'discover', '--write']);
   assert.equal(d.code, 0, d.stderr);
   assert.match(d.stdout, /^\/\/ unmapped \(no stage written\): To Do \(10100\), Icebox \(10105\), Parked \(10199\); sync-reviews --apply will not move items out of them; add a stage by hand to opt in/m);
-  assert.match(d.stdout, /2 statuses are in category new/);
+  assert.match(d.stdout, /2 work-level statuses are in category new/);
   const statuses = readConfig(env).statuses;
   assert.equal(statuses['10100'].stage, undefined);
   assert.equal(statuses['10105'].stage, undefined);
@@ -300,11 +300,48 @@ test('discover maps no backlog status when several are in category new, and noth
   assert.equal(env.state.issueByKey('TEAM-22').status, 'Parked');
 });
 
+test('discover prints no stage guess for a status it leaves unmapped, and the backlog rule counts work-level statuses only', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      // Two statuses only the Epic workflow uses: one named like a review, one in category new.
+      seed.statuses.push({ id: '10106', name: 'Epic Review', statusCategory: 'indeterminate' }, { id: '10107', name: 'Idea', statusCategory: 'new' });
+      seed.workflows.Epic['In Progress'].push({ id: '25', name: 'Review', to: 'Epic Review' });
+      seed.workflows.Epic.Idea = [{ id: '11', name: 'Start', to: 'In Progress' }];
+    },
+  });
+  const r = await env.jac(['workflow', 'discover']);
+  assert.equal(r.code, 0, r.stderr);
+  const p = proposalOf(r.stdout);
+  assert.deepEqual(p.statuses['10106'], { name: 'Epic Review', category: 'indeterminate' });
+  assert.doesNotMatch(r.stdout, /guessed: statuses\.10106/);
+  assert.match(r.stdout, /^\/\/ guessed: statuses\.10102\.stage in-review/m);
+  // To Do is the only work-level status in category new: it is the backlog guess.
+  assert.deepEqual(p.statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
+  assert.deepEqual(p.statuses['10107'], { name: 'Idea', category: 'new' });
+  assert.match(r.stdout, /^\/\/ guessed: statuses\.10100\.stage backlog \(the only work-level status in category new\)/m);
+  assert.doesNotMatch(r.stdout, /statuses are in category new/);
+});
+
 test('discover reads create metadata fresh, never through the cache', async () => {
   const env = epicEnv();
   assert.equal((await env.jac(['workflow', 'discover'])).code, 0);
   assert.equal((await env.jac(['doctor'])).code, 0);
   assert.deepEqual(fs.readdirSync(env.cacheDir).filter((f) => f.includes('createmeta')), []);
+});
+
+test('doctor and discover delete the create-screen cache add and link use, so all agree after a screen is fixed', async () => {
+  const { createMetaCachePath } = require('../../lib/jira/api');
+  const env = epicEnv();
+  const file = createMetaCachePath(env.config, env.cacheDir);
+  for (const argv of [['workflow', 'discover'], ['doctor']]) {
+    fs.writeFileSync(file, JSON.stringify({ 10005: { at: Date.parse('2026-11-23T11:00:00.000Z'), fields: [] } }));
+    await env.jac(argv);
+    assert.equal(fs.existsSync(file), false, argv.join(' '));
+  }
+  // add reads the screen fresh after that, and caches it again.
+  const added = await env.jac(['add', 'TEAM-1', 'work', 'Fix the totals', '--type', 'bug']);
+  assert.equal(added.code, 0, added.stderr);
+  assert.equal(fs.existsSync(file), true);
 });
 
 test('discover lists several schema candidates as guesses and --write leaves the field unset', async () => {

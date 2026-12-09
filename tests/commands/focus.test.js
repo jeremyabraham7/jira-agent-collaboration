@@ -179,6 +179,23 @@ test('focus lists change requests on the focus and waits on their requested revi
   assert.match(other.stdout, /\nPull requests\n {2}PR #13 TEAM-22 Index rebuild job — open · draft\n$/);
 });
 
+test('focus reads unread GitLab reviewer states in detail and never trusts them unread', async () => {
+  const mr = cr({ provider: 'gitlab', host: 'gitlab.com', id: 12, title: 'TEAM-11 Address autocomplete', reviewers: [{ login: 'alex-r', state: 'requested' }] });
+  const unread = fakeHost([mr], { provider: 'gitlab', reviewerStatesRead: false });
+  const env = epicEnv({ codeHost: unread, mutate: (seed) => { issue(seed, 'TEAM-18').status = 'Done'; } });
+  const r = await env.jac(['focus', 'TEAM-1']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /\n {2}TEAM-11 Work Address autocomplete — Sam Okafor · waiting: in review \(review state unknown: alex-r\)\n/);
+  const readable = fakeHost([mr], { provider: 'gitlab', reviewerStatesRead: false });
+  const gets = [];
+  const inner = readable.get;
+  readable.get = async (...args) => { gets.push(args[1]); return { ...(await inner(...args)), reviewerStatesRead: true }; };
+  const env2 = epicEnv({ codeHost: readable, mutate: (seed) => { issue(seed, 'TEAM-18').status = 'Done'; } });
+  const r2 = await env2.jac(['focus', 'TEAM-1']);
+  assert.match(r2.stdout, /\n {2}TEAM-11 Work Address autocomplete — Sam Okafor · waiting on Alex Rivera\n/);
+  assert.deepEqual(gets, [12]);
+});
+
 test('an unavailable code host prints one line and every Jira section', async () => {
   for (const [host, line] of [
     [fakeHost([], { unavailable: 'gh is not installed' }), 'pull requests unavailable: gh is not installed'],

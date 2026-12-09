@@ -80,6 +80,8 @@ function cr(overrides = {}) {
     ...emptyChangeRequest(),
     provider: 'github', host: 'github.com', project: 'example/app', state: 'open',
     author: { login: 'sam-o' }, updatedAt: '2026-11-23T09:00:00.000Z',
+    // As GitHub's list read gives them; a GitLab summary read would say false.
+    reviewerStatesRead: true,
     ...overrides,
   };
   if (!Object.hasOwn(overrides, 'url')) made.url = refTools(made.provider, made.host).urlFor(made.project, made.id);

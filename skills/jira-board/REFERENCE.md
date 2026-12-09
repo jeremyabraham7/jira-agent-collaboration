@@ -553,9 +553,9 @@ or `"baseUrl"` in the credentials file; it must be https on the site's host or
 **Coming from an older config:** a key from the sub-task model (`hierarchy`,
 `issueTypeIds`, `stages`, `actions.item`, `actions.focus`, `labels.kindPrefix`,
 `links.review`, `github`, `initiatives.<name>.epic`) is refused with
-`<key> is from an older jac; run "jac init" and "jac workflow discover --write"`.
-Move the file aside, run those two commands, and copy your `initiatives` and
-`people` back (an initiative is now `{ "epics": [...], "branches": [...] }`).
+`<key> is from an older jac; move the old .jira-agent.json away, then run "jac init" and "jac workflow discover --write"`.
+`jac init` refuses an existing file, so move it aside first, run those two
+commands, and copy your `initiatives` and `people` back (an initiative is now `{ "epics": [...], "branches": [...] }`).
 `people.<alias>.github` is refused with
 `people.<alias>.github is from an older jac; rename it to "login"`.
 

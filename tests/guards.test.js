@@ -1,21 +1,14 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { assertMayRewrite, assertTopLevelAllowed } = require('../lib/guards');
+const { assertTopLevelAllowed } = require('../lib/guards');
 const { RefusalError } = require('../lib/errors');
 const { epicConfig } = require('./helpers');
 
 const ctxOf = (flags = {}) => ({ config: epicConfig(), me: { accountId: 'acc-alex', displayName: 'Alex Rivera' }, flags });
-const person = (accountId) => ({ accountId, displayName: accountId });
 
-test('assertMayRewrite refuses another person\'s item unless --allow-others-item', () => {
-  const theirs = { key: 'TEAM-8', assignee: person('acc-sam'), reporter: person('acc-jo') };
-  assert.throws(() => assertMayRewrite(theirs, ctxOf()), (e) => e instanceof RefusalError && e.override === 'allow-others-item' && /TEAM-8/.test(e.message));
-  assert.doesNotThrow(() => assertMayRewrite(theirs, ctxOf({ 'allow-others-item': true })));
-  // mine as assignee, as reporter, or not owned by someone else on both counts: allowed
-  assert.doesNotThrow(() => assertMayRewrite({ key: 'TEAM-1', assignee: person('acc-alex'), reporter: person('acc-sam') }, ctxOf()));
-  assert.doesNotThrow(() => assertMayRewrite({ key: 'TEAM-1', assignee: person('acc-sam'), reporter: person('acc-alex') }, ctxOf()));
-  assert.doesNotThrow(() => assertMayRewrite({ key: 'TEAM-1', assignee: null, reporter: person('acc-sam') }, ctxOf()));
+test('there is no guard on other people\'s items: only the top-level guard and afterWrite', () => {
+  assert.deepEqual(Object.keys(require('../lib/guards')).sort(), ['afterWrite', 'assertTopLevelAllowed', 'isTopLevel']);
 });
 
 test('assertTopLevelAllowed refuses editing a focus or Epic unless --allow-top-level', () => {
