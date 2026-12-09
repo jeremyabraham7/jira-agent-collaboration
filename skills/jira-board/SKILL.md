@@ -109,6 +109,19 @@ command) reports open pull/merge requests against the board.
   merged pull/merge request, Epics out of step); `jac drift --fix` removes
   finished waits and orphan `jac.flag` marks.
 
+## Scope: your board, not the whole project
+
+- jac writes only to issues in scope: the configured Epics, their items and
+  steps, and (when `scope.label` is set) issues of the project carrying that
+  label, plus their sub-tasks. Anything else, including another project's
+  issues, is `refused: … (override: --allow-outside)`, dry runs too.
+- Reach for `--allow-outside` only when the person asked you to change that
+  specific issue. Never to get a command through, never in a loop.
+- `block <item> --on <other team's issue>` is fine: only the item must be in
+  scope, and jac says the link shows on their issue too.
+- Closing a blocker does not ping or unflag an outside issue; jac prints the
+  comment it would have posted. Pass it on if the person wants.
+
 ## What jac never does
 
 - Move an Epic. People or a Jira Automation rule do that; `drift` reports an

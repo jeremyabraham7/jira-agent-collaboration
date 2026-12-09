@@ -9,7 +9,17 @@ not yet checked on a live site are in the `README.md`.
 - **Global flags:** `--json` (reads), `--fresh` (skip the board cache),
   `--dry-run` (writes: print each request's method, path and body and send
   nothing; reads still run), `--allow-stale` (write with a jac older than
-  `tool.minVersion`). Any real write clears the board cache.
+  `tool.minVersion`), `--allow-outside` (write to an issue outside this
+  board's scope, below). Any real write clears the board cache.
+- **Scope:** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
+  `block`, `unblock` and `link` write only to an issue in scope: a configured
+  Epic, an item under one or a sub-task of such an item; an issue of
+  `project.key` carrying `scope.label` (when set); or a sub-task whose parent is
+  either. Anything else, including any issue of another project, is refused
+  (exit 3, override `--allow-outside`) before any write, under `--dry-run`
+  too; `release` checks every key first. `add` and `note` take their focus
+  from the board only. Use `--allow-outside` only when the person asked you to
+  change that specific issue. The `--allow-top-level` guard is separate.
 - `jac <command> --help` prints that command's usage and runs nothing (no
   config, credentials or network).
 - **Exit codes:** 0 done (including "already closed" and "nothing to do"); 1 an
@@ -20,7 +30,8 @@ not yet checked on a live site are in the `README.md`.
   refused by a rule, printed as `refused: …`: a jac older than
   `tool.minVersion` (override `--allow-stale`), `init` over an existing config
   (no override), open steps on `done` (`--force`), `block`/`unblock` on an Epic
-  (`--allow-top-level`).
+  (`--allow-top-level`), an issue outside this board's scope
+  (`--allow-outside`).
 - **Stopped partway:** a command with several writes that fails after the first
   (a network error, a screen that wants a field) prints `written: …` and a
   `to finish: …` line per step left, then exits 1. Most commands' `to finish:`
@@ -136,7 +147,10 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   scoped tokens and `JIRA_BASE_URL`).
 - **Project and types:** the project and `project.id`; each type id exists at
   the right hierarchy level; each kind resolves to a type and each kind label
-  is one word; each configured Epic exists and has the `types.focus` type.
+  is one word; what is in scope (the configured Epics, plus `scope.label` when
+  set) and whether `drift` searches for unlisted Epics (`drift.unlistedEpics`),
+  read from the config; each configured Epic exists and has the `types.focus`
+  type.
 - **Statuses and actions:** each configured status id exists (unmapped project
   statuses are listed with the stage they get from their category); each
   action's target is a project status, in the level's workflow, in the
@@ -264,7 +278,9 @@ disagree, in these groups:
 - **Epic status disagrees with its items:** an Epic in To Do with an item past
   backlog, an open Epic whose items are all closed, a closed Epic with open
   items. It names who should move it; jac never does.
-- **Epics outside every initiative** (open Epics of the project).
+- **Epics outside every initiative** (open Epics of the project), only with
+  `drift.unlistedEpics: true`; by default the project-wide search does not run
+  (in a shared project those Epics are mostly other teams').
 - **Waits on a pull/merge request that is merged or closed.**
 - **Releases past their date with open items** (unreleased versions).
 - From the code host, for open pull/merge requests: naming no item on the
@@ -334,7 +350,7 @@ chose and why.
   metadata is cached per type for 24 hours.
 
 ### done
-`jac done <key> [--note "…"] [--changes "<what>"] [--force]` closes a work item,
+`jac done <key> [--note "…"] [--changes "<what>"] [--force] [--allow-outside]` closes a work item,
 need, step or other issue in one transition carrying the resolution (when the
 screen has the field) and the note as its comment.
 
@@ -352,17 +368,23 @@ screen has the field) and the note as its comment.
 - An Epic is refused (jac never moves one); a decision goes to `decide`.
 - Prints comments by others since your last read first. Closing an issue that
   was the last open blocker of others pings each (`Unblocked: …`) and clears
-  jac's flag on them. Closing an Epic's last open item says the Epic may be
-  ready to move.
+  jac's flag on them. A blocked issue outside scope gets neither: one line,
+  `not pinged: <key> is outside this board's scope; the comment jac would have
+  posted: <text>`, gives the text to post yourself (`--allow-outside` pings it
+  as before). Closing an Epic's last open item says the Epic may be ready to
+  move.
 
 ### decide
-`jac decide <key> --by <person> --answer "…" [--wont-do]` is for decisions
+`jac decide <key> --by <person> --answer "…" [--wont-do] [--allow-outside]` is for decisions
 only. It closes the decision with `resolutions.done` (`resolutions.wontDo` with
 `--wont-do`) and the comment `Decided by <name>: <answer>` in one transition.
 An already closed decision prints "already decided". Decisions are human:
-`--by` names the person who decided.
+`--by` names the person who decided. The Unblocked ping follows `done`'s scope
+rule.
 
 ### assign / comment / attach / note
+Each takes `--allow-outside` except `note` (its focus comes from the board).
+
 - `jac assign <key> --to <person|me|none>`.
 - `jac comment <key> --text "…"` posts your text (markdown; `@alias` mentions
   the person).
@@ -376,14 +398,15 @@ An already closed decision prints "already decided". Decisions are human:
   new comment and warns.
 
 ### release
-`jac release <name> <key...>` sets each work item's fix versions to the one
-existing version `<name>`. It replaces the item's fix versions and prints the
-previous ones (`TEAM-14 release 2.4 (was 2.3)`); an item already in exactly that
-release is skipped. Epics and steps are refused, and every key and the version
-are checked before the first write.
+`jac release <name> <key...> [--allow-outside]` adds the existing version
+`<name>` to each work item's fix versions (Jira's `update` add operation); the
+versions it already has stay, and are printed (`TEAM-14 release 2.4 (also in
+2.3)`). An item already in that release is skipped, a success. Epics and steps
+are refused, and every key (kind and scope: one refusal names every outside
+key) and the version are checked before the first write.
 
 ### link
-`jac link <item> [<ref>] [--hand-to <person> [--for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <code-host project>]`
+`jac link <item> [<ref>] [--hand-to <person> [--for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <code-host project>] [--allow-outside]`
 
 Attaches a pull/merge request to a work item and sets up its hand-off. The ref
 defaults to the current branch's one open pull/merge request (`--project`
@@ -476,7 +499,7 @@ nothing is synced (exit 1); when one project of several fails, the rest sync and
 one line names it.
 
 ### block / unblock
-`jac block <key> --on <ref>[,<ref>...] [--reason "<text>"] [--allow-top-level]`:
+`jac block <key> --on <ref>[,<ref>...] [--reason "<text>"] [--allow-top-level] [--allow-outside]`:
 
 - An issue key of the project becomes a Blocks link (by link type id, the
   blocker outward). Jira is read back and a link stored reversed is repaired,
@@ -496,8 +519,12 @@ one line names it.
   the flag is not treated as jac's.
 - Re-running writes nothing new and finishes a block that stopped partway.
 - An Epic is refused (exit 3) unless `--allow-top-level`.
+- The item must be in scope (`--allow-outside` otherwise). A blocker may be
+  outside scope (another team's issue blocking yours is the usual case; it
+  must still be an issue of `project.key`): `block` then says the Blocks link
+  will also appear on that issue.
 
-`jac unblock <key> --from <ref> [--allow-top-level]` removes that Blocks link or wait. Flagged and
+`jac unblock <key> --from <ref> [--allow-top-level] [--allow-outside]` removes that Blocks link or wait. Flagged and
 the property are cleared, with no comment, only when the flag is jac's and no
 open blocker and no wait remains. `done` and `decide` clear a blocked item's
 flag by the same rule.
@@ -558,7 +585,8 @@ ids; names are for display only.
 | `actions.work`, `actions.step` | target status ids for `start`, `submit-review`, `submit-verify` (work), `request-changes` (work), `close` |
 | `resolutions.done`, `resolutions.wontDo` | resolution ids sent when a close screen has the field |
 | `people` | `"<alias>": { accountId, name, login }`; `login` is the code-host login: letters, digits, `_`, `.` and `-`, not starting with `-` or `.` (anything else is a config error) |
-| `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`) |
+| `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`); rename them to a team prefix (`team-a-need`) in a shared project |
+| `scope.label` | a label (one word, unlike every kind label) or `null` (default). An issue of `project.key` carrying it is in scope, and jac adds it to every issue it creates. Never removed or edited on an existing issue |
 | `links.blocks` | `{ id, name }` of the Blocks link type |
 | `links.swapDirection` | `true` when `block` warns that link direction is reversed on your site; skips the read-back on each link |
 | `fields.startDate`, `fields.flagged`, `fields.sprint`, `fields.reviewer` | custom field ids (`customfield_10015`) or `null` |
@@ -568,7 +596,8 @@ ids; names are for display only.
 | `codeHost.projects`, `codeHost.defaultProject` | the projects jac reads, and the one a bare `#41` means. Each is a plain project path: GitHub exactly `owner/repo`, GitLab two or more segments (nested groups); segments are letters, digits, `_`, `.` and `-`, not starting with `-`, never `.` or `..`. A scheme, a host form or a `:` is a config error naming the key (checked at load, and against the provider's shape once it is known from the remote); `link --project` follows the same rule |
 | `codeHost.devPanel` | `true` when Jira's development panel shows your pull/merge requests; `false` writes a remote link instead |
 | `codeHost.major` | `{ lines: 400, files: 20, sensitivePaths: [] }`: when `drift` calls a change major |
-| `createDefaults` | `"<type id>": { "<field id>": <value> }` for required fields jac does not set |
+| `createDefaults` | `"<type id>": { "<field id>": <value> }` for required fields jac does not set (not `labels`: jac sets them from the kind, `--later` and `scope.label`) |
+| `drift.unlistedEpics` | `true` to have `drift` search the project for open Epics no initiative lists (default `false`) |
 | `tool.minVersion` | the oldest jac allowed to write here (dotted numbers), or `null` |
 | `holidays` | `YYYY-MM-DD` dates skipped as working days |
 | `decideByWeekdays` | weekdays for decision due dates, 0 = Sunday (`[2, 4]`) |
