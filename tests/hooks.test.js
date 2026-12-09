@@ -330,3 +330,33 @@ test('both hooks stay silent, and send nothing, when codeHost.host names a host 
   assert.equal(await stop(e.deps), null);
   assert.deepEqual(e.calls, []);
 });
+
+test('the hook bound wins over the Jira request timeout', async () => {
+  const { createRestTransport } = require('../lib/transport/rest');
+  const e = epicEnv();
+  const seen = [];
+  const stalledFetch = (url, init) => new Promise((resolve, reject) => { seen.push(url); init.signal.addEventListener('abort', () => reject(init.signal.reason)); });
+  const transport = createRestTransport({ site: 'x.atlassian.net', email: 'me@x.io', token: 't', fetch: stalledFetch });
+  const started = Date.now();
+  assert.equal(await sessionStart({ ...e.deps, transport }, { timeoutMs: 50 }), null);
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(seen.length, 1);
+});
+
+test('when the reminded marker cannot be written, the checked marker stays, so the reminder does not repeat every turn', async () => {
+  const e = hookEnv({ crs: [onBranch({ id: 57, title: 'Checkout form' })] });
+  const realWrite = fs.writeFileSync;
+  fs.writeFileSync = (file, ...rest) => {
+    if (/jac-stop-[0-9a-f]+-2026-11-23$/.test(String(file))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return realWrite(file, ...rest);
+  };
+  try {
+    assert.match(await stop(e.deps), /PR #57/);
+    assert.ok(fs.readdirSync(e.cacheDir).some((f) => /^jac-stop-ok-[0-9a-f]+$/.test(f)), 'the checked marker is kept');
+    const after = [e.calls.length, e.hostCalls.length];
+    assert.equal(await stop(e.deps), null);
+    assert.deepEqual([e.calls.length, e.hostCalls.length], after, 'no work while the checked marker is fresh');
+  } finally {
+    fs.writeFileSync = realWrite;
+  }
+});

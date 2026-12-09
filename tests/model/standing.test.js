@@ -42,6 +42,23 @@ test('in review with no step waits on the requested reviewers of its change requ
   assert.deepEqual(s.waitingOn, [{ accountId: 'acc-alex', displayName: 'Alex Rivera' }]);
 });
 
+test('reviewers whose state was not read are never waited on: the reason says the state is unknown', () => {
+  const item = variant('TEAM-11', { steps: [] });
+  const unread = cr({
+    provider: 'gitlab', host: 'gitlab.com', id: 12, title: 'TEAM-11 checkout copy', reviewerStatesRead: false,
+    reviewers: [{ login: 'alex-r', state: 'requested' }, { login: 'jo-l', state: 'requested' }],
+  });
+  const s = standing(item, { ...env, changeRequests: [unread] });
+  assert.deepEqual(s, { state: 'waiting', waitingOn: [], reason: 'in review (review state unknown: alex-r, jo-l)' });
+  // A read change request beside it still names its requested reviewers.
+  const read = cr({ id: 13, title: 'TEAM-11 more', reviewers: [{ login: 'sam-o', state: 'requested' }] });
+  assert.deepEqual(standing(item, { ...env, changeRequests: [unread, read] }).waitingOn, [{ accountId: 'acc-sam', displayName: 'Sam Okafor' }]);
+  // An unread change request with no reviewers says nothing.
+  assert.equal(standing(item, { ...env, changeRequests: [{ ...unread, reviewers: [] }] }).reason, 'in review');
+  // A Verify step or the reviewer field decides before any change request.
+  assert.equal(standing(board.byKey['TEAM-11'], { ...env, changeRequests: [unread] }).reason, 'in review');
+});
+
 test('waiting sources: closed steps, the reviewer field, unknown logins, other change requests, none', () => {
   const closedStep = { ...board.byKey['TEAM-18'], open: false };
   const changeRequests = [

@@ -195,3 +195,41 @@ test('a base URL that is not https, not the site and not the gateway is refused 
   }
   assert.equal(fetched, 0);
 });
+
+// A fetch that never answers until its signal aborts (a stalled connection).
+// A real stalled socket keeps the process alive; this fake does not, and the
+// timeout's own timer is unref'd, so the test holds the loop open itself.
+const stalled = (seen) => (url, init) => new Promise((resolve, reject) => {
+  seen.push(init.signal);
+  const hold = setInterval(() => {}, 1000);
+  init.signal.addEventListener('abort', () => { clearInterval(hold); reject(init.signal.reason); });
+});
+
+test('a request that gets no answer in time is a JiraError naming the timeout, sent once', async () => {
+  const seen = [];
+  const transport = createRestTransport({ site: 'x.atlassian.net', email: 'me@x.io', token: TOKEN, fetch: stalled(seen), timeoutMs: 30 });
+  const started = Date.now();
+  await assert.rejects(transport.request('GET', '/myself'), (err) => {
+    assert.ok(err instanceof JiraError, err.message);
+    assert.equal(err.status, null);
+    assert.equal(err.message, 'Jira did not answer GET /myself within 0.03 s; nothing more was sent');
+    assert.ok(!err.message.includes(TOKEN));
+    return true;
+  });
+  assert.equal(seen.length, 1, 'no retry');
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('the timeout also bounds reading the body, and defaults to 60 s', async () => {
+  const { DEFAULT_TIMEOUT_MS } = require('../../lib/transport/rest');
+  assert.equal(DEFAULT_TIMEOUT_MS, 60000);
+  const fetch = async (url, init) => ({
+    ok: true, status: 200, headers: new Headers(),
+    text: () => new Promise((resolve, reject) => {
+      const hold = setInterval(() => {}, 1000);
+      init.signal.addEventListener('abort', () => { clearInterval(hold); reject(init.signal.reason); });
+    }),
+  });
+  const transport = createRestTransport({ site: 'x.atlassian.net', email: 'me@x.io', token: TOKEN, fetch, timeoutMs: 30 });
+  await assert.rejects(transport.request('POST', '/search/jql', { body: {} }), (err) => err instanceof JiraError && /did not answer POST \/search\/jql within 0\.03 s/.test(err.message));
+});

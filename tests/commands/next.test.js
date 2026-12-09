@@ -183,6 +183,38 @@ test('GitLab: a reviewer who approved (seen in detail) is not waited on', async 
   assert.ok(section(stdout, 'Waiting on others').includes('TEAM-12 Work Tax rounding — Sam Okafor · waiting: in review · release 1.4'), stdout);
 });
 
+test('GitLab: reviewer states never read are not "waiting on you" and not waited on', async () => {
+  // The fake serves every change request unread, in detail too (the /reviewers read failed).
+  const mr = (id, key, login) => cr({ provider: 'gitlab', host: 'gitlab.com', id, title: `${key} change`, author: { login: 'jo-l' }, reviewers: [{ login, state: 'requested' }] });
+  const codeHost = fakeHost([mr(12, 'TEAM-12', 'alex-r')], { provider: 'gitlab', reviewerStatesRead: false });
+  const env = epicEnv({ codeHost, mutate: (seed) => { issue(seed, 'TEAM-12').status = 'In Review'; } });
+  const alex = await nextJson(env, ['--for', 'alex']);
+  assert.deepEqual(alex.waitingOnYou.map((e) => e.key || e.name), ['TEAM-20', 'TEAM-14']);
+  const sam = await nextJson(env, ['--for', 'sam']);
+  const team12 = sam.waitingOnOthers.find((i) => i.key === 'TEAM-12');
+  assert.deepEqual([team12.waitingOn, team12.standing.reason], [[], 'in review (review state unknown: alex-r)']);
+  // Read in detail with states, the same request is waiting on alex again.
+  const readable = fakeHost([mr(12, 'TEAM-12', 'alex-r')], { provider: 'gitlab', reviewerStatesRead: false });
+  const inner = readable.get;
+  readable.get = async (...args) => ({ ...(await inner(...args)), reviewerStatesRead: true });
+  const env2 = epicEnv({ codeHost: readable, mutate: (seed) => { issue(seed, 'TEAM-12').status = 'In Review'; } });
+  assert.deepEqual((await nextJson(env2, ['--for', 'alex'])).waitingOnYou.map((e) => e.key || e.name), ['TEAM-20', 'TEAM-14', 'MR !12']);
+  const sam2 = await nextJson(env2, ['--for', 'sam']);
+  assert.deepEqual(sam2.waitingOnOthers.find((i) => i.key === 'TEAM-12').waitingOn, [{ accountId: 'acc-alex', displayName: 'Alex Rivera' }]);
+});
+
+test('step mode: an open Verify step decides who an item in review waits on, not the reviewer field', async () => {
+  // TEAM-11 is in review with Jo's open Verify step TEAM-18; alex is in its reviewer field.
+  const env = epicEnv({ mutate: (seed, config) => { config.fields.reviewer = 'customfield_10030'; } });
+  env.state.issueByKey('TEAM-11').custom.customfield_10030 = { accountId: 'acc-alex' };
+  const alex = await nextJson(env, ['--for', 'alex']);
+  assert.ok(!keys(alex.waitingOnYou).includes('TEAM-11'), JSON.stringify(alex.waitingOnYou));
+  const jo = await nextJson(env, ['--for', 'jo']);
+  assert.ok(keys(jo.waitingOnYou).includes('TEAM-18'));
+  const sam = await nextJson(env, ['--for', 'sam']);
+  assert.deepEqual(sam.waitingOnOthers.find((i) => i.key === 'TEAM-11').waitingOn, [{ accountId: 'acc-jo', displayName: 'Jo Lindqvist' }]);
+});
+
 test('with nothing in Jira and an unreadable code host, next says review requests could not be checked', async () => {
   const env = epicEnv({
     codeHost: fakeHost([], { unavailable: 'gh is not installed' }),

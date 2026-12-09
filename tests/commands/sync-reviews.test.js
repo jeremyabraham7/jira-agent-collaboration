@@ -343,6 +343,47 @@ test('a verifier\'s hand-back is not undone (step mode): the item left In Review
   assert.match(r.stdout, /^PR #44: TEAM-11 was handed back earlier \(it left In Review\): left for its owner;/m);
 });
 
+// The hand-back rule (final review A5): a move FROM an in-review or verifying
+// status TO one that is not in-review, verifying or done. The to-side reads
+// the configured stage, else the status category (new or indeterminate counts,
+// done does not); a status the config does not know counts.
+const reviewOn = (key) => fakeHost([cr({ id: 42, title: `${key} styles`, reviewers: requested('jo-l') })]);
+const historyEnv = (changelog, mutateConfig = () => {}) => epicEnv({
+  codeHost: reviewOn('TEAM-10'),
+  mutate: (seed, config) => {
+    issue(seed, 'TEAM-10').changelog = changelog.map(([from, to], i) => ({ from, to, created: `2026-11-1${i}T10:00:00.000Z` }));
+    mutateConfig(config);
+  },
+});
+
+test('a reopened item (In Review -> Done -> In Progress) was not handed back: it is placed again', async () => {
+  const env = historyEnv([['In Progress', 'In Review'], ['In Review', 'Done'], ['Done', 'In Progress']]);
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /handed back/);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Review');
+  // The same with Done mapped by category only.
+  const byCategory = historyEnv([['In Review', 'Done'], ['Done', 'In Progress']], (config) => { delete config.statuses['10103'].stage; });
+  assert.equal((await byCategory.jac(['sync-reviews', '--apply'])).code, 0);
+  assert.equal(statusOf(byCategory, 'TEAM-10'), 'In Review');
+});
+
+test('a move from review to a status with no stage counts as handed back by its category, or when the config does not know it', async () => {
+  // Parked (10199, indeterminate) with no stage in config.
+  const noStage = historyEnv([['In Review', 'Parked'], ['Parked', 'In Progress']], (config) => { config.statuses['10199'] = { name: 'Parked', category: 'indeterminate' }; });
+  const r = await noStage.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /TEAM-10 was handed back earlier \(it left In Review\)/);
+  assert.equal(statusOf(noStage, 'TEAM-10'), 'In Progress');
+  // Parked not in config at all: conservative, counts.
+  const unknown = historyEnv([['In Review', 'Parked'], ['Parked', 'In Progress']]);
+  assert.match((await unknown.jac(['sync-reviews', '--apply'])).stdout, /TEAM-10 was handed back earlier/);
+  // Moving between review stages is not a hand-back.
+  const between = historyEnv([['In Progress', 'In Review'], ['In Review', 'Verifying'], ['Verifying', 'Done'], ['Done', 'In Progress']]);
+  assert.equal((await between.jac(['sync-reviews', '--apply'])).code, 0);
+  assert.equal(statusOf(between, 'TEAM-10'), 'In Review');
+});
+
 test('an item never handed off is still moved; its history is read once', async () => {
   const env = epicEnv({
     codeHost: fakeHost([pr41(), cr({ id: 42, title: 'TEAM-10 styles', reviewers: requested('jo-l') })]),

@@ -155,7 +155,7 @@ test('an old config is refused, and with no provider the code host is unavailabl
   assert.equal(ctx.codeHost.unavailableReason, NO_CODE_HOST);
   assert.equal(await ctx.codeProject(), null);
   fs.writeFileSync(path.join(env.cwd, '.jira-agent.json'), JSON.stringify({ ...EPIC_CONFIG, github: { repos: ['example/app'] } }));
-  await assert.rejects(createContext(env.deps), (e) => e instanceof ConfigError && e.message.endsWith('github is from an older jac; run "jac init" and "jac workflow discover --write"'));
+  await assert.rejects(createContext(env.deps), (e) => e instanceof ConfigError && e.message.endsWith('github is from an older jac; move the old .jira-agent.json away, then run "jac init" and "jac workflow discover --write"'));
 });
 
 test('deps.codeHost replaces the built code host', async () => {

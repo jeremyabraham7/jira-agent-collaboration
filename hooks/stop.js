@@ -115,9 +115,11 @@ async function compute(deps) {
   const lines = [...branchLines(ctx, board, crs, home), ...await verifyLines(ctx, board, home)];
   if (!lines.length) return null;
   // A reminder: quiet for the rest of the day, and not held back tomorrow by
-  // the checked marker written above.
-  try { fs.writeFileSync(remindedFile, today); } catch { /* costs only a repeat reminder */ }
-  try { fs.unlinkSync(checkedFile); } catch { /* none to remove */ }
+  // the checked marker written above. The checked marker goes only once the
+  // reminded one is written; otherwise it is what keeps the next turns quiet.
+  let reminded = false;
+  try { fs.writeFileSync(remindedFile, today); reminded = true; } catch { /* the checked marker stays */ }
+  if (reminded) { try { fs.unlinkSync(checkedFile); } catch { /* none to remove */ } }
   return lines.join('\n');
 }
 

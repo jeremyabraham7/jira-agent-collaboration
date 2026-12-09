@@ -491,10 +491,19 @@ test('with the code host unavailable link still records the link under the short
     assert.equal(link.object.url, URL41);
     assert.equal(link.object.title, 'example/app#41');
     assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('pull requests unavailable: ')).length, 1);
-    assert.match(r.stdout, /skipped the title, branch and draft checks/);
+    assert.match(r.stdout, /skipped the title, branch and draft checks: PR #41 could not be read and was not confirmed/);
     assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41 (https://github.com/example/app/pull/41): example/app#41 (${URL41}) (${URL41})`]);
     assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
   }
+});
+
+test('with devPanel true and the code host unavailable, link says the change request was not confirmed', async () => {
+  const env = epicEnv({ codeHost: fakeHost([PR41], { unavailable: 'gh is not installed' }), mutate: (seed, config) => { config.codeHost.devPanel = true; } });
+  const r = await env.jac(['link', 'TEAM-10', '41']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.doesNotMatch(r.stdout, /shows in TEAM-10's development panel through the key/);
+  assert.match(r.stdout, /^PR #41 was not confirmed \(the code host could not be read\): it shows in TEAM-10's development panel only if its title has TEAM-10; check its title on the code host$/m);
 });
 
 test('with no code host configured link is refused before any write', async () => {
