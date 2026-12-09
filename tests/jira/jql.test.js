@@ -14,8 +14,7 @@ const SAMPLES = {
   byKeys: [['TEAM-1', 'TEAM-3']],
   focusesOutside: ['TEAM', ['TEAM-1'], ['Task', 'Bug']],
   withLinkType: ['TEAM', 'Blocks'],
-  openOfType: ['TEAM', 'Task', 'To Do'],
-  inProject: ['TEAM'],
+  openOfTypes: ['TEAM', ['10002', '10003']],
   itemsUnder: [['TEAM-1'], ['10002', '10003']],
   stepsUnder: [['TEAM-10', 'TEAM-11']],
   withLabel: ['TEAM', 'jac-need'],
@@ -65,6 +64,8 @@ test('type-id builders emit unquoted numbers and reject anything else', () => {
   assert.throws(() => jql.itemsUnder(['TEAM-1'], ['10002 OR 1=1']), /type id/);
   assert.throws(() => jql.epicsOutside('TEAM', '10001) OR (1=1', ['TEAM-1']), /type id/);
   assert.throws(() => jql.itemsUnder(['TEAM-1'], []), /type id/);
+  assert.equal(jql.openOfTypes('TEAM', ['10004']), 'project = "TEAM" AND type in (10004) AND statusCategory != "Done"');
+  assert.throws(() => jql.openOfTypes('TEAM', ['Sub-task']), /type id/);
 });
 
 test('type-id builders run against the epic board in the fake', async () => {
@@ -73,5 +74,6 @@ test('type-id builders run against the epic board in the fake', async () => {
   assert.ok((await keys(jql.itemsUnder(['TEAM-1'], ['10002']))).includes('TEAM-10'));
   assert.equal((await keys(jql.itemsUnder(['TEAM-1'], ['10002']))).includes('TEAM-12'), false, 'TEAM-12 is a Task');
   assert.deepEqual(await keys(jql.withLabel('TEAM', 'jac-need')), ['TEAM-13']);
+  assert.deepEqual(await keys(jql.openOfTypes('TEAM', ['10004'])), ['TEAM-18', 'TEAM-19']);
   assert.equal((await keys(jql.epicsOutside('TEAM', '10001', ['TEAM-1', 'TEAM-2']))).join(), 'TEAM-3');
 });

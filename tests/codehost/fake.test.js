@@ -125,3 +125,14 @@ test('reviewerStatesRead is true by default and false when the fake is built wit
   const unread = createFakeCodeHost({ changeRequests: [cr({ id: 1 })], reviewerStatesRead: false });
   assert.equal((await unread.get('example/app', 1, { detail: true })).reviewerStatesRead, false);
 });
+
+test('a GitLab fake answers the project-settings reads it was seeded with, and rejects the rest', async () => {
+  const seeded = createFakeCodeHost({ provider: 'gitlab', jiraIntegration: { active: true }, approvalsRequired: 0 });
+  assert.deepEqual(await seeded.jiraIntegration('group/sub/app'), { active: true });
+  assert.equal(await seeded.approvalsRequired('group/sub/app'), 0);
+  const unseeded = createFakeCodeHost({ provider: 'gitlab' });
+  await assert.rejects(unseeded.jiraIntegration('group/sub/app'), /the Jira integration of group\/sub\/app could not be read/);
+  await assert.rejects(unseeded.approvalsRequired('group/sub/app'), /the approval settings of group\/sub\/app could not be read/);
+  // GitHub has no such settings.
+  assert.equal(createFakeCodeHost({ provider: 'github' }).jiraIntegration, undefined);
+});

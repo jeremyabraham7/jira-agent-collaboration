@@ -384,3 +384,24 @@ test('reviewerStatesRead: true only when a detail read got /reviewers', async ()
   assert.equal(cr.reviewerStatesRead, false);
   assert.ok(cr.reviewers.every((r) => r.state === 'requested'));
 });
+
+test('jiraIntegration and approvalsRequired read the project settings through glab api', async () => {
+  const seen = [];
+  const routes = {
+    [`projects/${ENC}/integrations/jira`]: JSON.stringify({ active: true, commit_events: true, jira_issue_transition_automatic: false }),
+    [`projects/${ENC}/approvals`]: JSON.stringify({ approvals_before_merge: 2 }),
+  };
+  const host = createGitlabHost({ exec: routed(routes, seen), host: HOST, projectKey: 'TEAM' });
+  assert.deepEqual(await host.jiraIntegration('group/sub/app'), { active: true, commit_events: true, jira_issue_transition_automatic: false });
+  assert.equal(await host.approvalsRequired('group/sub/app'), 2);
+  assert.deepEqual(seen.filter((a) => a[0] === 'api').map((a) => a.slice(1)), [
+    [`projects/${ENC}/integrations/jira`, '--hostname', HOST],
+    [`projects/${ENC}/approvals`, '--hostname', HOST],
+  ]);
+  // No count in the answer is null; a refused read rejects with a JacError naming the setting.
+  routes[`projects/${ENC}/approvals`] = '{}';
+  assert.equal(await createGitlabHost({ exec: routed(routes), host: HOST }).approvalsRequired('group/sub/app'), null);
+  delete routes[`projects/${ENC}/integrations/jira`];
+  await assert.rejects(createGitlabHost({ exec: routed(routes), host: HOST }).jiraIntegration('group/sub/app'),
+    (err) => err instanceof JacError && /^the Jira integration of group\/sub\/app could not be read: glab: 404/.test(err.message));
+});
