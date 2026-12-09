@@ -70,7 +70,9 @@ The plugin provides the `jira-board` skill and two hooks. The hooks' lines say
    The token is never printed. When `.jira-agent.json` names a `site`, `jac`
    refuses to run with credentials for a different site. Each Jira request
    has a 60-second limit; one that gets no answer in time fails with
-   `Jira did not answer … within 60 s` and is not retried.
+   `Jira did not answer … within 60 s` and is not retried. For a write the
+   message says it may or may not have been applied: check the issue in Jira
+   before re-running.
 
 ### Scoped tokens and `baseUrl`
 
@@ -245,6 +247,15 @@ Otherwise every command stops before any request with a config error naming
 `codeHost.host`, the remote's host and these two ways to allow it; the hooks
 stay silent, and `jac doctor` prints it as a `fail` line. A team using an SSH
 host alias allows the real host once per machine.
+
+No other value can carry a host to `gh` or `glab` either. `codeHost.projects`
+and `codeHost.defaultProject` must be plain project paths (`owner/repo` on
+GitHub, `group/sub/project` on GitLab; no scheme, host form or `:`), checked
+when the config loads and again when the provider is known; the adapters
+check every project before running a CLI and pass only the allowed host. A
+pull/merge request URL on another host (`link`, `block --on`) is refused
+naming that host, `link --project` follows the project rule, and `drift`
+reports a stored wait on another host without reading it.
 
 Each person's code-host login goes in `people.<alias>.login`. A login is
 letters, digits, `_`, `.` and `-`, not starting with `-` or `.`; anything else

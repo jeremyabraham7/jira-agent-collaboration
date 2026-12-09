@@ -65,3 +65,27 @@ test('finishSteps reports a refusal as partial when the caller already wrote som
   );
   assert.deepEqual(ctx.lines, ['written: created TEAM-30', 'to finish: a']);
 });
+
+// A write that timed out (rest.js marks it outcomeUnknown) may have been applied.
+const timedOut = () => Object.assign(new Error('Jira did not answer POST /issue/TEAM-10/comment within 60 s'), { outcomeUnknown: true });
+const UNKNOWN = 'outcome unknown: the next write timed out and may or may not have been applied; check the issue in Jira before running the to-finish lines';
+
+test('finishSteps never says "written: nothing" for a write that timed out: its outcome is unknown', async () => {
+  const ctx = fakeCtx();
+  await assert.rejects(finishSteps(ctx, [], [{ todo: 'a', run: async () => { throw timedOut(); } }]), /stopped partway/);
+  assert.deepEqual(ctx.lines, ['written: nothing confirmed', UNKNOWN, 'to finish: a']);
+  const after = fakeCtx();
+  await assert.rejects(finishSteps(after, [], [{ todo: 'a', run: async () => 'linked' }, { todo: 'b', run: async () => { throw timedOut(); } }]));
+  assert.deepEqual(after.lines, ['written: linked', UNKNOWN, 'to finish: b']);
+});
+
+test('runSteps (guarded) adds the outcome-unknown line after a timed-out write', async () => {
+  const { runSteps } = require('../../lib/commands/steps');
+  const ctx = { ...fakeCtx(), invalidate: () => {} };
+  const steps = [
+    { describe: 'moved TEAM-10', run: async () => 'ok' },
+    { describe: 'commented TEAM-10', run: async () => { throw timedOut(); } },
+  ];
+  await assert.rejects(runSteps(ctx, steps), /stopped partway/);
+  assert.deepEqual(ctx.lines, ['written: moved TEAM-10', UNKNOWN, 'to finish: commented TEAM-10']);
+});
