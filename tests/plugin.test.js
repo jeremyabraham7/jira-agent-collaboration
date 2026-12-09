@@ -33,4 +33,5 @@ test('hooks.json wires SessionStart and Stop to existing scripts via CLAUDE_PLUG
     assert.equal(commands[0].command, `node "\${CLAUDE_PLUGIN_ROOT}/hooks/${script}"`);
     assert.ok(fs.existsSync(path.join(root, 'hooks', script)), script);
   }
+  assert.equal(hooks.SessionStart[0].matcher, 'startup|resume|clear');
 });

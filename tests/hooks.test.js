@@ -4,30 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { boardEnv, epicEnv, cr, fakeHost, tmpDir } = require('./helpers');
+const { epicEnv, cr, fakeHost, tmpDir } = require('./helpers');
 const { sessionStart } = require('./../hooks/session-start');
 const { stop } = require('./../hooks/stop');
 
 const issue = (seed, key) => seed.issues.find((i) => i.key === key);
-const comment = (key, body) => (seed) => {
-  issue(seed, key).comments.push({ author: 'acc-sam', body, created: '2026-11-22T10:00:00.000Z' });
-};
-
-// A board env whose fake execFile answers git (the branch) and gh (auth, and
-// `pr list --head` from `prs`).
-function hookEnv({ branch = 'feat/launch-checkout', prs = [], ghCalls, ...opts } = {}) {
-  const e = boardEnv({ branch, ...opts });
-  const git = e.deps.exec;
-  e.deps.exec = (cmd, args, o, cb) => {
-    if (cmd === 'gh') {
-      if (ghCalls) ghCalls.push(args);
-      return cb(null, args[0] === 'auth' ? 'ok' : JSON.stringify(prs), '');
-    }
-    return git(cmd, args, o, cb);
-  };
-  return e;
-}
-
 const quiet = (deps) => ({ ...deps, env: { ...deps.env, JAC_QUIET: '1' } });
 const down = { request: async () => { throw new Error('network down'); } };
 
@@ -94,91 +75,144 @@ test('session-start gives up after the timeout and stays silent', async () => {
   assert.ok(Date.now() - started < 2000);
 });
 
-const pr = { number: 57, title: 'Checkout form', url: 'https://github.com/example/app/pull/57' };
+// The Stop hook on the Epic board: the branch feat/launch-form maps to the
+// Launch initiative; alex (acc-alex, login alex-r) is the caller. `counted`
+// wraps the code host so a test can see every call it received.
+function counted(codeHost) {
+  const calls = [];
+  for (const name of ['available', 'whoami', 'listOpen', 'listUpdatedSince', 'forBranch', 'get']) {
+    const real = codeHost[name];
+    codeHost[name] = (...args) => { calls.push([name, ...args]); return real(...args); };
+  }
+  return { codeHost, calls };
+}
 
-test('stop reminds once per branch per day for a PR not on the board', async () => {
-  const ghCalls = [];
-  const e = hookEnv({ prs: [pr], ghCalls });
-  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — jac link-pr <focus> --pr 57 --item <key> --hand-to <person>");
-  assert.deepEqual(ghCalls.find((a) => a[0] === 'pr'),
-    ['pr', 'list', '--repo', 'example/app', '--head', 'feat/launch-checkout', '--state', 'open', '--json', 'number,title,url']);
+function hookEnv({ branch = 'feat/launch-form', crs = [], host = {}, ...opts } = {}) {
+  const { codeHost, calls } = counted(fakeHost(crs, host));
+  const e = epicEnv({ branch, codeHost, ...opts });
+  return { ...e, hostCalls: calls };
+}
+
+const comment = (key, body) => (seed) => {
+  const target = issue(seed, key);
+  target.comments = target.comments || [];
+  target.comments.push({ author: 'acc-sam', body, created: '2026-11-22T10:00:00.000Z' });
+};
+const onBranch = (overrides) => cr({ sourceBranch: 'feat/launch-form', ...overrides });
+
+test('stop reminds once per branch per day for a change request with no item key', async () => {
+  const e = hookEnv({ crs: [onBranch({ id: 57, title: 'Checkout form' })] });
+  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY>");
   assert.equal(await stop(e.deps), null, 'a second stop the same day is silent');
   assert.ok(fs.readdirSync(e.cacheDir).some((f) => /^jac-stop-[0-9a-f]+-2026-11-23$/.test(f)));
   const tomorrow = { ...e.deps, env: { ...e.deps.env, JAC_TODAY: '2026-11-24' } };
-  assert.match(await stop(tomorrow), /PR #57/);
+  assert.match(await stop(tomorrow), /^jac: PR #57 isn't on the board/);
 });
 
-test('stop is silent when the PR is on the board (comment or description, number or URL)', async () => {
-  const cases = [
-    comment('TEAM-11', 'PR #57 is up'),
-    comment('TEAM-12', `see ${pr.url}`),
-    (seed) => { issue(seed, 'TEAM-3').description = 'Tracked in PR #57'; },
-  ];
-  for (const mutate of cases) {
-    assert.equal(await stop(hookEnv({ prs: [pr], mutate }).deps), null);
-  }
+test('stop is silent about the board when the title carries an item key, whatever comments say', async () => {
+  // TEAM-11 is in review: on the board, no lane to pick. A comment calling it
+  // missing changes nothing, and no comment is read.
+  const keyed = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-11 Address autocomplete' })], mutate: comment('TEAM-11', "PR #57 isn't on the board") });
+  assert.equal(await stop(keyed.deps), null);
+  assert.ok(!keyed.calls.some((c) => /\/comment/.test(c.path)), 'no comment is read');
+  // A closed item still counts: its key is in the title.
+  const closed = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-16 Cart summary follow-up' })] });
+  assert.equal(await stop(closed.deps), null);
+  // A comment or description that mentions the change request puts nothing on the board.
+  const mentioned = hookEnv({
+    crs: [onBranch({ id: 57, title: 'Checkout form' })],
+    mutate: (seed, config) => { comment('TEAM-10', 'PR #57 is up')(seed, config); issue(seed, 'TEAM-1').description = 'Tracked in PR #57'; },
+  });
+  assert.match(await stop(mentioned.deps), /^jac: PR #57 isn't on the board/);
+  // An Epic key or a step key is not an item key.
+  const epic = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-1 Checkout' }), onBranch({ id: 58, title: 'TEAM-18 Verify' })] });
+  assert.equal(await stop(epic.deps), [
+    "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY>",
+    "jac: PR #58 isn't on the board — put <KEY> in its title, then: jac link <KEY>",
+  ].join('\n'));
 });
 
-test('stop finds a PR mentioned only in a focus comment', async () => {
-  const e = hookEnv({ prs: [pr], mutate: comment('TEAM-3', 'Linked PR #57 to the focus') });
-  assert.equal(await stop(e.deps), null);
+test('stop uses the current repository remote, not the configured default project', async () => {
+  const e = hookEnv({
+    remote: 'git@github.com:example/web.git',
+    host: { project: 'example/web' },
+    crs: [onBranch({ project: 'example/web', id: 57, title: 'Checkout form' }), onBranch({ id: 57, title: 'TEAM-11 In the default project' })],
+    mutate: (seed, config) => { config.codeHost.projects.push('example/web'); },
+  });
+  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY>");
+  assert.deepEqual(e.hostCalls.filter((c) => c[0] === 'forBranch'), [['forBranch', 'example/web', 'feat/launch-form']]);
 });
 
-test('stop skips all network work while the on-board check is fresh', async () => {
-  const ghCalls = [];
-  const e = hookEnv({ prs: [pr], ghCalls, mutate: comment('TEAM-11', 'PR #57 is up') });
-  assert.equal(await stop(e.deps), null);
-  const requests = e.calls.length;
-  const gh = ghCalls.length;
-  assert.ok(requests > 0 && gh > 0);
-  assert.equal(await stop(e.deps), null);
-  assert.equal(e.calls.length, requests, 'no Jira requests on the second stop');
-  assert.equal(ghCalls.length, gh, 'no gh calls on the second stop');
+test('stop says MR !12 on gitlab', async () => {
+  const mr = cr({ provider: 'gitlab', host: 'gitlab.com', project: 'example/app', id: 12, title: 'Checkout form', sourceBranch: 'feat/launch-form' });
+  const e = hookEnv({ remote: 'git@gitlab.com:example/app.git', host: { provider: 'gitlab' }, crs: [mr] });
+  assert.equal(await stop(e.deps), "jac: MR !12 isn't on the board — put <KEY> in its title, then: jac link <KEY>");
 });
 
-test('stop survives one failed comment read', async () => {
-  const e = hookEnv({ prs: [pr], mutate: comment('TEAM-12', 'PR #57 is up') });
-  const real = e.deps.transport.request;
-  e.deps.transport = { ...e.deps.transport, request: (req) => (/TEAM-11\/comment/.test(JSON.stringify(req)) ? Promise.reject(new Error('boom')) : real(req)) };
-  assert.equal(await stop(e.deps), null);
+test('stop suggests the lanes for an open change request whose item is still developing', async () => {
+  const e = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-10 Payment form' })] });
+  assert.equal(await stop(e.deps),
+    'jac: PR #57 is open for TEAM-10 — pick a lane: jac link TEAM-10 --hand-to <person> | --notify <person> --note "..." | --hold "..."');
+  // A draft is not ready for a lane yet.
+  const draft = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-10 Payment form', draft: true })] });
+  assert.equal(await stop(draft.deps), null);
 });
 
-test('stop does not mistake PR #57 for PR #5', async () => {
-  const five = { number: 5, title: 't', url: 'https://github.com/example/app/pull/5' };
-  const e = hookEnv({ prs: [five], mutate: comment('TEAM-11', 'PR #57 is up') });
-  assert.match(await stop(e.deps), /^jac: PR #5 /);
+test('stop points the verifier at done when the item\'s change request merged', async () => {
+  const merged = cr({ id: 41, title: 'TEAM-11 Address autocomplete', state: 'merged', sourceBranch: 'feat/launch-address', updatedAt: '2026-11-22T09:00:00.000Z' });
+  const mine = (seed) => { issue(seed, 'TEAM-18').assignee = 'acc-alex'; };
+  const e = hookEnv({ crs: [merged], mutate: mine });
+  assert.equal(await stop(e.deps), 'jac: TEAM-18 looks finished — jac done TEAM-18');
+  // Someone else's Verify step, or a change request still open, says nothing.
+  assert.equal(await stop(hookEnv({ crs: [merged] }).deps), null);
+  assert.equal(await stop(hookEnv({ crs: [{ ...merged, state: 'open' }], mutate: mine }).deps), null);
+  // No open Verify step of the caller: the merged list is never read.
+  const none = hookEnv({ crs: [merged] });
+  await stop(none.deps);
+  assert.ok(!none.hostCalls.some((c) => c[0] === 'listUpdatedSince'));
 });
 
-test('stop is silent for an unmapped branch, no PR, no git branch, no config, JAC_QUIET and errors', async () => {
-  assert.equal(await stop(hookEnv({ branch: 'main', prs: [pr] }).deps), null);
-  assert.equal(await stop(hookEnv({ prs: [] }).deps), null);
-  assert.equal(await stop(hookEnv({ branch: null, prs: [pr] }).deps), null);
-  const e = hookEnv({ prs: [pr] });
+test('stop is silent for an unmapped branch, no config, JAC_QUIET, an unavailable or hanging code host, and errors', async () => {
+  const crs = [onBranch({ id: 57, title: 'Checkout form' })];
+  const unmapped = hookEnv({ branch: 'main', crs: [{ ...crs[0], sourceBranch: 'main' }] });
+  assert.equal(await stop(unmapped.deps), null);
+  assert.deepEqual(unmapped.calls, [], 'no Jira requests for an unmapped branch');
+  assert.deepEqual(unmapped.hostCalls, [], 'no code-host calls for an unmapped branch');
+  assert.equal(await stop(hookEnv({ branch: null, crs }).deps), null);
+  const e = hookEnv({ crs });
   assert.equal(await stop({ ...e.deps, cwd: tmpDir('jac-noconfig-') }), null);
   assert.equal(await stop(quiet(e.deps)), null);
+  assert.deepEqual(e.calls, [], 'JAC_QUIET makes no requests');
   assert.equal(await stop({ ...e.deps, transport: down }), null);
-  const ghDown = hookEnv({ prs: [pr] });
-  const git = ghDown.deps.exec;
-  ghDown.deps.exec = (cmd, args, o, cb) => (cmd === 'gh' ? cb(Object.assign(new Error('x'), { code: 'ENOENT' })) : git(cmd, args, o, cb));
-  assert.equal(await stop(ghDown.deps), null);
+  assert.equal(await stop(hookEnv({ crs, host: { unavailable: 'gh is not installed' } }).deps), null);
+  assert.equal(await stop(hookEnv({ crs, host: { hang: true } }).deps), null);
+  const broken = hookEnv({ crs });
+  broken.deps.codeHost.forBranch = async () => { throw new Error('boom'); };
+  assert.equal(await stop(broken.deps), null);
+  // A code host that never answers: silent within the bound.
+  const hung = hookEnv({ crs });
+  hung.deps.codeHost.available = () => new Promise(() => {});
+  const started = Date.now();
+  assert.equal(await stop(hung.deps, { timeoutMs: 50 }), null);
+  assert.ok(Date.now() - started < 2000);
 });
 
-test('stop does no network work on a branch that maps to no initiative', async () => {
-  const ghCalls = [];
-  const e = hookEnv({ branch: 'main', prs: [pr], ghCalls });
+test('stop does no code-host work while the marker is fresh', async () => {
+  // Nothing to say: the branch is marked checked for a while.
+  const e = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-11 Address autocomplete' })] });
   assert.equal(await stop(e.deps), null);
-  assert.deepEqual(e.calls, [], 'no Jira requests');
-  assert.deepEqual(ghCalls, [], 'no gh calls');
-});
-
-test('stop with no open PR marks the branch checked, so the next turns skip gh', async () => {
-  const ghCalls = [];
-  const e = hookEnv({ prs: [], ghCalls });
+  const requests = e.calls.length;
+  const host = e.hostCalls.length;
+  assert.ok(requests > 0 && host > 0);
   assert.equal(await stop(e.deps), null);
-  const gh = ghCalls.length;
-  assert.ok(gh > 0);
-  assert.equal(await stop(e.deps), null);
-  assert.equal(ghCalls.length, gh, 'no gh calls on the second stop');
+  assert.equal(e.calls.length, requests, 'no Jira requests on the second stop');
+  assert.equal(e.hostCalls.length, host, 'no code-host calls on the second stop');
+  // After a reminder: nothing more that day, and no work either.
+  const reminded = hookEnv({ crs: [onBranch({ id: 57, title: 'Checkout form' })] });
+  assert.match(await stop(reminded.deps), /PR #57/);
+  const after = [reminded.calls.length, reminded.hostCalls.length];
+  assert.equal(await stop(reminded.deps), null);
+  assert.deepEqual([reminded.calls.length, reminded.hostCalls.length], after);
 });
 
 test('the Stop hook prints its reminder as a systemMessage JSON object (shown to the user)', () => {
@@ -186,6 +220,11 @@ test('the Stop hook prints its reminder as a systemMessage JSON object (shown to
   assert.equal(hookOutput('jac: PR #5 isn\'t on the board', { json: true }), '{"systemMessage":"jac: PR #5 isn\'t on the board"}\n');
   assert.equal(hookOutput('3 items due', {}), '3 items due\n');
   assert.equal(hookOutput(null, { json: true }), '');
+});
+
+test('hooks.json runs SessionStart on startup, resume and clear', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'hooks', 'hooks.json'), 'utf8'));
+  assert.equal(hooks.hooks.SessionStart[0].matcher, 'startup|resume|clear');
 });
 
 test('hook scripts exit 0 and print nothing when run with no config', () => {
