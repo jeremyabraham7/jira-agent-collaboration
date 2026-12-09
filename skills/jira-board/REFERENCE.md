@@ -17,7 +17,13 @@ not yet checked on a live site are in the `README.md`.
   `project.key` carrying `scope.label` (when set); or a sub-task whose parent is
   either. Anything else, including any issue of another project, is refused
   (exit 3, override `--allow-outside`) before any write, under `--dry-run`
-  too; `release` checks every key first. `add` and `note` take their focus
+  too; `release` checks every key first, before the Epic and step rules. A
+  second issue a command writes to is checked too (`done` on a Verify step
+  checks the item it hands back to). A sub-task whose parent cannot be read is
+  outside. An item under a configured Epic is in scope whatever its key's
+  project. `done`, `decide`, `block`, `unblock` and `link` read the board fresh;
+  the others may judge from the board cache (`cacheMinutes`, `--fresh` to
+  skip it). `add` and `note` take their focus
   from the board only. Use `--allow-outside` only when the person asked you to
   change that specific issue. The `--allow-top-level` guard is separate.
 - `jac <command> --help` prints that command's usage and runs nothing (no

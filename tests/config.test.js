@@ -233,3 +233,10 @@ test('drift.unlistedEpics must be a boolean', () => {
   }
   assert.throws(() => normalizeConfig({ ...RAW, drift: true }), (e) => e instanceof ConfigError && /drift/.test(e.message));
 });
+
+test('unknown keys inside scope and drift are a ConfigError naming the key and the valid ones', () => {
+  assert.throws(() => normalizeConfig({ ...RAW, scope: { lable: 'team-a' } }),
+    (e) => e instanceof ConfigError && /scope\.lable/.test(e.message) && /label/.test(e.message.replace('scope.lable', '')));
+  assert.throws(() => normalizeConfig({ ...RAW, drift: { unlistedEpic: true } }),
+    (e) => e instanceof ConfigError && /drift\.unlistedEpic\b/.test(e.message) && /unlistedEpics/.test(e.message));
+});

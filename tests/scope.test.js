@@ -306,3 +306,85 @@ test('jac never edits the labels of an existing issue, scope label or not', asyn
   }
   assert.deepEqual(env.state.issueByKey('TEAM-10').labels, []);
 });
+
+// ---- fix round 1 --------------------------------------------------------------
+
+// TEAM-93: a Verify step (labeled jac-verify and team-a, as jac creates one
+// with scope.label set) under TEAM-91, an item under an unlisted Epic. The
+// step is in scope by its label; its parent item is not.
+const labeledVerifyUnderOutside = (status = 'In Progress') => (seed, config) => {
+  scopeSeed(seed);
+  config.scope = { label: 'team-a' };
+  issueOf(seed, 'TEAM-91').status = status;
+  seed.issues.push({ ...base, key: 'TEAM-93', type: 'Sub-task', parent: 'TEAM-91', summary: 'Verify their story', status: 'To Do', labels: ['jac-verify', 'team-a'], assignee: 'acc-alex' });
+};
+
+test('done on an in-scope Verify step refuses when its parent item is outside, plain and --changes, with zero writes', async () => {
+  for (const [argv, status] of [[['done', 'TEAM-93'], 'In Progress'], [['done', 'TEAM-93', '--changes', 'rename it'], 'In Review']]) {
+    for (const dry of [false, true]) {
+      const env = epicEnv({ mutate: labeledVerifyUnderOutside(status) });
+      const r = await env.jac([...argv, ...(dry ? ['--dry-run'] : [])]);
+      assert.equal(r.code, 3, `${argv.join(' ')}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /^refused: TEAM-91 is outside this board's scope: it is not under a configured Epic and does not carry the label "team-a" \(override: --allow-outside\)$/m);
+      assert.doesNotMatch(r.stdout, /DRY RUN/);
+      assert.equal(writes(env).length, 0, writes(env).map((c) => `${c.method} ${c.path}`).join('\n'));
+    }
+  }
+});
+
+test('done --allow-outside on that Verify step closes it and hands back on the outside item', async () => {
+  const plain = epicEnv({ mutate: labeledVerifyUnderOutside() });
+  const r = await plain.jac(['done', 'TEAM-93', '--allow-outside']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /verified TEAM-91 \(closed TEAM-93\)/);
+  assert.equal(commentTexts(plain, 'TEAM-91').length, 1);
+
+  const changes = epicEnv({ mutate: labeledVerifyUnderOutside('In Review') });
+  const c = await changes.jac(['done', 'TEAM-93', '--changes', 'rename it', '--allow-outside']);
+  assert.equal(c.code, 0, c.stderr);
+  assert.ok(writes(changes).some((w) => w.path.endsWith('/issue/TEAM-91/transitions')));
+});
+
+test('a sub-task whose parent cannot be read is refused, naming the parent, with --allow-outside', async () => {
+  const env = epicEnv({ mutate: both(scopeSeed, withLabel()) });
+  const { JiraError } = require('../lib/errors');
+  const inner = env.deps.transport;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      if (String(method).toUpperCase() === 'GET' && /\/issue\/TEAM-91$/.test(String(p))) throw new JiraError(404, 'Issue does not exist or you do not have permission to see it.');
+      return inner.request(method, p, opts);
+    },
+  };
+  const r = await env.jac(['comment', 'TEAM-92', '--text', 'x']);
+  assert.equal(r.code, 3, r.stderr);
+  assert.match(r.stderr, /^refused: TEAM-92 is outside this board's scope: its parent TEAM-91 could not be read to check scope \(Issue does not exist/m);
+  assert.match(r.stderr, /\(override: --allow-outside\)$/m);
+  assert.equal(writes(env).length, 0);
+});
+
+test('the multi-key release refusal hint matches the single-key one: the label when set, and another project', async () => {
+  const labeled = epicEnv({ mutate: both(scopeSeed, withLabel()) });
+  const r = await labeled.jac(['release', '1.5', 'TEAM-30', 'TEAM-91']);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /^hint: list their Epics under an initiative in \.jira-agent\.json, or add the label "team-a" to them$/m);
+  const plain = epicEnv({ mutate: scopeSeed });
+  const p = await plain.jac(['release', '1.5', 'TEAM-30', 'OPS-5']);
+  assert.equal(p.code, 3);
+  assert.match(p.stderr, /^hint: list their Epics under an initiative in \.jira-agent\.json; jac writes only to TEAM issues \(OPS-5 is in another project\)$/m);
+  assert.equal(writes(labeled).length + writes(plain).length, 0);
+});
+
+test('release on an outside sub-task is refused for scope before the step rule', async () => {
+  const env = epicEnv({ mutate: scopeSeed });
+  const r = await env.jac(['release', '1.5', 'TEAM-92']);
+  assert.equal(r.code, 3, r.stderr);
+  assert.match(r.stderr, /TEAM-92 is outside this board's scope/);
+  assert.doesNotMatch(r.stderr, /is a step under/);
+});
+
+test('an item under a configured Epic is in scope even when its key is in another project', async () => {
+  const env = epicEnv({ mutate: scopeSeed });
+  const ctx = await createContext(env.deps, {});
+  assert.equal((await scopeOf(ctx, { key: 'OPS-7', parentKey: 'TEAM-1', isSubtask: false, labels: [] })).inScope, true);
+  assert.equal((await scopeOf(ctx, { key: 'OPS-8', parentKey: 'OPS-1', isSubtask: false, labels: [] })).inScope, false);
+});

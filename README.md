@@ -191,7 +191,9 @@ jac writes only to issues **in scope**:
   that carries that label;
 - a sub-task whose parent is in scope by either rule.
 
-Everything else is outside, including every issue of another Jira project.
+Everything else is outside, including every issue of another Jira project,
+except an item parented under a configured Epic: that one is in scope even when
+its key is in another project, as it is on the board.
 
 **The guard.** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
 `block`, `unblock` and `link` refuse an issue outside scope before any write,
@@ -199,9 +201,17 @@ and under `--dry-run` too: `refused: TEAM-30 is outside this board's scope: it
 is not under a configured Epic (override: --allow-outside)`, exit 3, with a
 hint (list its Epic under an initiative, or add the scope label). `release`
 checks every key before writing any. `--allow-outside` lets that one command
-through, as jac behaved before the guard. `add` and `note` take their focus
+through, as jac behaved before the guard. A command that writes to a second
+issue checks that one too: `done` on a Verify step refuses when the item it
+hands back to is outside, even though the step itself carries the scope
+label. A sub-task whose parent jac cannot read is refused as outside. `add` and `note` take their focus
 from the board only, so they never reach outside. The top-level guard
 (`--allow-top-level`) is separate: one flag never passes the other.
+
+`done`, `decide`, `block`, `unblock` and `link` judge scope on a board read
+fresh. `assign`, `comment`, `attach` and `release` may use the board cache, up
+to `cacheMinutes` old (default 5), so an item moved under another team's Epic
+within that window is still treated as in scope; `--fresh` reads it anew.
 
 **Blockers.** `block TEAM-14 --on TEAM-80` is allowed when TEAM-80 is another
 team's issue (being blocked by another team is the normal case); only the item
