@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   release:
+    # A manual run from any other branch must never publish a release.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
