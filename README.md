@@ -45,9 +45,9 @@ The plugin provides the `jira-board` skill and two hooks. The hooks' lines say
 `jac next`. The plugin's `bin/` folder holds an executable named `jac`, and
 `claude plugin validate` lists it under `bin`. Claude Code adds a plugin's
 `bin/` to the PATH of its shell, so `jac` should resolve inside Claude Code
-sessions without `npm link`. I have not run a live session to confirm the
-extensionless file is exposed. `npm link` (see "CLI only") is for using `jac` in
-your own terminal outside Claude Code.
+sessions without `npm link`. This has not been confirmed in a live session; if
+`jac` is not found there, run `npm link` (see "CLI only"), which is also how
+you get `jac` in your own terminal outside Claude Code.
 
 The manifest declares the Jira hosts jac calls directly (`*.atlassian.net`,
 `api.atlassian.com`); the `gh` and `glab` CLIs it runs reach your own code
@@ -120,8 +120,8 @@ receiving updates. Clone the repository, then inside Claude Code:
 /plugin install jira-agent-collaboration@jira-agent-collaboration
 ```
 
-`jac` resolves in Claude Code sessions from the plugin's `bin/`; `npm link`
-(below) is only for your own terminal.
+`jac` should resolve in Claude Code sessions from the plugin's `bin/`, as
+above; `npm link` (below) puts it on your own terminal's PATH.
 
 ### CLI only
 
