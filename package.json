@@ -1,0 +1,10 @@
+{
+  "name": "jira-agent-collaboration",
+  "version": "0.1.0",
+  "description": "jac: coordinate work in Jira Cloud from the command line",
+  "license": "MIT",
+  "type": "commonjs",
+  "bin": { "jac": "bin/jac.js" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" }
+}

@@ -1,0 +1,13 @@
+{
+  "recorded": false,
+  "argv": [
+    "pr",
+    "view",
+    "42",
+    "--repo",
+    "example/app",
+    "--json",
+    "number,title,url,body,author,headRefName,baseRefName,state,isDraft,createdAt,updatedAt,mergedAt,closedAt,labels,reviewRequests,latestReviews,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,autoMergeRequest,additions,deletions,changedFiles,files"
+  ],
+  "stdout": "{\"number\":42,\"title\":\"TEAM-12 retry the webhook\",\"url\":\"https://github.com/example/app/pull/42\",\"body\":\"Mentions TEAM-99 in prose.\",\"author\":{\"login\":\"sam-o\"},\"headRefName\":\"feat/team-12-retry\",\"baseRefName\":\"main\",\"state\":\"OPEN\",\"isDraft\":false,\"createdAt\":\"2026-11-18T09:00:00Z\",\"updatedAt\":\"2026-11-20T10:00:00Z\",\"mergedAt\":null,\"closedAt\":null,\"labels\":[{\"name\":\"needs-review\"}],\"reviewRequests\":[],\"latestReviews\":[{\"author\":{\"login\":\"jo-k\"},\"state\":\"APPROVED\"}],\"reviewDecision\":\"APPROVED\",\"mergeable\":\"CONFLICTING\",\"mergeStateStatus\":\"DIRTY\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"__typename\":\"CheckRun\",\"name\":\"test\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}],\"autoMergeRequest\":{\"enabledBy\":{\"login\":\"sam-o\"},\"mergeMethod\":\"SQUASH\"},\"additions\":120,\"deletions\":4,\"changedFiles\":3,\"files\":[{\"path\":\"lib/a.js\",\"additions\":100,\"deletions\":2},{\"path\":\"lib/b.js\",\"additions\":10,\"deletions\":1},{\"path\":\"docs/c.md\",\"additions\":10,\"deletions\":1}]}"
+}
