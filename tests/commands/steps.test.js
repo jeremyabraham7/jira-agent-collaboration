@@ -32,3 +32,36 @@ test('finishSteps with nothing written says so', async () => {
   await assert.rejects(finishSteps(ctx, [], [{ todo: 'a', run: async () => { throw new Error('no'); } }, { todo: 'a', run: async () => 'x' }]));
   assert.deepEqual(ctx.lines, ['written: nothing', 'to finish: a']);
 });
+
+const { RefusalError } = require('../../lib/errors');
+
+test('finishSteps rethrows a refusal of the first write as is, printing nothing', async () => {
+  const ctx = fakeCtx();
+  const refusal = new RefusalError('this jac is 0.1.0; this repository needs 99.0.0 or newer', { override: 'allow-stale' });
+  let ran = false;
+  await assert.rejects(
+    finishSteps(ctx, [], [{ todo: 'a', run: async () => { throw refusal; } }, { todo: 'b', run: async () => { ran = true; return 'x'; } }]),
+    (e) => e === refusal,
+  );
+  assert.deepEqual(ctx.lines, []);
+  assert.equal(ran, false);
+});
+
+test('finishSteps still reports a refusal after a write as a partial write', async () => {
+  const ctx = fakeCtx();
+  const refusal = new RefusalError('refused later', { override: 'allow-stale' });
+  await assert.rejects(
+    finishSteps(ctx, [], [{ todo: 'a', run: async () => 'wrote a' }, { todo: 'b', run: async () => { throw refusal; } }]),
+    (e) => !(e instanceof RefusalError) && /stopped partway: refused later/.test(e.message),
+  );
+  assert.deepEqual(ctx.lines, ['written: wrote a', 'to finish: b']);
+});
+
+test('finishSteps reports a refusal as partial when the caller already wrote something', async () => {
+  const ctx = fakeCtx();
+  await assert.rejects(
+    finishSteps(ctx, ['created TEAM-30'], [{ todo: 'a', run: async () => { throw new RefusalError('no'); } }]),
+    /stopped partway: no/,
+  );
+  assert.deepEqual(ctx.lines, ['written: created TEAM-30', 'to finish: a']);
+});

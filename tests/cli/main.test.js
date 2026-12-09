@@ -223,14 +223,10 @@ test('a stale copy refuses a write, names both versions and the override, and se
 test('a stale copy refuses before the first write of a multi-write command', async () => {
   const env = staleEnv();
   const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13', '--reason', 'waiting']);
-  // block runs its writes through finishSteps, which reports any failed step
-  // as "stopped partway" (exit 1); the guard's warning, printed on the first
-  // read, still names both versions, the update and the override.
-  assert.notEqual(r.code, 0);
-  assert.match(r.stderr, /this jac is .*needs 99\.0\.0 or newer/);
-  assert.match(r.stderr, /update the jira-agent-collaboration plugin/);
-  assert.match(r.stderr, /--allow-stale/);
-  assert.match(r.stdout, /written: nothing/);
+  assert.equal(r.code, 3, r.stderr);
+  assert.match(r.stderr, /refused: this jac is .*needs 99\.0\.0 or newer \(override: --allow-stale\)/);
+  assert.match(r.stderr, /hint: update the jira-agent-collaboration plugin/);
+  assert.doesNotMatch(r.stdout, /written:/);
   assert.equal(sent(env).length, 0);
   assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
 });
@@ -274,4 +270,27 @@ test('a current copy is not guarded; a malformed tool.minVersion is a config err
   assert.equal(r.code, 1);
   assert.match(r.stderr, /error: .*tool\.minVersion/);
   assert.equal(bad.calls.length, 0);
+});
+
+test('a stale copy refuses the finishSteps commands (release, block, unblock, attach) with exit 3, having written nothing', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { tmpDir } = require('../helpers');
+  const file = path.join(tmpDir('jac-stale-'), 'findings.md');
+  fs.writeFileSync(file, '# findings');
+  const runs = [
+    ['release', '1.5', 'TEAM-10', 'TEAM-13'],
+    ['block', 'TEAM-10', '--on', 'TEAM-13', '--reason', 'waiting'],
+    ['unblock', 'TEAM-17', '--from', 'TEAM-13'],
+    ['attach', 'TEAM-10', file, '--summary', 'what I found'],
+  ];
+  for (const argv of runs) {
+    const env = staleEnv();
+    const r = await env.jac(argv);
+    assert.equal(r.code, 3, `${argv[0]}: ${r.stderr}`);
+    assert.match(r.stderr, /^refused: this jac is .*; this repository needs 99\.0\.0 or newer \(override: --allow-stale\)$/m, argv[0]);
+    assert.match(r.stderr, /^hint: update the jira-agent-collaboration plugin$/m, argv[0]);
+    assert.doesNotMatch(r.stdout, /written:|to finish:/, argv[0]);
+    assert.equal(sent(env).length, 0, argv[0]);
+  }
 });
