@@ -98,11 +98,14 @@ const comment = (key, body) => (seed) => {
   target.comments = target.comments || [];
   target.comments.push({ author: 'acc-sam', body, created: '2026-11-22T10:00:00.000Z' });
 };
+const lanes = (key, ref) => `jac link ${key} ${ref} --hand-to <person> | --notify <person> --note "..." | --hold "..."`;
+// The words a POSIX shell makes of `line` (single quotes and plain words only).
+const shellWords = (line) => [...line.matchAll(/'([^']*)'|(\S+)/g)].map((m) => (m[1] !== undefined ? m[1] : m[2]));
 const onBranch = (overrides) => cr({ sourceBranch: 'feat/launch-form', ...overrides });
 
 test('stop reminds once per branch per day for a change request with no item key', async () => {
   const e = hookEnv({ crs: [onBranch({ id: 57, title: 'Checkout form' })] });
-  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY>");
+  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY> 'example/app#57'");
   assert.equal(await stop(e.deps), null, 'a second stop the same day is silent');
   assert.ok(fs.readdirSync(e.cacheDir).some((f) => /^jac-stop-[0-9a-f]+-2026-11-23$/.test(f)));
   const tomorrow = { ...e.deps, env: { ...e.deps.env, JAC_TODAY: '2026-11-24' } };
@@ -124,11 +127,14 @@ test('stop is silent about the board when the title carries an item key, whateve
     mutate: (seed, config) => { comment('TEAM-10', 'PR #57 is up')(seed, config); issue(seed, 'TEAM-1').description = 'Tracked in PR #57'; },
   });
   assert.match(await stop(mentioned.deps), /^jac: PR #57 isn't on the board/);
+  // A key of this Jira project that the board does not hold is not on the board.
+  const unknown = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-999 Checkout form' })] });
+  assert.match(await stop(unknown.deps), /^jac: PR #57 isn't on the board/);
   // An Epic key or a step key is not an item key.
   const epic = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-1 Checkout' }), onBranch({ id: 58, title: 'TEAM-18 Verify' })] });
   assert.equal(await stop(epic.deps), [
-    "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY>",
-    "jac: PR #58 isn't on the board — put <KEY> in its title, then: jac link <KEY>",
+    "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY> 'example/app#57'",
+    "jac: PR #58 isn't on the board — put <KEY> in its title, then: jac link <KEY> 'example/app#58'",
   ].join('\n'));
 });
 
@@ -139,20 +145,29 @@ test('stop uses the current repository remote, not the configured default projec
     crs: [onBranch({ project: 'example/web', id: 57, title: 'Checkout form' }), onBranch({ id: 57, title: 'TEAM-11 In the default project' })],
     mutate: (seed, config) => { config.codeHost.projects.push('example/web'); },
   });
-  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY>");
+  assert.equal(await stop(e.deps), "jac: PR #57 isn't on the board — put <KEY> in its title, then: jac link <KEY> 'example/web#57'");
   assert.deepEqual(e.hostCalls.filter((c) => c[0] === 'forBranch'), [['forBranch', 'example/web', 'feat/launch-form']]);
 });
 
 test('stop says MR !12 on gitlab', async () => {
   const mr = cr({ provider: 'gitlab', host: 'gitlab.com', project: 'example/app', id: 12, title: 'Checkout form', sourceBranch: 'feat/launch-form' });
   const e = hookEnv({ remote: 'git@gitlab.com:example/app.git', host: { provider: 'gitlab' }, crs: [mr] });
-  assert.equal(await stop(e.deps), "jac: MR !12 isn't on the board — put <KEY> in its title, then: jac link <KEY>");
+  assert.equal(await stop(e.deps), "jac: MR !12 isn't on the board — put <KEY> in its title, then: jac link <KEY> 'example/app!12'");
 });
 
 test('stop suggests the lanes for an open change request whose item is still developing', async () => {
   const e = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-10 Payment form' })] });
   assert.equal(await stop(e.deps),
-    'jac: PR #57 is open for TEAM-10 — pick a lane: jac link TEAM-10 --hand-to <person> | --notify <person> --note "..." | --hold "..."');
+    `jac: PR #57 is open for TEAM-10 — pick a lane: ${lanes('TEAM-10', "'example/app#57'")}`);
+  // Two developing items: a lane line each.
+  const two = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-10 TEAM-12 Payment form and tax' })] });
+  assert.equal(await stop(two.deps), [
+    `jac: PR #57 is open for TEAM-10 — pick a lane: ${lanes('TEAM-10', "'example/app#57'")}`,
+    `jac: PR #57 is open for TEAM-12 — pick a lane: ${lanes('TEAM-12', "'example/app#57'")}`,
+  ].join('\n'));
+  // A key on the board and one it does not hold: on the board, one lane line.
+  const mixed = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-10 TEAM-999 Payment form' })] });
+  assert.equal(await stop(mixed.deps), `jac: PR #57 is open for TEAM-10 — pick a lane: ${lanes('TEAM-10', "'example/app#57'")}`);
   // A draft is not ready for a lane yet.
   const draft = hookEnv({ crs: [onBranch({ id: 57, title: 'TEAM-10 Payment form', draft: true })] });
   assert.equal(await stop(draft.deps), null);
@@ -166,6 +181,10 @@ test('stop points the verifier at done when the item\'s change request merged', 
   // Someone else's Verify step, or a change request still open, says nothing.
   assert.equal(await stop(hookEnv({ crs: [merged] }).deps), null);
   assert.equal(await stop(hookEnv({ crs: [{ ...merged, state: 'open' }], mutate: mine }).deps), null);
+  // The window is 14 days before the pinned clock (2026-11-23T12:00Z).
+  const at = (updatedAt) => hookEnv({ crs: [{ ...merged, updatedAt }], mutate: mine }).deps;
+  assert.equal(await stop(at('2026-11-09T12:00:00.000Z')), 'jac: TEAM-18 looks finished — jac done TEAM-18');
+  assert.equal(await stop(at('2026-11-09T11:59:59.000Z')), null);
   // No open Verify step of the caller: the merged list is never read.
   const none = hookEnv({ crs: [merged] });
   await stop(none.deps);
@@ -195,6 +214,56 @@ test('stop is silent for an unmapped branch, no config, JAC_QUIET, an unavailabl
   const started = Date.now();
   assert.equal(await stop(hung.deps, { timeoutMs: 50 }), null);
   assert.ok(Date.now() - started < 2000);
+});
+
+test('stop prints a lane command that link accepts as written, on GitHub and GitLab', async () => {
+  const cases = [
+    { crs: [onBranch({ id: 57, title: 'TEAM-10 Payment form' })] },
+    {
+      remote: 'git@gitlab.com:example/app.git', host: { provider: 'gitlab' },
+      crs: [cr({ provider: 'gitlab', host: 'gitlab.com', id: 12, title: 'TEAM-10 Payment form', sourceBranch: 'feat/launch-form' })],
+      mutate: (seed, config) => { config.codeHost.provider = 'gitlab'; },
+    },
+  ];
+  for (const opts of cases) {
+    const e = hookEnv(opts);
+    const line = await stop(e.deps);
+    const command = line.split('pick a lane: ')[1].split(' | ')[0].replace('<person>', 'sam');
+    const argv = shellWords(command);
+    assert.deepEqual(argv.slice(0, 2), ['jac', 'link']);
+    // A second open change request on the branch: the ref still picks one.
+    e.deps.codeHost = hookEnv({ crs: [...opts.crs, { ...opts.crs[0], id: 99, title: 'TEAM-10 More' }], host: opts.host }).deps.codeHost;
+    const r = await e.jac([...argv.slice(1), '--dry-run']);
+    assert.equal(r.code, 0, `${command}\n${r.stderr}`);
+    assert.match(r.stdout, /DRY RUN/);
+  }
+});
+
+test('a hanging Stop costs one bounded attempt, then the marker skips all work', async () => {
+  const e = hookEnv({ crs: [onBranch({ id: 57, title: 'Checkout form' })] });
+  e.deps.codeHost.available = () => new Promise(() => {});
+  assert.equal(await stop(e.deps, { timeoutMs: 50 }), null);
+  const requests = e.calls.length;
+  const host = e.hostCalls.length;
+  assert.equal(await stop(e.deps, { timeoutMs: 50 }), null);
+  assert.equal(e.calls.length, requests, 'no Jira request on the next stop');
+  assert.equal(e.hostCalls.length, host, 'no code-host call on the next stop');
+});
+
+test('a mapped branch with no code-host project is checked once, then skipped', async () => {
+  const e = hookEnv({
+    remote: null,
+    crs: [onBranch({ id: 57, title: 'Checkout form' })],
+    mutate: (seed, config) => { config.codeHost.projects = []; config.codeHost.defaultProject = null; },
+  });
+  e.deps.codeHost.resolveProject = async () => null;
+  assert.equal(await stop(e.deps), null);
+  assert.ok(!e.hostCalls.some((c) => c[0] === 'forBranch'));
+  const requests = e.calls.length;
+  const host = e.hostCalls.length;
+  assert.equal(await stop(e.deps), null);
+  assert.equal(e.calls.length, requests, 'no Jira request on the next stop');
+  assert.equal(e.hostCalls.length, host, 'no code-host call on the next stop');
 });
 
 test('stop does no code-host work while the marker is fresh', async () => {
