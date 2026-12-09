@@ -1,7 +1,9 @@
 'use strict';
-// The write invocations of tests/e2e/dry-run-v2.test.js, shared so every
-// write command is held to the same table by other suites (the stale-copy
-// guard sweep in tests/cli/main.test.js). Add a ported write command here.
+// The write invocations of tests/e2e/dry-run.test.js, shared so every write
+// command is held to the same table by other suites (the stale-copy guard
+// sweep in tests/cli/main.test.js). Add every new write command here. Not a
+// test file itself: bare `node --test` does not load it (no .test.js suffix);
+// `node --test tests/e2e/` does, as a file with zero tests.
 //
 // An entry is { argv, mutate?, codeHost?, before?, expect? }: `mutate(seed,
 // config)` and `codeHost` go to epicEnv, `before(env)` runs (and may write)

@@ -113,7 +113,7 @@ test('block with only a change request and no --reason is an error', async () =>
   // With an issue key among the refs, the blocked-by text stands in for a reason.
   const both = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13,#57']);
   assert.equal(both.code, 0, both.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13, PR #57']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13, PR #57 (https://github.com/example/app/pull/57)']);
   assert.equal((await waitsOf(env, 'TEAM-10')).length, 1);
 });
 
@@ -471,6 +471,6 @@ test('a wait on a change request in another project is titled with its short ref
   assert.equal(r.code, 0, r.stderr);
   const [wait] = await waitsOf(env, 'TEAM-10');
   assert.equal(wait.title, 'PR other/lib#57: Shared change');
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13, PR other/lib#57']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: blocked by TEAM-13, PR other/lib#57 (https://github.com/other/lib/pull/57)']);
   assert.match(r.stdout, /^TEAM-10: blocked by TEAM-13; waiting on PR other\/lib#57; flagged$/m);
 });

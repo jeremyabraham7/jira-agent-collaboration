@@ -1,10 +1,24 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mdToAdf, adfToText, insertAfterLeading, appendListItem } = require('../lib/adf');
+const { mdToAdf, adfToText, appendListItem } = require('../lib/adf');
 
-const people = { alex: { accountId: 'acc-alex', name: 'Alex Doe', github: 'alexd' } };
-const opts = { people, defaultRepoUrl: 'https://github.com/o/r' };
+const people = { alex: { accountId: 'acc-alex', name: 'Alex Doe', login: 'alexd' } };
+// A code host's linker stand-in: `PR #<n>` and `example/app#<n>` link, nothing else.
+const linkRef = (t) => {
+  const m = /^(?:PR #|example\/app#)(\d+)$/.exec(t);
+  return m ? `https://github.com/example/app/pull/${m[1]}` : null;
+};
+const opts = { people, linkRef };
+const firstLink = (doc) => {
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return null;
+    if (n.type === 'text' && (n.marks || []).some((m) => m.type === 'link')) return n.marks.find((m) => m.type === 'link');
+    for (const c of n.content || []) { const hit = walk(c); if (hit) return hit; }
+    return null;
+  };
+  return walk(doc);
+};
 const inline = (md, o = opts) => mdToAdf(md, o).content[0].content;
 
 test('paragraphs, hard breaks and lists', () => {
@@ -38,15 +52,38 @@ test('unknown @word stays text', () => {
   assert.deepEqual(inline('hi @nobody'), [{ type: 'text', text: 'hi @nobody' }]);
 });
 
-test('bare PR #12 links to the default repo', () => {
+test('a change request reference in markdown links through the code host', () => {
+  const doc = mdToAdf('see PR #12', { linkRef: (t) => (t === 'PR #12' ? 'https://github.com/example/app/pull/12' : null) });
+  assert.equal(firstLink(doc).attrs.href, 'https://github.com/example/app/pull/12');
   const nodes = inline('see PR #12 now');
   assert.deepEqual(nodes[1], {
-    type: 'text', text: 'PR #12', marks: [{ type: 'link', attrs: { href: 'https://github.com/o/r/pull/12' } }],
+    type: 'text', text: 'PR #12', marks: [{ type: 'link', attrs: { href: 'https://github.com/example/app/pull/12' } }],
   });
+  assert.equal(nodes[2].text, ' now');
 });
 
-test('PR #12 stays text without a default repo', () => {
+test('linkRef is asked about each reference-shaped token, whole', () => {
+  const seen = [];
+  mdToAdf('PR #1, MR !2, PR other/lib#3, MR group/sub/app!4, group/app!5, owner/repo#6, !7 and #8', {
+    linkRef: (t) => { seen.push(t); return null; },
+  });
+  assert.deepEqual(seen, ['PR #1', 'MR !2', 'PR other/lib#3', 'MR group/sub/app!4', 'group/app!5', 'owner/repo#6', '!7', '#8']);
+});
+
+test('tokens inside words, URLs and emails are not references', () => {
+  const seen = [];
+  mdToAdf('https://github.com/example/app#12 a#3 x!4 sam@example.com/app#5 wow!12', { linkRef: (t) => { seen.push(t); return null; } });
+  assert.deepEqual(seen, []);
+});
+
+test('a reference the linker does not accept stays plain text', () => {
+  assert.deepEqual(inline('item #12 is next'), [{ type: 'text', text: 'item #12 is next' }]);
   assert.deepEqual(inline('PR #12', { people }), [{ type: 'text', text: 'PR #12' }]);
+  // A linker that throws (a code host that cannot answer) leaves the text plain.
+  assert.deepEqual(inline('PR #12', { people, linkRef: () => { throw new Error('unavailable'); } }), [{ type: 'text', text: 'PR #12' }]);
+  const nodes = inline('see example/app#7');
+  assert.equal(nodes[1].text, 'example/app#7');
+  assert.equal(nodes[1].marks[0].attrs.href, 'https://github.com/example/app/pull/7');
 });
 
 test('PR #12 already inside a link is not double-linked', () => {
@@ -106,16 +143,6 @@ test('smart links render as their URL', () => {
     ],
   };
   assert.equal(adfToText(doc), 'Waiting on PR: https://github.com/o/r/pull/5\n\nhttps://example.com/spec');
-});
-
-test('insertAfterLeading adds one node and leaves every other node untouched', () => {
-  const doc = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }, { type: 'table', content: [] }] };
-  const before = JSON.stringify(doc);
-  const node = { type: 'paragraph', content: [{ type: 'text', text: 'new' }] };
-  const out = insertAfterLeading(doc, node, (n) => n.type === 'paragraph');
-  assert.equal(JSON.stringify(doc), before, 'input not mutated');
-  assert.deepEqual(out.content, [doc.content[0], node, doc.content[1]]);
-  assert.deepEqual(insertAfterLeading(null, node, () => true), { type: 'doc', version: 1, content: [node] });
 });
 
 test('appendListItem adds a bullet to a trailing list, else starts one', () => {

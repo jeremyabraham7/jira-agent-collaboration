@@ -7,7 +7,7 @@ const { tmpDir } = require('./helpers');
 const { loadConfig, normalizeConfig, findConfigPath, blocksName } = require('../lib/config');
 const { ConfigError } = require('../lib/errors');
 
-const RAW = { site: 'example.atlassian.net', project: { key: 'TEAM' }, initiatives: { checkout: { epic: 'TEAM-12' } } };
+const RAW = { site: 'example.atlassian.net', project: { key: 'TEAM' }, initiatives: { checkout: { epics: ['TEAM-12'] } } };
 
 test('loadConfig walks up to .jira-agent.json and fills defaults', () => {
   const root = tmpDir();
@@ -17,11 +17,10 @@ test('loadConfig walks up to .jira-agent.json and fills defaults', () => {
   const { config, path: p } = loadConfig({ cwd: nested });
   assert.equal(p, path.join(root, '.jira-agent.json'));
   assert.equal(findConfigPath(nested), p);
-  assert.equal(config.labels.kindPrefix, 'kind-');
+  assert.equal(config.labels.need, 'jac-need');
   assert.equal(config.nudges.commentChars, 700);
   assert.equal(config.cacheMinutes, 5);
-  assert.deepEqual(config.hierarchy.focus, ['Story', 'Task']);
-  assert.deepEqual(config.initiatives.checkout, { epic: 'TEAM-12', epics: ['TEAM-12'], branches: [] });
+  assert.deepEqual(config.initiatives.checkout, { epics: ['TEAM-12'], branches: [] });
   assert.deepEqual(config.decideByWeekdays, [2, 4]);
 });
 
@@ -46,34 +45,74 @@ test('normalizeConfig rejects an initiative without an epic key', () => {
     (e) => e instanceof ConfigError && /checkout/.test(e.message));
 });
 
-test('v2 defaults are present and old keys still load', () => {
-  const c = normalizeConfig({ initiatives: { Launch: { epic: 'TEAM-1' } } });
-  assert.deepEqual(c.initiatives.Launch.epics, ['TEAM-1']);
-  assert.equal(c.initiatives.Launch.epic, 'TEAM-1');
+test('the defaults hold only the v2 keys', () => {
+  const c = normalizeConfig({ initiatives: { Launch: { epics: ['TEAM-1'] } } });
+  assert.deepEqual(c.initiatives.Launch, { epics: ['TEAM-1'], branches: [] });
   assert.equal(c.dating.mode, 'dates'); assert.equal(c.labels.need, 'jac-need');
-  assert.deepEqual(c.links.blocks, { id: null, name: 'Blocks' });
+  assert.deepEqual(c.links, { blocks: { id: null, name: 'Blocks' } });
   assert.equal('baseUrl' in c, false);
   assert.deepEqual(c.types, { focus: null, work: [], task: null, decision: null, step: null });
   assert.deepEqual(c.statuses, {});
-  assert.deepEqual(c.actions.work, { start: null, 'submit-review': null, 'submit-verify': null, 'request-changes': null, close: null });
-  assert.deepEqual(c.actions.step, { start: null, close: null });
-  assert.equal(c.actions.item.approve, null);
-  assert.deepEqual(c.actions.focus, { start: null, close: null, 'submit-review': null });
+  assert.deepEqual(c.actions, {
+    work: { start: null, 'submit-review': null, 'submit-verify': null, 'request-changes': null, close: null },
+    step: { start: null, close: null },
+  });
   assert.deepEqual(c.resolutions, { done: null, wontDo: null });
-  assert.deepEqual(c.labels, { kindPrefix: 'kind-', need: 'jac-need', decision: 'jac-decision', verify: 'jac-verify', later: 'later' });
+  assert.deepEqual(c.labels, { need: 'jac-need', decision: 'jac-decision', verify: 'jac-verify', later: 'later' });
   assert.deepEqual(c.fields, { startDate: null, flagged: null, sprint: null, reviewer: null });
   assert.deepEqual(c.verify, { mode: 'subtask' });
   assert.deepEqual(c.codeHost, { provider: null, host: null, projects: [], defaultProject: null, devPanel: false,
     major: { lines: 400, files: 20, sensitivePaths: [] } });
   assert.deepEqual(c.createDefaults, {});
   assert.deepEqual(c.tool, { minVersion: null });
-  assert.deepEqual(c.github, { repos: [], defaultRepo: null });
-  assert.equal(c.links.review, 'Relates');
+  for (const key of ['hierarchy', 'issueTypeIds', 'stages', 'github']) assert.equal(key in c, false, key);
 });
 
-test('initiatives accept epics (new) and keep epic as the first key', () => {
+test('a config with an old key is rejected with the re-init instruction', () => {
+  assert.throws(() => normalizeConfig({ hierarchy: { initiative: 'Epic' } }), /hierarchy is from an older jac; run "jac init"/);
+  assert.throws(() => normalizeConfig({ github: { repos: [] } }), /github is from an older jac/);
+  const cases = [
+    [{ issueTypeIds: { Epic: '10001' } }, 'issueTypeIds'],
+    [{ stages: { done: ['Done'] } }, 'stages'],
+    [{ actions: { item: { close: 'Done' } } }, 'actions.item'],
+    [{ actions: { focus: { start: 'Start' } } }, 'actions.focus'],
+    [{ labels: { kindPrefix: 'kind-' } }, 'labels.kindPrefix'],
+    [{ links: { review: 'Relates' } }, 'links.review'],
+    [{ initiatives: { checkout: { epic: 'TEAM-12' } } }, 'initiatives.checkout.epic'],
+    [{ initiatives: { checkout: { epics: ['TEAM-12'], epic: 'TEAM-12' } } }, 'initiatives.checkout.epic'],
+  ];
+  for (const [raw, key] of cases) {
+    assert.throws(() => normalizeConfig(raw), (e) => e instanceof ConfigError
+      && e.message === `${key} is from an older jac; run "jac init" and "jac workflow discover --write"`, key);
+  }
+  // A null value is still the old key.
+  assert.throws(() => normalizeConfig({ github: null }), /github is from an older jac/);
+});
+
+test('loadConfig names the file when it rejects an old key', () => {
+  const root = tmpDir();
+  const file = path.join(root, '.jira-agent.json');
+  fs.writeFileSync(file, JSON.stringify({ ...RAW, stages: { done: ['Done'] } }));
+  assert.throws(() => loadConfig({ cwd: root }), (e) => e instanceof ConfigError
+    && e.message === `${file}: stages is from an older jac; run "jac init" and "jac workflow discover --write"`);
+});
+
+test('a person with the old github key is told to rename it to login', () => {
+  assert.throws(() => normalizeConfig({ people: { alex: { accountId: 'acc-alex', name: 'Alex Rivera', github: 'alex-r' } } }),
+    (e) => e instanceof ConfigError && e.message === 'people.alex.github is from an older jac; rename it to "login"');
+  const c = normalizeConfig({ people: { alex: { accountId: 'acc-alex', name: 'Alex Rivera', login: 'alex-r' } } });
+  assert.equal(c.people.alex.login, 'alex-r');
+});
+
+test('a status entry may have no stage: { name, category } is valid', () => {
+  const c = normalizeConfig({ statuses: { 10100: { name: 'To Do', category: 'new' }, 10101: { name: 'In Progress', category: 'indeterminate', stage: 'developing' } } });
+  assert.deepEqual(c.statuses['10100'], { name: 'To Do', category: 'new' });
+  assert.equal(c.statuses['10101'].stage, 'developing');
+});
+
+test('initiatives take epics as a list of keys', () => {
   const c = normalizeConfig({ initiatives: { Launch: { epics: ['TEAM-1', 'TEAM-2'], branches: ['feat/launch-*'] } } });
-  assert.deepEqual(c.initiatives.Launch, { epics: ['TEAM-1', 'TEAM-2'], epic: 'TEAM-1', branches: ['feat/launch-*'] });
+  assert.deepEqual(c.initiatives.Launch, { epics: ['TEAM-1', 'TEAM-2'], branches: ['feat/launch-*'] });
 });
 
 test('links.blocks accepts a string or { id, name }, and blocksName reads either', () => {
@@ -109,19 +148,18 @@ test('an invalid dating.mode, verify.mode, codeHost.provider or stage is a Confi
 });
 
 test('normalizeConfig keeps user overrides and merges nested defaults', () => {
-  const c = normalizeConfig({ ...RAW, nudges: { commentChars: 10 }, labels: { kindPrefix: 'k-' } });
+  const c = normalizeConfig({ ...RAW, nudges: { commentChars: 10 }, labels: { later: 'someday' } });
   assert.equal(c.nudges.commentChars, 10);
   assert.equal(c.nudges.descriptionChars, 1500);
-  assert.equal(c.labels.kindPrefix, 'k-');
+  assert.equal(c.labels.later, 'someday');
+  assert.equal(c.labels.need, 'jac-need');
   assert.equal(c.project.key, 'TEAM');
-  assert.deepEqual(c.stages.done, []);
 });
 
 test('config.example.json normalizes without error', () => {
   const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.example.json'), 'utf8'));
   const c = normalizeConfig(raw);
-  assert.equal(c.initiatives.checkout.epic, 'TEAM-12');
-  assert.deepEqual(c.initiatives.checkout.epics, ['TEAM-12']);
+  assert.equal(c.initiatives.checkout.epics[0], 'TEAM-12');
   assert.equal(c.codeHost.defaultProject, 'example/app');
 });
 
@@ -129,7 +167,7 @@ test('the EPIC_CONFIG test helper normalizes, and epicConfig overlays shallowly 
   const { EPIC_CONFIG, epicConfig } = require('./helpers');
   const c = epicConfig();
   assert.deepEqual(c.initiatives.Launch.epics, ['TEAM-1', 'TEAM-2']);
-  assert.equal(c.initiatives.Platform.epic, 'TEAM-3');
+  assert.deepEqual(c.initiatives.Platform.epics, ['TEAM-3']);
   assert.deepEqual(c.links.blocks, { id: '10000', name: 'Blocks' });
   assert.equal(c.people.alex.login, 'alex-r');
   const over = epicConfig({ codeHost: { provider: 'gitlab' } });

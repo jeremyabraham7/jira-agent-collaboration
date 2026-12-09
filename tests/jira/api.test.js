@@ -11,18 +11,18 @@ const { loadFixture, tmpDir, epicConfig } = require('../helpers');
 const config = {
   site: 'fake.atlassian.net',
   project: { key: 'TEAM', id: '10000' },
-  issueTypeIds: { Epic: '10001', Task: '10002', Bug: '10003', 'Sub-task': '10004' },
-  people: { sam: { accountId: 'acc-sam', name: 'Sam Okafor', github: 'sam' } },
-  links: { review: 'Relates', blocks: 'Blocks' },
-  github: { repos: [], defaultRepo: 'example/app' },
+  people: { sam: { accountId: 'acc-sam', name: 'Sam Okafor', login: 'sam' } },
+  links: { blocks: 'Blocks' },
 };
+// lib/cli/context.js builds this from the code host; here `PR #n` links to example/app.
+const linkRef = (t) => (/^PR #\d+$/.test(t) ? `https://github.com/example/app/pull/${t.slice(4)}` : null);
 
 function make({ seed: mutate, cfg, warn } = {}) {
   const seed = loadFixture('basic-project');
   if (mutate) mutate(seed);
   const fake = createFakeJira(seed);
   const warnings = [];
-  const jira = createJira(fake.transport, cfg || config, { warn: warn || ((m) => warnings.push(m)) });
+  const jira = createJira(fake.transport, cfg || config, { warn: warn || ((m) => warnings.push(m)), linkRef });
   return { ...fake, jira, warnings };
 }
 
@@ -64,7 +64,7 @@ test('getIssue passes fields and expand', async () => {
 test('createIssue builds a sub-task payload with ids and ADF', async () => {
   const { jira, calls } = make();
   const made = await jira.createIssue({
-    typeName: 'Sub-task', parentKey: 'TEAM-3', summary: 'Do it', descriptionMd: 'Ask @sam about PR #7',
+    typeId: '10004', parentKey: 'TEAM-3', summary: 'Do it', descriptionMd: 'Ask @sam about PR #7',
     assigneeId: 'acc-sam', labels: ['kind-review'], due: '2026-12-01',
   });
   assert.equal(made.key, 'TEAM-6');
@@ -83,14 +83,13 @@ test('createIssue builds a sub-task payload with ids and ADF', async () => {
 
 test('createIssue uses Task id 10002 and omits description when Markdown is blank', async () => {
   const { jira, calls } = make();
-  await jira.createIssue({ typeName: 'Task', parentKey: 'TEAM-1', summary: 'Plain', descriptionMd: '  \n ', extraFields: { customfield_10021: [{ value: 'Impediment' }] } });
+  await jira.createIssue({ typeId: '10002', parentKey: 'TEAM-1', summary: 'Plain', descriptionMd: '  \n ', extraFields: { customfield_10021: [{ value: 'Impediment' }] } });
   const { fields } = lastCall(calls).body;
   assert.equal(fields.issuetype.id, '10002');
   assert.equal('description' in fields, false);
   assert.equal('parent' in fields, true);
   assert.equal('duedate' in fields, false);
   assert.deepEqual(fields.customfield_10021, [{ value: 'Impediment' }]);
-  await assert.rejects(jira.createIssue({ typeName: 'Nope', summary: 'x' }), /Nope/);
 });
 
 test('editIssue sends fields and update as given', async () => {
@@ -125,13 +124,6 @@ test('comments: add, list as plain text oldest first, update', async () => {
   assert.equal(list[1].body.type, 'doc');
   await jira.putComment('TEAM-2', id, jira.toAdf('Edited'));
   assert.equal((await jira.listComments('TEAM-2'))[1].text, 'Edited');
-});
-
-test('description: read raw ADF and put an edited document back', async () => {
-  const { jira } = make();
-  const doc = jira.toAdf('Body with **bold**');
-  await jira.putDescription('TEAM-2', doc);
-  assert.deepEqual(await jira.getDescription('TEAM-2'), doc);
 });
 
 test('listComments follows pages', async () => {
@@ -385,11 +377,10 @@ test('createIssue sets reporter, start date, fix versions and a type id', async 
   assert.deepEqual(stored.fixVersions.map((v) => v.name), ['1.4']);
 });
 
-test('createIssue still resolves typeName through issueTypeIds and rejects an unknown one', async () => {
+test('createIssue without a type id is refused before any request', async () => {
   const { jira, calls } = make();
-  await jira.createIssue({ typeName: 'Task', summary: 'By name' });
-  assert.equal(calls.find((c) => c.method === 'POST' && c.path === '/rest/api/3/issue').body.fields.issuetype.id, '10002');
-  await assert.rejects(() => jira.createIssue({ typeName: 'Nope', summary: 'x' }), /unknown issue type/);
+  await assert.rejects(() => jira.createIssue({ typeName: 'Task', summary: 'By name' }), /no issue type id/);
+  assert.equal(calls.length, 0);
 });
 
 test('linkIssues takes a link type id and prefers it in the POST body', async () => {
