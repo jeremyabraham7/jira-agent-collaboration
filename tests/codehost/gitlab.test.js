@@ -253,6 +253,10 @@ test('unavailable reasons name glab and the host', async () => {
   assert.equal(await other.available(), false);
   assert.equal(other.unavailableReason, 'glab is not authenticated for gitlab.example.com (run "glab auth login --hostname gitlab.example.com")');
   await assert.rejects(other.listOpen('group/sub/app'), (err) => err instanceof JacError && err.message === `merge requests unavailable: ${other.unavailableReason}`);
+  // The host comes from the remote or the config: the printed command quotes it.
+  const odd = createGitlabHost({ exec: async () => { throw Object.assign(new Error('x'), { code: 1 }); }, host: 'code$(id).example.com' });
+  assert.equal(await odd.available(), false);
+  assert.match(odd.unavailableReason, /glab auth login --hostname 'code\$\(id\)\.example\.com'"\)$/);
   await assert.rejects(slow.get('group/sub/app', 12), (err) => err instanceof JacError && err.code === 'ETIMEDOUT');
   const unconfigured = createGitlabHost({ host: HOST });
   assert.equal(await unconfigured.available(), false);

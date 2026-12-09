@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir } = require('./helpers');
-const { loadCredentials } = require('../lib/credentials');
+const { loadCredentials, userCodeHosts } = require('../lib/credentials');
 const { JacError } = require('../lib/errors');
 
 function homeWith(creds, mode = 0o600) {
@@ -34,6 +34,13 @@ test('loadCredentials reads the file when env is absent', () => {
 test('loadCredentials warns when the credentials file is group/world readable', () => {
   const c = loadCredentials({ env: {}, home: homeWith(FILE, 0o644) });
   assert.match(c.warnings[0], /chmod 600/);
+  // The path is shell-quoted in the printed command.
+  const spaced = path.join(tmpDir(), 'my home');
+  fs.mkdirSync(path.join(spaced, '.config', 'jira-agent'), { recursive: true });
+  const file = path.join(spaced, '.config', 'jira-agent', 'credentials.json');
+  fs.writeFileSync(file, JSON.stringify(FILE));
+  fs.chmodSync(file, 0o644);
+  assert.ok(loadCredentials({ env: {}, home: spaced }).warnings[0].endsWith(`run: chmod 600 '${file}'`));
 });
 
 test('loadCredentials error never includes the token', () => {
@@ -95,4 +102,17 @@ test('loadCredentials reads baseUrl from JIRA_BASE_URL or the file, and omits it
   assert.equal(fromFile.baseUrl, 'https://api.atlassian.com/ex/jira/def');
   assert.equal(loadCredentials({ env: ENV, home: tmpDir() }).baseUrl, undefined);
   assert.equal(loadCredentials({ env: {}, home: homeWith(FILE) }).baseUrl, undefined);
+});
+
+test('userCodeHosts: the hosts the user allowed for codeHost.host, from JAC_CODE_HOSTS and the credentials file', () => {
+  assert.deepEqual(userCodeHosts({ env: {}, home: tmpDir() }), []);
+  assert.deepEqual(userCodeHosts({ env: { JAC_CODE_HOSTS: ' GHE.example.com, ,code.example.com ' }, home: tmpDir() }), ['ghe.example.com', 'code.example.com']);
+  // Read from the file even when the Jira credentials come from the environment.
+  const home = homeWith({ ...FILE, codeHosts: ['Gitlab.Example.com', 7, ''] });
+  assert.deepEqual(userCodeHosts({ env: { ...ENV, JAC_CODE_HOSTS: 'ghe.example.com' }, home }), ['ghe.example.com', 'gitlab.example.com']);
+  // A file that is not JSON, or has no list, allows nothing (and never throws).
+  const bad = homeWith(FILE);
+  fs.writeFileSync(path.join(bad, '.config', 'jira-agent', 'credentials.json'), '{not json');
+  assert.deepEqual(userCodeHosts({ env: {}, home: bad }), []);
+  assert.deepEqual(userCodeHosts({ env: {}, home: homeWith({ ...FILE, codeHosts: 'ghe.example.com' }) }), []);
 });

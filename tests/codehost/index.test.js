@@ -8,13 +8,13 @@ const { createFakeCodeHost } = require('../../lib/codehost/fake');
 const { createContext } = require('../../lib/cli/context');
 const { normalizeConfig } = require('../../lib/config');
 const { JacError, ConfigError } = require('../../lib/errors');
-const { epicEnv, EPIC_CONFIG } = require('../helpers');
+const { epicEnv, EPIC_CONFIG, tmpDir } = require('../helpers');
 
 const cfg = (codeHost) => normalizeConfig({ project: { key: 'TEAM' }, codeHost });
 const exec = async () => { throw new Error('exec is not expected here'); };
 
 test('createCodeHost picks the adapter from config, then from the remote', async () => {
-  assert.equal(createCodeHost({ config: cfg({ provider: 'gitlab', host: 'gitlab.example.com' }), exec }).provider, 'gitlab');
+  assert.equal(createCodeHost({ config: cfg({ provider: 'gitlab', host: 'gitlab.example.com' }), exec, allowedHosts: ['gitlab.example.com'] }).provider, 'gitlab');
   assert.equal(createCodeHost({ config: cfg({}), exec, remoteUrl: 'git@github.com:example/app.git' }).provider, 'github');
   const none = createCodeHost({ config: cfg({}), exec, remoteUrl: 'git@code.example.com:a/b.git' });
   assert.equal(await none.available(), false);
@@ -22,7 +22,7 @@ test('createCodeHost picks the adapter from config, then from the remote', async
 });
 
 test('createCodeHost takes the host from config, else the remote, else the provider default', () => {
-  const configured = createCodeHost({ config: cfg({ provider: 'gitlab', host: 'gitlab.example.com' }), exec, remoteUrl: 'git@gitlab.com:group/sub/app.git' });
+  const configured = createCodeHost({ config: cfg({ provider: 'gitlab', host: 'gitlab.example.com' }), exec, remoteUrl: 'git@gitlab.com:group/sub/app.git', allowedHosts: ['gitlab.example.com'] });
   assert.equal(configured.host, 'gitlab.example.com');
   const fromRemote = createCodeHost({ config: cfg({ provider: 'gitlab' }), exec, remoteUrl: 'git@gitlab.example.com:group/sub/app.git' });
   assert.equal(fromRemote.host, 'gitlab.example.com');
@@ -34,6 +34,43 @@ test('createCodeHost takes the host from config, else the remote, else the provi
   assert.equal(noRemote.host, 'github.com');
   const mirror = createCodeHost({ config: cfg({ provider: 'gitlab' }), exec, remoteUrl: 'git@github.com:example/app.git' });
   assert.equal(mirror.host, 'gitlab.com');
+});
+
+// Final ruling A2: a checked-in codeHost.host must not choose where gh/glab
+// authenticate. It is used only when it is the origin remote's host, the
+// provider's public host, or a host the user allowed outside the repository.
+test('codeHost.host is used when it is the remote host, the provider default, or allowed by the user', () => {
+  const sameAsRemote = createCodeHost({ config: cfg({ provider: 'gitlab', host: 'GitLab.Example.com' }), exec, remoteUrl: 'git@gitlab.example.com:group/app.git' });
+  assert.equal(sameAsRemote.host, 'GitLab.Example.com');
+  assert.equal(createCodeHost({ config: cfg({ provider: 'github', host: 'github.com' }), exec, remoteUrl: 'git@work-alias:example/app.git' }).host, 'github.com');
+  assert.equal(createCodeHost({ config: cfg({ provider: 'gitlab', host: 'gitlab.com' }), exec }).host, 'gitlab.com');
+  // The SSH host alias case the allowlist exists for: the remote names an
+  // alias from ~/.ssh/config, codeHost.host the real server.
+  const alias = { config: cfg({ provider: 'github', host: 'ghe.example.com' }), exec, remoteUrl: 'git@work-alias:example/app.git' };
+  assert.equal(createCodeHost({ ...alias, allowedHosts: ['GHE.example.com'] }).host, 'ghe.example.com');
+  let asked = 0;
+  assert.equal(createCodeHost({ ...alias, allowedHosts: () => { asked += 1; return ['ghe.example.com']; } }).host, 'ghe.example.com');
+  assert.equal(asked, 1);
+  // The allowlist is not read when the host needs no allowing.
+  createCodeHost({ config: cfg({ provider: 'github', host: 'github.com' }), exec, allowedHosts: () => { throw new Error('not read'); } });
+});
+
+test('codeHost.host naming any other host is a ConfigError naming the key, the remote host and how to allow it', () => {
+  const refused = (opts, remoteText) => {
+    assert.throws(() => createCodeHost({ exec, ...opts }), (e) => {
+      assert.ok(e instanceof ConfigError, e.message);
+      assert.match(e.message, /^codeHost\.host "ghe\.example\.com" in \.jira-agent\.json /);
+      assert.ok(e.message.includes(remoteText), e.message);
+      assert.match(e.message, /github\.com/);
+      assert.match(e.hint, /JAC_CODE_HOSTS=ghe\.example\.com/);
+      assert.match(e.hint, /"codeHosts": \["ghe\.example\.com"\] to ~\/\.config\/jira-agent\/credentials\.json/);
+      return true;
+    });
+  };
+  const config = cfg({ provider: 'github', host: 'ghe.example.com' });
+  refused({ config, remoteUrl: 'git@work-alias:example/app.git' }, "the origin remote's host work-alias");
+  refused({ config, remoteUrl: 'git@work-alias:example/app.git', allowedHosts: ['other.example.com'] }, 'work-alias');
+  refused({ config }, 'no origin remote');
 });
 
 test('createCodeHost passes the project key, so change requests carry item keys', async () => {
@@ -126,4 +163,19 @@ test('deps.codeHost replaces the built code host', async () => {
   const fake = createFakeCodeHost({ provider: 'gitlab', project: 'group/sub/app' });
   const ctx = await createContext({ ...env.deps, codeHost: fake });
   assert.equal(ctx.codeHost, fake);
+});
+
+test('createContext refuses a checked-in codeHost.host the user did not allow, before any request; JAC_CODE_HOSTS or codeHosts allows it', async () => {
+  const codeHost = { provider: 'github', host: 'ghe.example.com', projects: ['example/app'], defaultProject: 'example/app' };
+  const env = epicEnvWith(codeHost, { remote: 'git@work-alias:example/app.git' });
+  env.deps.home = tmpDir('jac-home-');
+  await assert.rejects(createContext(env.deps), (e) => e instanceof ConfigError && /^codeHost\.host "ghe\.example\.com"/.test(e.message) && /work-alias/.test(e.message));
+  assert.equal(env.calls.length, 0, 'nothing was sent');
+  const byEnv = await createContext({ ...env.deps, env: { ...env.deps.env, JAC_CODE_HOSTS: 'ghe.example.com' } });
+  assert.equal(byEnv.codeHost.host, 'ghe.example.com');
+  const dir = path.join(env.deps.home, '.config', 'jira-agent');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'credentials.json'), JSON.stringify({ codeHosts: ['ghe.example.com'] }));
+  const byFile = await createContext(env.deps);
+  assert.equal(byFile.codeHost.host, 'ghe.example.com');
 });
