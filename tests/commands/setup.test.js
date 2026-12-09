@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { epicEnv, fakeHost, tmpDir, writes } = require('../helpers');
+const { epicEnv, fakeHost, cr, tmpDir, writes } = require('../helpers');
 const { normalizeConfig } = require('../../lib/config');
 
 const configFile = (env) => path.join(env.cwd, '.jira-agent.json');
@@ -163,10 +163,14 @@ test('discover proposes statuses and actions by id and finds the sprint and flag
   const r = await env.jac(['workflow', 'discover']);
   assert.equal(r.code, 0, r.stderr);
   const p = proposalOf(r.stdout);
-  assert.deepEqual(p.statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
+  // Only action targets get a stage; the rest take one from their category when read.
+  // To Do keeps its hand-set stage in the config, so only Parked is listed as unmapped.
+  assert.deepEqual(p.statuses['10100'], { name: 'To Do', category: 'new' });
   assert.deepEqual(p.statuses['10102'], { name: 'In Review', category: 'indeterminate', stage: 'in-review' });
   assert.deepEqual(p.statuses['10104'], { name: 'Verifying', category: 'indeterminate', stage: 'verifying' });
-  assert.deepEqual(p.statuses['10199'], { name: 'Parked', category: 'indeterminate', stage: 'developing' });
+  assert.deepEqual(p.statuses['10199'], { name: 'Parked', category: 'indeterminate' });
+  assert.deepEqual(p.statuses['10101'], { name: 'In Progress', category: 'indeterminate', stage: 'developing' });
+  assert.match(r.stdout, /^\/\/ unmapped \(no stage written\): Parked \(10199\); sync-reviews --apply will not move items out of them; add a stage by hand to opt in$/m);
   assert.deepEqual(p.statuses['10103'], { name: 'Done', category: 'done', stage: 'done' });
   // Parked is a second developing status: the start target is the one a transition from To Do reaches.
   assert.deepEqual(p.actions.work, {
@@ -209,8 +213,9 @@ test('discover --write keeps hand-set values and unions the rest', async () => {
   assert.equal(after.fields.flagged, 'customfield_10099');
   assert.equal(after.actions.work.close, '10103');
   // Unset: filled from the proposal.
-  assert.deepEqual(after.statuses['10199'], { name: 'Parked', category: 'indeterminate', stage: 'developing' });
-  assert.equal(after.statuses['10100'].stage, 'backlog');
+  assert.deepEqual(after.statuses['10199'], { name: 'Parked', category: 'indeterminate' });
+  assert.deepEqual(after.statuses['10100'], { name: 'To Do', category: 'new' });
+  assert.equal(after.statuses['10103'].stage, 'done');
   assert.equal(after.actions.work.start, '10101');
   assert.equal(after.actions.work['submit-review'], '10102');
   assert.deepEqual(after.actions.step, { start: '10101', close: '10103' });
@@ -229,6 +234,29 @@ test('discover --write keeps hand-set values and unions the rest', async () => {
   assert.match(r.stdout, /kept \(already set\): .*statuses\.10102.*fields\.flagged/);
   assert.match(r.stdout, /written: .*actions\.work\.start = 10101/);
   assert.doesNotThrow(() => normalizeConfig(after));
+});
+
+test('after discover --write, sync-reviews --apply moves an item from a mapped status but not from an unmapped hold status', async () => {
+  const reviewOf = (id, key) => cr({ id, title: `${key} change`, reviewers: [{ login: 'jo-l', state: 'requested' }] });
+  const env = epicEnv({
+    codeHost: fakeHost([reviewOf(41, 'TEAM-10'), reviewOf(42, 'TEAM-22')]),
+    mutate: (seed, config) => { config.statuses = {}; },
+  });
+  assert.equal((await env.jac(['workflow', 'discover', '--write'])).code, 0);
+  const statuses = readConfig(env).statuses;
+  assert.equal(statuses['10101'].stage, 'developing');
+  assert.equal(statuses['10199'].stage, undefined);
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  assert.equal(env.state.issueByKey('TEAM-22').status, 'Parked');
+});
+
+test('discover reads create metadata fresh, never through the cache', async () => {
+  const env = epicEnv();
+  assert.equal((await env.jac(['workflow', 'discover'])).code, 0);
+  assert.equal((await env.jac(['doctor'])).code, 0);
+  assert.deepEqual(fs.readdirSync(env.cacheDir).filter((f) => f.includes('createmeta')), []);
 });
 
 test('discover lists several schema candidates as guesses and --write leaves the field unset', async () => {
@@ -281,16 +309,18 @@ test('doctor is all ok on a healthy board and prints an Assumptions block', asyn
   devPanelHits(env);
   const r = await doctor(env);
   assert.equal(r.code, 0, r.stdout);
+  // The only non-ok line: writing an issue property cannot be checked read-only.
   const bad = r.lines.filter((l) => !l.startsWith('ok   '));
-  assert.deepEqual(bad, [], r.stdout);
+  assert.deepEqual(bad, ['warn issue property jac.flag: reads work and EDIT_ISSUES is granted; writing was not verified (doctor is read-only)'], r.stdout);
   for (const re of [
     /^ok {3}config /, /^ok {3}credentials \(injected transport\)/, /^ok {3}myself \(Alex Rivera\)/, /^ok {3}project TEAM \(id 10000\)/,
     /^ok {3}type focus: Epic \(10001\)/, /^ok {3}type step: Sub-task \(10004\)/, /^ok {3}kind need: Task \(10003\) \+ label "jac-need"/,
     /^ok {3}epic TEAM-1 \(Launch\)/, /^ok {3}epic TEAM-3 \(Platform\)/,
     /^ok {3}status 10199 Parked is not in config: stage from its category \(developing\)/,
-    /^ok {3}action work\.start -> In Progress \(10101\), reachable from .*To Do/,
+    /^ok {3}action work\.start -> In Progress \(10101\), reachable from To Do$/,
+    /^ok {3}action work\.request-changes -> In Progress \(10101\), reachable from In Review$/,
     /^ok {3}action step\.close -> Done \(10103\)/,
-    /^ok {3}close work: "Done" \(31\) asks for a resolution; jac sends Done \(10000\)/,
+    /^ok {3}close work: "Done" \(31\) asks for a resolution; jac sends Done \(10000\), and Won't Do \(10001\) for decide --wont-do/,
     /^ok {3}close step: "Done" \(41\) has no resolution field; Jira sets it/,
     /^ok {3}link type Blocks \(10000\): outward "blocks", inward "is blocked by"/,
     /^ok {3}field sprint: Sprint \(customfield_10020\)/,
@@ -312,7 +342,6 @@ test('doctor is all ok on a healthy board and prints an Assumptions block', asyn
     /^ok {3}sprint field is readable/m,
     /^ok {3}resolution is on the close screen/m,
     /^ok {3}tool\.minVersion is not set/m,
-    /^ok {3}issue property jac\.flag: reads work and EDIT_ISSUES is granted; a write was not tried \(doctor is read-only\)/m,
   ]) assert.match(tail, re);
   // Read-only, and nothing printed on stderr.
   assert.deepEqual(writes(env), []);
@@ -397,6 +426,20 @@ test('doctor warns when the GitLab Jira integration has transitions enabled', as
   assert.ok(lineFor(r2.lines, /^ok {3}GitLab Jira integration on group\/sub\/app: issue transitions are off/), r2.stdout);
   assert.ok(lineFor(r2.lines, /^ok {3}merge request approvals on group\/sub\/app: 2 required/), r2.stdout);
 
+  // Settings nested under `properties` (the believed live shape) are read first.
+  const nested = epicEnv({
+    mutate: configure,
+    codeHost: gitlab({
+      jiraIntegration: { active: true, commit_events: true, merge_requests_events: false, properties: { jira_issue_transition_id: '31' } },
+      approvalsRequired: 0,
+    }),
+  });
+  const r4 = await doctor(nested);
+  assert.ok(lineFor(r4.lines, /^warn GitLab Jira integration on group\/sub\/app transitions issues on commit events/), r4.stdout);
+  const silent = epicEnv({ mutate: configure, codeHost: gitlab({ jiraIntegration: { active: true, commit_events: true, properties: {} }, approvalsRequired: 0 }) });
+  const r5 = await doctor(silent);
+  assert.ok(lineFor(r5.lines, /^warn GitLab Jira integration on group\/sub\/app: could not tell whether issue transitions are on/), r5.stdout);
+
   const unreadable = epicEnv({ mutate: configure, codeHost: gitlab({}) });
   const r3 = await doctor(unreadable);
   assert.ok(lineFor(r3.lines, /^warn GitLab Jira integration on group\/sub\/app: could not read/), r3.stdout);
@@ -435,7 +478,8 @@ test('doctor fails for unknown ids and a missing reviewer field, and warns for s
     /^fail resolution wontDo: 10888 is not a resolution on this site/,
     /^fail field startDate: customfield_10666 is not a field on this site/,
     /^fail field reviewer: verify\.mode is "status" but fields\.reviewer is not set/,
-    /^warn field sprint: dating\.mode is "sprint" but fields\.sprint is not set/,
+    /^fail field sprint: dating\.mode is "sprint" but fields\.sprint is not set/,
+    /^fail close work: "Done" \(31\) does not offer resolutions\.wontDo 10888/,
     /^warn people without a code-host login: pat \(add people\.pat\.login\)/,
   ]) assert.ok(lineFor(r.lines, re), `${re} in\n${r.stdout}`);
 });
@@ -558,4 +602,59 @@ test('doctor fails without a config file and with a minVersion above this versio
   const r2 = await doctor(newer);
   assert.equal(r2.code, 1);
   assert.ok(lineFor(r2.lines, /^fail tool\.minVersion 99\.0\.0 is newer than this jac \(\d+\.\d+\.\d+\)/), r2.stdout);
+});
+
+test('doctor checks reachability from the stages an action starts from', async () => {
+  // No "Back to work": In Progress is reached only from To Do and Parked, never from review.
+  const noWayBack = epicEnv({
+    mutate: (seed) => {
+      for (const type of ['Story', 'Task', 'Bug']) {
+        for (const from of ['In Review', 'Verifying']) seed.workflows[type][from] = seed.workflows[type][from].filter((t) => t.id !== '23');
+      }
+    },
+  });
+  devPanelHits(noWayBack);
+  const r = await doctor(noWayBack);
+  assert.ok(lineFor(r.lines, /^warn action work\.request-changes -> In Progress \(10101\) is reached only from To Do, Parked; expected from in-review or verifying/), r.stdout);
+
+  // No open item in review or verifying: nothing to sample.
+  const none = epicEnv({ mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-11').status = 'In Progress'; } });
+  devPanelHits(none);
+  const r2 = await doctor(none);
+  assert.ok(lineFor(r2.lines, /^warn action work\.request-changes -> In Progress \(10101\): could not verify \(no issue in in-review or verifying to sample\)/), r2.stdout);
+});
+
+test('doctor checks every transition into the close status, and reads the screens fresh on a re-run', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      for (const type of ['Story', 'Task', 'Bug']) seed.workflows[type].Parked.push({ id: '33', name: 'Abandon', to: 'Done' });
+      seed.transitionScreens['33'] = { resolution: { required: true } };
+      seed.createmetaFields.Bug = seed.createmetaFields.Bug.filter((f) => f !== 'customfield_10015');
+    },
+  });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.ok(lineFor(r.lines, /^ok {3}close work: "Done" \(31\) asks for a resolution/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}close work: "Abandon" \(33\) asks for a resolution/), r.stdout);
+  assert.ok(lineFor(r.lines, /^warn create screen Bug \(10005\) lacks Start date/), r.stdout);
+  // An admin fixes the screen; the re-run sees it.
+  env.state.createmetaFields.Bug.push('customfield_10015');
+  const again = await doctor(env);
+  assert.ok(lineFor(again.lines, /^ok {3}create screen Bug \(10005\) has Start date/), again.stdout);
+});
+
+test('doctor reads resolutions from the close screen when the resolution list cannot be read', async () => {
+  const env = epicEnv();
+  failing(env, /\/resolution\/search/);
+  const r = await doctor(env);
+  assert.ok(lineFor(r.lines, /^fail resolutions: Internal server error/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}close work: "Done" \(31\) asks for a resolution; jac sends Done \(10000\)/), r.stdout);
+  assert.doesNotMatch(r.stdout, /not a resolution jac can send/);
+});
+
+test('doctor reads the link direction by the outward description', async () => {
+  const env = epicEnv();
+  await doctor(env);
+  const jqls = env.calls.filter((c) => c.path.endsWith('/search/jql')).map((c) => c.body.jql);
+  assert.ok(jqls.includes('project = "TEAM" AND issueLinkType = "blocks"'), jqls.join('\n'));
 });
