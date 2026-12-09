@@ -115,3 +115,42 @@ test('with the code host unavailable the reference still links; with none config
   assert.deepEqual(linkOf(none, 'TEAM-10'), []);
   assert.equal(none.state.issueByKey('TEAM-10').comments.at(-1).body.content[0].content[0].text, 'see PR #12');
 });
+
+test('createContext: me, today, now, branch, output helpers and dry run', async () => {
+  const { createContext } = require('../../lib/cli/context');
+  const env = epicEnv({ branch: 'feat/launch-x' });
+  const ctx = await createContext(env.deps, {});
+  assert.deepEqual([ctx.me.accountId, ctx.me.displayName], ['acc-alex', 'Alex Rivera']);
+  assert.equal(ctx.today, '2026-11-23');
+  assert.equal(ctx.now.toISOString(), '2026-11-23T12:00:00.000Z');
+  assert.equal(ctx.branch, 'feat/launch-x');
+  assert.equal(ctx.dryRun, false);
+  assert.equal(ctx.config.project.key, 'TEAM');
+  ctx.out('hello');
+  ctx.warn('careful');
+  assert.deepEqual(env.io.text(), { stdout: 'hello\n', stderr: 'warning: careful\n' });
+
+  assert.equal((await createContext(epicEnv({ branch: null }).deps, {})).branch, null, 'not a repository');
+  assert.equal((await createContext(epicEnv({ branch: 'HEAD' }).deps, {})).branch, null, 'detached HEAD is no branch');
+
+  const dry = await createContext(env.deps, { 'dry-run': true });
+  assert.equal(dry.dryRun, true);
+  await dry.jira.addComment('TEAM-10', 'hi');
+  assert.match(env.io.text().stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/);
+  assert.ok(!env.calls.some((c) => c.method === 'POST' && c.path.endsWith('/comment')), 'nothing was sent');
+});
+
+test('createContext without JAC_TODAY and JAC_NOW uses the real clock', async () => {
+  const { createContext } = require('../../lib/cli/context');
+  const env = epicEnv({ env: { JAC_TODAY: undefined, JAC_NOW: undefined } });
+  const ctx = await createContext(env.deps, {});
+  assert.match(ctx.today, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(Math.abs(ctx.now.getTime() - Date.now()) < 60000, ctx.now.toISOString());
+});
+
+test('createContext without an injected transport loads credentials', async () => {
+  const { createContext } = require('../../lib/cli/context');
+  const env = epicEnv();
+  delete env.deps.transport;
+  await assert.rejects(createContext({ ...env.deps, home: env.cwd }, {}), /no Jira credentials/);
+});

@@ -47,6 +47,19 @@ test('initiativeForBranch matches a branch to an initiative by its patterns', ()
   assert.equal(initiativeForBranch('feat/platform/index', config), 'Platform');
   assert.equal(initiativeForBranch('fix/other', config), null);
   assert.equal(initiativeForBranch(null, config), null);
+  assert.equal(initiativeForBranch('xfeat/launch-a', config), null, 'anchored');
+  const dots = epicConfig({ initiatives: { A: { epics: ['TEAM-1'], branches: ['rel.1*'] } } });
+  assert.equal(initiativeForBranch('rel.1x', dots), 'A');
+  assert.equal(initiativeForBranch('relx1x', dots), null, 'regex characters are literal');
+});
+
+test('resolveFocus: an exact summary match beats longer substring matches', async () => {
+  const env = epicEnv({
+    mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-2').summary = 'Checkout'; },
+  });
+  const b = await (await createContext(env.deps, {})).board();
+  assert.equal(resolveFocus(b, 'checkout'), b.byKey['TEAM-2']);
+  assert.throws(() => resolveFocus(b, 'check'), (e) => e instanceof JacError && /ambiguous/.test(e.message));
 });
 
 test('focusForBranch finds the Epic of a key in the branch or the code host keys', async () => {
