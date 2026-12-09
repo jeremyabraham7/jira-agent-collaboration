@@ -117,16 +117,36 @@ test('epic-mismatch: an open Epic whose items are all closed, and a closed Epic 
   assert.deepEqual(keys((await report(empty)).groups['epic-mismatch']), []);
 });
 
-test('outside: open Epics of the project that no initiative lists', async () => {
-  const env = epicEnv({
-    mutate: (seed) => {
-      addIssue(seed, { key: 'TEAM-23', type: 'Epic', summary: 'Mobile app', assignee: 'acc-jo' });
-      addIssue(seed, { key: 'TEAM-24', type: 'Epic', summary: 'Old migration', status: 'Done', resolution: 'Done' });
-    },
-  });
+// Two Epics no initiative lists: TEAM-23 open, TEAM-24 closed; and, with
+// `on`, drift.unlistedEpics true.
+const unlistedEpics = (on) => (seed, config) => {
+  addIssue(seed, { key: 'TEAM-23', type: 'Epic', summary: 'Mobile app', assignee: 'acc-jo' });
+  addIssue(seed, { key: 'TEAM-24', type: 'Epic', summary: 'Old migration', status: 'Done', resolution: 'Done' });
+  if (on) config.drift = { unlistedEpics: true };
+};
+// The project-wide search for Epics no initiative lists (jql.epicsOutside).
+const outsideSearches = (env) => env.calls.filter((c) => c.path.endsWith('/search/jql') && /AND type = 10001 AND key not in/.test(String(c.body && c.body.jql)));
+
+test('outside: with drift.unlistedEpics, open Epics of the project that no initiative lists', async () => {
+  const env = epicEnv({ mutate: unlistedEpics(true) });
   const { groups } = await report(env);
   assert.deepEqual(keys(groups.outside), ['TEAM-23']);
   assert.match(groups.outside[0].text, /^TEAM-23 Mobile app — Jo Lindqvist: in no initiative/);
+  assert.equal(outsideSearches(env).length, 1);
+  const r = await env.jac(['drift']);
+  assert.match(r.stdout, /Epics outside every initiative/);
+});
+
+test('outside: off by default, drift neither searches the project for unlisted Epics nor prints the group', async () => {
+  const env = epicEnv({ mutate: unlistedEpics(false) });
+  const { groups } = await report(env);
+  assert.equal('outside' in groups, false);
+  const r = await env.jac(['drift']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /Epics outside every initiative|TEAM-23/);
+  const json = await env.jac(['drift', '--json']);
+  assert.equal('outside' in JSON.parse(json.stdout).groups, false);
+  assert.equal(outsideSearches(env).length, 0, env.calls.map((c) => String(c.body && c.body.jql)).join('\n'));
 });
 
 test('release-overdue names version 1.4 and its open item TEAM-12', async () => {

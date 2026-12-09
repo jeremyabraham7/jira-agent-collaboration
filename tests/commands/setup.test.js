@@ -389,6 +389,19 @@ test('users find prints accountIds and explains empty results', async () => {
 
 // ---- doctor ----------------------------------------------------------------
 
+test('doctor reports the scope label and the drift setting without a network check', async () => {
+  const plain = epicEnv();
+  devPanelHits(plain);
+  const p = await doctor(plain);
+  assert.ok(lineFor(p.lines, /^ok {3}scope: the configured Epics \(no scope\.label\)$/), p.stdout);
+  assert.ok(lineFor(p.lines, /^ok {3}drift: unlisted Epics not searched \(drift\.unlistedEpics false\)$/), p.stdout);
+  const set = epicEnv({ mutate: (seed, config) => { config.scope = { label: 'team-a' }; config.drift = { unlistedEpics: true }; } });
+  devPanelHits(set);
+  const s = await doctor(set);
+  assert.ok(lineFor(s.lines, /^ok {3}scope: the configured Epics and TEAM issues labeled "team-a"; jac adds "team-a" to every issue it creates$/), s.stdout);
+  assert.ok(lineFor(s.lines, /^ok {3}drift: searches TEAM for open Epics no initiative lists \(drift\.unlistedEpics true\)$/), s.stdout);
+});
+
 test('doctor is all ok on a healthy board and prints an Assumptions block', async () => {
   const env = epicEnv();
   devPanelHits(env);

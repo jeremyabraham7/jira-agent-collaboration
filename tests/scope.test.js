@@ -12,7 +12,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { epicEnv, tmpDir, cr, fakeHost, writes, commentTexts } = require('./helpers');
+const { epicEnv, tmpDir, cr, fakeHost, writes, commentTexts, created, stepsOf } = require('./helpers');
 const { RefusalError } = require('../lib/errors');
 const { createContext } = require('../lib/cli/context');
 const { assertInScope, scopeOf } = require('../lib/scope');
@@ -256,4 +256,53 @@ test('--allow-outside pings and unflags an outside blocked issue as before', asy
   assert.deepEqual(commentTexts(env, 'TEAM-91'), [PING_STORED]);
   assert.equal(env.state.issueByKey('TEAM-91').flagged, false);
   assert.doesNotMatch(r.stdout, /not pinged/);
+});
+
+// ---- the scope label on every issue jac creates -----------------------------
+
+test('add stamps the scope label on every kind, beside the kind label', async () => {
+  const cases = [
+    [['work', 'Build the form'], ['team-a']],
+    [['work', 'Polish later', '--later'], ['later', 'team-a']],
+    [['need', 'Logo files', '--assignee', 'sam'], ['jac-need', 'team-a']],
+    [['decision', 'Pick a font', '--assignee', 'alex'], ['jac-decision', 'team-a']],
+  ];
+  for (const [rest, labels] of cases) {
+    const env = epicEnv({ mutate: withLabel() });
+    const r = await env.jac(['add', 'TEAM-1', ...rest]);
+    assert.equal(r.code, 0, `${rest.join(' ')}: ${r.stderr}`);
+    assert.deepEqual(created(env).labels, labels, rest.join(' '));
+  }
+  // Without a scope label a work item still gets no label.
+  const plain = epicEnv();
+  await plain.jac(['add', 'TEAM-1', 'work', 'Build the form']);
+  assert.deepEqual(created(plain).labels, []);
+});
+
+test('the Verify step link creates carries the scope label', async () => {
+  const env = epicEnv({ mutate: withLabel(), codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form' })]) });
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging']);
+  assert.equal(r.code, 0, r.stderr);
+  const verify = stepsOf(env, 'TEAM-10').find((s) => s.labels.includes('jac-verify'));
+  assert.deepEqual(verify.labels, ['jac-verify', 'team-a']);
+});
+
+test('--field and createDefaults still cannot set labels; the refusal names the scope label', async () => {
+  const env = epicEnv({ mutate: withLabel() });
+  const r = await env.jac(['add', 'TEAM-1', 'work', 'x', '--field', 'labels=["team-b"]']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--field labels: jac sets labels itself \(from the kind, --later and scope\.label\)/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('jac never edits the labels of an existing issue, scope label or not', async () => {
+  const env = epicEnv({ mutate: both(scopeSeed, withLabel()) });
+  for (const argv of [['assign', 'TEAM-10', '--to', 'jo'], ['comment', 'TEAM-10', '--text', 'x'], ['done', 'TEAM-12'], ['release', '1.5', 'TEAM-10']]) {
+    const r = await env.jac(argv);
+    assert.equal(r.code, 0, `${argv.join(' ')}: ${r.stderr}`);
+  }
+  for (const call of writes(env)) {
+    assert.doesNotMatch(JSON.stringify(call.body || {}), /"labels"/, `${call.method} ${call.path}`);
+  }
+  assert.deepEqual(env.state.issueByKey('TEAM-10').labels, []);
 });

@@ -210,7 +210,7 @@ test('a required reporter on the create screen is left to Jira; a missing requir
 test('--field and createDefaults cannot set a field jac manages; the refusal names the flag', async () => {
   const env = epicEnv();
   const cases = [
-    [['--field', 'labels=[]'], /--field labels: jac sets labels itself \(from the kind and --later\)/],
+    [['--field', 'labels=[]'], /--field labels: jac sets labels itself \(from the kind, --later and scope\.label\)/],
     [['--field', 'parent={"key":"TEAM-2"}'], /--field parent: jac sets parent itself \(from the <focus> argument\)/],
     [['--field', 'duedate=2026-12-24'], /--field duedate: jac sets duedate itself \(use --due\)/],
     [['--field', 'description=x'], /--field description: jac sets description itself \(use --notes\)/],
@@ -227,7 +227,7 @@ test('--field and createDefaults cannot set a field jac manages; the refusal nam
   const defaults = epicEnv({ mutate: (seed, config) => { config.createDefaults = { 10003: { labels: ['team-x'] } }; } });
   const d = await defaults.jac(['add', 'TEAM-1', 'need', 'Logo files', '--assignee', 'sam']);
   assert.equal(d.code, 1);
-  assert.match(d.stderr, /createDefaults\.10003\.labels: jac sets labels itself \(from the kind and --later\)/);
+  assert.match(d.stderr, /createDefaults\.10003\.labels: jac sets labels itself \(from the kind, --later and scope\.label\)/);
   assert.equal(writes(defaults).length, 0);
 });
 
