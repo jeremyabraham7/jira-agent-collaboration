@@ -636,6 +636,14 @@ takes outside pull requests:
   comment you posted. This matters when outside contributors can open pull or
   merge requests on your repository.
 
+- **The origin remote's host is trusted as the code host.** When a repository's
+  `.jira-agent.json` sets `codeHost.provider` and the origin remote points at a
+  host other than github.com or gitlab.com, jac runs `gh` or `glab` against
+  that host without a separate allowance, because you cloned from it. If
+  `GH_ENTERPRISE_TOKEN` or `GITLAB_TOKEN` is set in your environment, that
+  token can be presented to that host. This matters when you clone a
+  repository from a host you do not otherwise use as a GitHub or GitLab server.
+
 There is no guard on rewriting other people's items: jac's only ownership
 rule is the top-level one (it does not edit an Epic's fields without
 `--allow-top-level`).
