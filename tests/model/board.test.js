@@ -272,6 +272,15 @@ test('the cache is reused within cacheMinutes and dropped on a config change or 
   assert.doesNotThrow(() => invalidateBoard(ctx.config, { cacheDir: '/nonexistent-dir' }));
 });
 
+test('a corrupt board cache file is ignored and the board is read from Jira', async () => {
+  const env = epicEnv();
+  const ctx = await ctxOf(env);
+  fs.writeFileSync(boardCacheFile(ctx.config, env.cacheDir), '{not json');
+  const board = await loadBoard(ctx);
+  assert.equal(board.byKey['TEAM-11'].key, 'TEAM-11');
+  assert.equal(searches(env).length, 3);
+});
+
 test('ctx.board memoizes per process, honors --fresh, and ctx.invalidate clears the board cache', async () => {
   const env = epicEnv();
   const ctx = await ctxOf(env);
