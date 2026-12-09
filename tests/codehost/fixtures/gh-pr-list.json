@@ -1,0 +1,16 @@
+{
+  "recorded": false,
+  "argv": [
+    "pr",
+    "list",
+    "--repo",
+    "example/app",
+    "--state",
+    "open",
+    "--limit",
+    "100",
+    "--json",
+    "number,title,url,body,author,headRefName,baseRefName,state,isDraft,createdAt,updatedAt,mergedAt,closedAt,labels,reviewRequests,latestReviews,reviewDecision"
+  ],
+  "stdout": "[{\"number\":41,\"title\":\"TEAM-11 build the form\",\"url\":\"https://github.com/example/app/pull/41\",\"body\":\"Mentions TEAM-99 in prose.\",\"author\":{\"login\":\"sam-o\"},\"headRefName\":\"feat/team-11-form\",\"baseRefName\":\"main\",\"state\":\"OPEN\",\"isDraft\":false,\"createdAt\":\"2026-11-18T09:00:00Z\",\"updatedAt\":\"2026-11-20T10:00:00Z\",\"mergedAt\":null,\"closedAt\":null,\"labels\":[{\"name\":\"needs-review\"}],\"reviewRequests\":[{\"__typename\":\"User\",\"login\":\"alex-r\"}],\"latestReviews\":[],\"reviewDecision\":\"REVIEW_REQUIRED\"}]"
+}

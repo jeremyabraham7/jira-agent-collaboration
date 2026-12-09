@@ -451,6 +451,96 @@ Source: `RG`issue-resolutions/.
 
 ---
 
+## 16. Endpoints added for the Jira-native model
+
+Added: **2026-12-09**, for the Jira-native reshape
+(`docs/superpowers/specs/2026-12-01-jira-native-reshape-design.md`). Unlike
+sections 1-15, these pages were **not re-fetched** for this section: each entry
+records what `lib/jira/api.js` sends and what it expects back. Everything below
+is **UNVERIFIED** until checked on a live site, and each item is on the
+README's "Not yet verified against a live site" list.
+
+**Remote links** (`RG`issue-remote-links/)
+- `GET /rest/api/3/issue/{key}/remotelink` lists an issue's remote links as an
+  array of `{ id, globalId, relationship, object: { url, title } }`.
+- `POST /rest/api/3/issue/{key}/remotelink` with
+  `{ globalId, application: { name }, relationship, object: { url, title } }`
+  creates one and answers `{ id }`. The docs describe a POST with an existing
+  `globalId` as an update; jac does not rely on that.
+- `PUT /rest/api/3/issue/{key}/remotelink/{linkId}` replaces one;
+  `DELETE /rest/api/3/issue/{key}/remotelink/{linkId}` removes it.
+- `GET .../remotelink?globalId=<id>` is documented as a filter, but its answer
+  shape (object, array or 404) is unsettled, so jac never sends it: it lists
+  every remote link and matches `globalId` itself, then PUTs by id or POSTs.
+- jac's globalIds: `jac-wait:<lower-cased url>` (a wait, relationship
+  `waits on`) and the lower-cased change-request URL (`link` with
+  `codeHost.devPanel: false`, relationship `change request`).
+
+**Issue entity properties** (`RG`issue-properties/)
+- `GET /rest/api/3/issue/{key}/properties/{propertyKey}` answers
+  `{ key, value }`, and 404 when the property is absent.
+- `PUT` with the raw JSON value as the body sets it; `DELETE` removes it.
+- jac stores `jac.flag` = `{ by: <accountId>, at: <ISO time> }` to mark a
+  Flagged value as its own. The write is believed to need *Edit issues*; a 403
+  or 404 on the PUT makes jac flag without the mark and warn.
+
+**Transition screens and resolution** (sections 6 and 15)
+- jac always reads `GET .../transitions?expand=transitions.fields` and picks
+  the available transition whose `to.id` equals the configured target status
+  id; names are never matched.
+- When the closing transition's `fields` has `resolution`, jac sends
+  `fields.resolution = { id }` from `resolutions.done` or `resolutions.wontDo`
+  in the same POST as the closing comment (`update.comment[].add.body`). When
+  the screen has no resolution field, jac sends none.
+- A 4xx on the transition POST (validator, condition, required screen field)
+  is reported with the transition name, the issue and Jira's messages; an
+  `errors.resolution` entry adds a hint naming `resolutions.done`.
+
+**Agile board** (`https://developer.atlassian.com/cloud/jira/software/rest/api-group-board/`)
+- `GET /rest/agile/1.0/board?projectKeyOrId=<KEY>` answers
+  `{ values: [{ id, name, type }] }` with `type` `scrum`, `kanban` or `simple`.
+  This is a different API root from `/rest/api/3`. Only `init` reads it, to
+  choose `dating.mode`.
+
+**Field catalog** (`RG`issue-fields/)
+- `GET /rest/api/3/field` answers every field as
+  `{ id, name, custom, schema: { type, custom?, customId? } }`.
+- `workflow discover` finds fields by `schema.custom`, never by name:
+  - `com.pyxis.greenhopper.jira:gh-sprint` for the sprint field;
+  - `com.atlassian.jira.plugin.system.customfieldtypes:datepicker` for the
+    start date;
+  - `com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes` for
+    Flagged (set with `[{ "value": "Impediment" }]`);
+  - custom fields with `schema.type` `user` for the reviewer field (listed,
+    never proposed).
+  Several candidates of one schema are listed as guesses and none is written.
+
+**Create metadata `required`** (section 3)
+- `GET /rest/api/3/issue/createmeta/{projectKey}/issuetypes/{issueTypeId}` is
+  read once per type and cached for 24 hours by `add` and `link`; `doctor` and
+  `workflow discover` read it fresh every run and delete that cache. jac keeps
+  `{ fieldId, name, required, hasDefaultValue }`.
+- `add` refuses when a field it would send is not in `fields[]` (not on the
+  create screen), and when a field has `required: true`,
+  `hasDefaultValue: false` and no value from jac, `--field` or
+  `createDefaults`. `project`, `issuetype` and `reporter` never count as
+  missing: Jira fills `reporter` with the caller when it is omitted, even where
+  create metadata lists it as required with no default.
+
+**Edit metadata** (section 4)
+- `GET /rest/api/3/issue/{key}/editmeta` is the check, before any write, that a
+  field jac will edit later in the same command (a Verify step's due date, the
+  reviewer field in `verify.mode: "status"`) is on the edit screen. A status
+  whose workflow step is not editable is believed to return no fields.
+
+**Changelog** (section 5)
+- `GET /rest/api/3/issue/{key}/changelog`, paged, is read for status history:
+  `values[].items[]` entries with `fieldId: "status"` and status ids in
+  `from`/`to`. `sync-reviews --apply` uses it to leave an item that was handed
+  back.
+
+---
+
 ## Corrections to likely-wrong assumptions
 
 - **(a) WRONG.** `/rest/api/3/search` (GET and POST) is deprecated, "Currently being removed". Use `/rest/api/3/search/jql`:

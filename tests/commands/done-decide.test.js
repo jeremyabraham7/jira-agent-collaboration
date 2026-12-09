@@ -1,0 +1,425 @@
+'use strict';
+// done and decide on the Epic board (tests/fixtures/epic-board.json):
+// TEAM-10 (Story, In Progress) has the open plain step TEAM-19; TEAM-11 (Story,
+// In Review, Sam) has the open Verify step TEAM-18 (Jo); TEAM-12 (Task, In
+// Progress) has no steps; TEAM-13 (need) blocks TEAM-17 (flagged); TEAM-14 and
+// TEAM-20 are decisions; TEAM-16 is Done; TEAM-22 is the only item of TEAM-3.
+// Work Done is transition 31 (resolution required); Sub-task Done is 41 (no screen).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { adfToText } = require('../../lib/adf');
+const { epicEnv, writes, commentTexts, failOnce } = require('../helpers');
+
+const issue = (seed, key) => seed.issues.find((i) => i.key === key);
+const transitionPosts = (env, key) => writes(env).filter((c) => c.path.endsWith(`/issue/${key}/transitions`));
+const categoryOf = (env, key) => env.state.statusByRef(env.state.issueByKey(key).status).category.key;
+const writeOrder = (env) => writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
+
+test('done closes with the resolution and the note in one transition request', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-10', '--note', 'merged', '--force']);
+  assert.equal(r.code, 0, r.stderr);
+  const posts = transitionPosts(env, 'TEAM-10');
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body.fields, { resolution: { id: '10000' } });
+  assert.match(adfToText(posts[0].body.update.comment[0].add.body), /merged/);
+  assert.equal(env.state.issueByKey('TEAM-10').resolution.name, 'Done');
+  assert.equal(categoryOf(env, 'TEAM-10'), 'done');
+  // The note travels with the transition: no separate comment request.
+  assert.equal(writes(env).filter((c) => c.path.endsWith('/comment')).length, 0);
+  assert.match(r.stdout, /^done TEAM-10$/m);
+});
+
+test('done --force closes the open steps first, preflighted with the item', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-10', '--force']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-19/transitions', 'POST /issue/TEAM-10/transitions']);
+  // The step's Done (41) has no screen: no resolution is sent, and no comment.
+  assert.deepEqual(writes(env)[0].body, { transition: { id: '41' } });
+  assert.equal(categoryOf(env, 'TEAM-19'), 'done');
+  assert.match(r.stdout, /^closed step TEAM-19$/m);
+});
+
+test('done on an item with an open step is refused and names the step', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-11']);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /TEAM-18/);
+  assert.match(r.stderr, /--force/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done on an already closed item exits 0, writes nothing and still reports an open step', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.issues.push({
+        key: 'TEAM-23', type: 'Sub-task', summary: 'Update the help page', status: 'To Do', reporter: 'acc-alex',
+        labels: [], created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z', parent: 'TEAM-16', assignee: 'acc-jo',
+      });
+    },
+  });
+  const r = await env.jac(['done', 'TEAM-16', '--note', 'again']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^TEAM-16 is already closed \(Done\)$/m);
+  assert.match(r.stdout, /^ {2}open step: TEAM-23 Update the help page — Jo Lindqvist$/m);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done reads the live status: an item closed since the board was cached is already closed', async () => {
+  const env = epicEnv();
+  assert.equal((await env.jac(['focus', 'TEAM-1'])).code, 0); // caches the board with TEAM-12 open
+  const rec = env.state.issueByKey('TEAM-12');
+  rec.status = 'Done';
+  rec.resolution = { id: '10000', name: 'Done' };
+  const r = await env.jac(['done', 'TEAM-12']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^TEAM-12 is already closed \(Done\)$/m);
+  assert.equal(writes(env).length, 0);
+});
+
+test('a validator refusal names the transition and the issue and writes nothing else', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.validators = { 31: 'All checklist items must be complete.' }; } });
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'x']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Jira refused "Done" on TEAM-12: All checklist items must be complete\. Nothing else was written\./);
+  assert.equal(writes(env).length, 1); // the refused transition itself
+  assert.deepEqual(commentTexts(env, 'TEAM-12'), []);
+  assert.equal(categoryOf(env, 'TEAM-12'), 'indeterminate');
+});
+
+test('done refuses before any write when a step cannot close, naming it', async () => {
+  // The Sub-task workflow loses Done from To Do; TEAM-10 itself could still close.
+  const env = epicEnv({ mutate: (seed) => { seed.workflows['Sub-task']['To Do'] = seed.workflows['Sub-task']['To Do'].filter((t) => t.to !== 'Done'); } });
+  const r = await env.jac(['done', 'TEAM-10', '--force']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /"close" is not available on TEAM-19/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done lists every transition it cannot resolve in one refusal', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      seed.workflows['Sub-task']['To Do'] = seed.workflows['Sub-task']['To Do'].filter((t) => t.to !== 'Done');
+      seed.workflows.Story['In Progress'] = seed.workflows.Story['In Progress'].filter((t) => t.to !== 'Done');
+    },
+  });
+  const r = await env.jac(['done', 'TEAM-10', '--force']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /"close" is not available on TEAM-19 \(available: Start -> In Progress\); "close" is not available on TEAM-10/);
+  assert.match(r.stderr, /nothing was written/);
+  assert.equal(writes(env).length, 0);
+});
+
+// An item off the board (no parent Epic) with an open and a closed sub-task.
+const offBoard = (status = 'In Progress') => (seed) => {
+  const base = { reporter: 'acc-alex', labels: [], created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z' };
+  seed.issues.push(
+    { ...base, key: 'TEAM-40', type: 'Story', summary: 'Loose story', status, assignee: 'acc-sam', ...(status === 'Done' ? { resolution: 'Done' } : {}) },
+    { ...base, key: 'TEAM-41', type: 'Sub-task', parent: 'TEAM-40', summary: 'Wire the form', status: 'To Do', assignee: 'acc-jo' },
+    { ...base, key: 'TEAM-42', type: 'Sub-task', parent: 'TEAM-40', summary: 'Old check', status: 'Done', resolution: 'Done' },
+  );
+};
+
+test('done on an off-board item with an open sub-task is refused, and --force closes the step then the item', async () => {
+  const env = epicEnv({ mutate: offBoard() });
+  const r = await env.jac(['done', 'TEAM-40']);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /TEAM-40 has open steps: TEAM-41 \(Wire the form\)/);
+  assert.doesNotMatch(r.stderr, /TEAM-42/);
+  assert.match(r.stderr, /--force/);
+  assert.equal(writes(env).length, 0);
+
+  const forced = await env.jac(['done', 'TEAM-40', '--force']);
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-41/transitions', 'POST /issue/TEAM-40/transitions']);
+  // Both transitions were read before the first write.
+  const order = env.calls.map((c) => `${c.method} ${c.path.replace('/rest/api/3', '').split('?')[0]}`);
+  const firstWrite = order.indexOf('POST /issue/TEAM-41/transitions');
+  assert.ok(order.indexOf('GET /issue/TEAM-40/transitions') < firstWrite, order.join('\n'));
+  assert.ok(order.indexOf('GET /issue/TEAM-41/transitions') < firstWrite, order.join('\n'));
+  assert.equal(categoryOf(env, 'TEAM-41'), 'done');
+  assert.equal(categoryOf(env, 'TEAM-40'), 'done');
+});
+
+test('done on an already closed off-board item reports its open step', async () => {
+  const env = epicEnv({ mutate: offBoard('Done') });
+  const r = await env.jac(['done', 'TEAM-40']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^TEAM-40 is already closed \(Done\)$/m);
+  assert.match(r.stdout, /^ {2}open step: TEAM-41 Wire the form — Jo Lindqvist$/m);
+  assert.doesNotMatch(r.stdout, /TEAM-42/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done refuses an Epic and a decision, and --changes on anything but a Verify step', async () => {
+  const env = epicEnv();
+  const epic = await env.jac(['done', 'TEAM-1']);
+  assert.equal(epic.code, 1);
+  assert.match(epic.stderr, /TEAM-1 is an Epic.*never moves an Epic/);
+  const decision = await env.jac(['done', 'TEAM-14']);
+  assert.equal(decision.code, 1);
+  assert.match(decision.stderr, /TEAM-14 is a decision: use decide/);
+  const changes = await env.jac(['done', 'TEAM-12', '--changes', 'rename it']);
+  assert.equal(changes.code, 1);
+  assert.match(changes.stderr, /--changes is only for a Verify step/);
+  const bare = await env.jac(['done', 'TEAM-18', '--changes']);
+  assert.equal(bare.code, 1);
+  assert.match(bare.stderr, /--changes needs the text/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done on a verify step closes it and mentions the item owner once', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-18']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(categoryOf(env, 'TEAM-18'), 'done');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Verified by Alex Rivera.']);
+  assert.deepEqual(commentTexts(env, 'TEAM-18'), []);
+  const mention = env.state.issueByKey('TEAM-11').comments[0].body.content[0].content[0];
+  assert.deepEqual(mention, { type: 'mention', attrs: { id: 'acc-sam', text: '@Sam Okafor' } });
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.match(r.stdout, /^verified TEAM-11 \(closed TEAM-18\)$/m);
+});
+
+test('done on a verify step adds the note to the one comment', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-18', '--note', 'checked on staging']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Verified by Alex Rivera. checked on staging']);
+  assert.equal(writes(env).filter((c) => c.path.includes('/comment')).length, 1);
+  assert.equal(transitionPosts(env, 'TEAM-18')[0].body.update, undefined);
+});
+
+test('done --changes on a verify step closes it and moves the item back to developing', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(categoryOf(env, 'TEAM-18'), 'done');
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.equal(env.state.issueByKey('TEAM-11').assignee, 'acc-sam');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+  // The comment rides on the request-changes transition: one request for the item.
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-18/transitions', 'POST /issue/TEAM-11/transitions']);
+  assert.match(r.stdout, /^changes requested on TEAM-11 \(closed TEAM-18\)$/m);
+});
+
+test('done --changes preflights both transitions: if the item cannot go back, nothing is written', async () => {
+  // In Review without "Back to work": request-changes is unavailable on TEAM-11.
+  const env = epicEnv({
+    mutate: (seed) => { seed.workflows.Story['In Review'] = seed.workflows.Story['In Review'].filter((t) => t.id !== '23'); },
+  });
+  const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /"request-changes" is not available on TEAM-11/);
+  assert.equal(writes(env).length, 0);
+  assert.equal(categoryOf(env, 'TEAM-18'), 'new');
+});
+
+test('done --changes on a Verify step whose item is already in progress closes the step and hands back with the comment alone', async () => {
+  // link --for verify does not move the item, so it may already be where request-changes would put it.
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-11').status = 'In Progress'; } });
+  const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(categoryOf(env, 'TEAM-18'), 'done');
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-18/transitions', 'POST /issue/TEAM-11/comment']);
+});
+
+test('done --changes that fails partway prints what was written and what is left', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/transitions'));
+  const r = await env.jac(['done', 'TEAM-18', '--changes', "rename the field, Sam's call"]);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: closed TEAM-18$/m);
+  assert.match(r.stdout, /^to finish: move TEAM-11 to In Progress in Jira \(transition "Back to work"\)$/m);
+  assert.match(r.stdout, /^to finish: jac comment TEAM-11 --text '@sam Changes requested by Alex Rivera: rename the field, Sam'\\''s call'$/m);
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(categoryOf(env, 'TEAM-18'), 'done');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
+});
+
+test('done prints comments by others since my last read before closing', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-alex', body: 'Started on it', created: '2026-11-20T09:00:00.000Z' },
+        { author: 'acc-sam', body: 'Please keep the old totals', created: '2026-11-21T10:00:00.000Z' },
+      ];
+      issue(seed, 'TEAM-1').comments = [{ author: 'acc-jo', body: 'Launch moved to Friday', created: '2026-11-22T08:00:00.000Z' }];
+    },
+  });
+  const r = await env.jac(['done', 'TEAM-12']);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n');
+  const header = lines.indexOf('Comments since your last read:');
+  assert.ok(header >= 0, r.stdout);
+  assert.match(lines[header + 1], /TEAM-12 2026-11-21 10:00 UTC Sam Okafor: Please keep the old totals/);
+  assert.match(lines[header + 2], /TEAM-1 2026-11-22 08:00 UTC Jo Lindqvist: Launch moved to Friday/);
+  assert.ok(lines.indexOf('done TEAM-12') > header + 2, r.stdout);
+});
+
+// jac's flag carries the issue property jac.flag (Task 16, spec section 6):
+// only such a flag is cleared, only when nothing blocks the issue any more, and
+// clearing posts no comment (spec section 14). No comment text is read.
+const JAC_FLAG = { 'jac.flag': { by: 'acc-alex', at: '2026-11-19T10:00:00.000Z' } };
+
+test('closing the last blocker clears the jac flag and pings the blocked assignee', async () => {
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-17').properties = { ...JAC_FLAG }; } });
+  const r = await env.jac(['done', 'TEAM-13', '--note', 'sent the SVGs']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);
+  assert.ok(!env.state.issueByKey('TEAM-17').flagged);
+  assert.equal(env.state.issueByKey('TEAM-17').properties['jac.flag'], undefined);
+  assert.match(r.stdout, /^unblocked: pinged TEAM-17$/m);
+});
+
+test('a flag a person set by hand stays when the blocker closes', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-13']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);
+  assert.ok(env.state.issueByKey('TEAM-17').flagged);
+  assert.equal(writes(env).filter((c) => c.method === 'PUT' && c.path.endsWith('/issue/TEAM-17')).length, 0);
+  assert.match(r.stdout, /^TEAM-17 stays flagged: the flag was not set by jac$/m);
+});
+
+test('the flag stays when the blocker closes while a wait remains', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-17').remoteLinks = [{
+        globalId: 'jac-wait:https://github.com/example/app/pull/57',
+        relationship: 'waits on',
+        object: { url: 'https://github.com/example/app/pull/57', title: 'PR #57: API change' },
+      }];
+      issue(seed, 'TEAM-17').properties = { ...JAC_FLAG };
+    },
+  });
+  const r = await env.jac(['done', 'TEAM-13']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-17'), ['@Sam Okafor Unblocked: TEAM-13 (Logo files) is done.']);
+  assert.ok(env.state.issueByKey('TEAM-17').flagged);
+});
+
+test('done on one of two open blockers pings nobody', async () => {
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-12').links = [{ type: 'Blocks', outward: 'TEAM-17' }]; } });
+  const r = await env.jac(['done', 'TEAM-13']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-17'), []);
+  assert.doesNotMatch(r.stdout, /pinged/);
+});
+
+test('an assignee outside config.people is pinged by plain name', async () => {
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-17').assignee = 'acc-pat'; } });
+  const r = await env.jac(['done', 'TEAM-13']);
+  assert.equal(r.code, 0, r.stderr);
+  const [ping] = env.state.issueByKey('TEAM-17').comments;
+  assert.equal(adfToText(ping.body), 'Pat Quinn Unblocked: TEAM-13 (Logo files) is done.');
+  assert.doesNotMatch(JSON.stringify(ping.body), /"type":"mention"/);
+});
+
+test('a failing ping warns and does not fail the close', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-17/comment'));
+  const r = await env.jac(['done', 'TEAM-13']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(categoryOf(env, 'TEAM-13'), 'done');
+  assert.match(r.stderr, /could not ping TEAM-17: socket hang up/);
+  assert.match(r.stdout, /^done TEAM-13$/m);
+  assert.match(r.stdout, /^not pinged: TEAM-17$/m);
+});
+
+test('closing the last open item of an Epic suggests moving it and never moves it', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-22']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(categoryOf(env, 'TEAM-22'), 'done');
+  assert.match(r.stdout, /^TEAM-3 has no open items left: move the Epic when it is finished \(jac never moves an Epic\)$/m);
+  assert.equal(env.state.issueByKey('TEAM-3').status, 'To Do');
+  assert.equal(transitionPosts(env, 'TEAM-3').length, 0);
+  // An Epic with other open items gets no suggestion.
+  const other = await env.jac(['done', 'TEAM-12']);
+  assert.equal(other.code, 0, other.stderr);
+  assert.doesNotMatch(other.stdout, /no open items left/);
+});
+
+test('done --dry-run prints the transition and sends nothing', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'merged', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-12\/transitions/);
+  assert.equal(writes(env).length, 0);
+  assert.equal(categoryOf(env, 'TEAM-12'), 'indeterminate');
+});
+
+test('decide records the answer, resolves Done, and --wont-do resolves with resolutions.wontDo', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Use the hosted checkout']);
+  assert.equal(r.code, 0, r.stderr);
+  const posts = transitionPosts(env, 'TEAM-14');
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body.fields, { resolution: { id: '10000' } });
+  assert.equal(writes(env).length, 1);
+  assert.deepEqual(commentTexts(env, 'TEAM-14'), ['Decided by Sam Okafor: Use the hosted checkout']);
+  assert.equal(env.state.issueByKey('TEAM-14').resolution.name, 'Done');
+  assert.equal(categoryOf(env, 'TEAM-14'), 'done');
+  assert.match(r.stdout, /^decided TEAM-14 \(Done\)$/m);
+
+  const wont = await env.jac(['decide', 'TEAM-20', '--by', 'alex', '--answer', 'Not needed for launch', '--wont-do']);
+  assert.equal(wont.code, 0, wont.stderr);
+  assert.deepEqual(transitionPosts(env, 'TEAM-20')[0].body.fields, { resolution: { id: '10001' } });
+  assert.equal(env.state.issueByKey('TEAM-20').resolution.name, "Won't Do");
+  assert.deepEqual(commentTexts(env, 'TEAM-20'), ['Decided by Alex Rivera: Not needed for launch']);
+  assert.match(wont.stdout, /^decided TEAM-20 \(Won't Do\)$/m);
+  // TEAM-20 blocked the start of the Epic TEAM-2: its assignee is pinged, its status untouched.
+  assert.deepEqual(commentTexts(env, 'TEAM-2'), ['@Sam Okafor Unblocked: TEAM-20 (Choose the email vendor) is done.']);
+  assert.equal(env.state.issueByKey('TEAM-2').status, 'To Do');
+  // The decision lives in status, resolution and comment: no description or field edit.
+  assert.equal(writes(env).filter((c) => c.method === 'PUT').length, 0);
+});
+
+test('decide prints the re-read before closing', async () => {
+  const env = epicEnv({
+    mutate: (seed) => { issue(seed, 'TEAM-14').comments = [{ author: 'acc-pat', body: 'I prefer option A', created: '2026-11-22T10:00:00.000Z' }]; },
+  });
+  const r = await env.jac(['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Option B']);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.split('\n');
+  const said = lines.findIndex((l) => /TEAM-14 2026-11-22 10:00 UTC Pat Quinn: I prefer option A/.test(l));
+  assert.ok(said > 0, r.stdout);
+  assert.ok(lines.indexOf('decided TEAM-14 (Done)') > said, r.stdout);
+});
+
+test('decide on a non-decision is an error; on a closed decision it exits 0', async () => {
+  const env = epicEnv({ mutate: (seed) => { Object.assign(issue(seed, 'TEAM-14'), { status: 'Done', resolution: "Won't Do" }); } });
+  const work = await env.jac(['decide', 'TEAM-10', '--by', 'alex', '--answer', 'x']);
+  assert.equal(work.code, 1);
+  assert.match(work.stderr, /TEAM-10 is not a decision \(kind: work\)/);
+  const closed = await env.jac(['decide', 'TEAM-14', '--by', 'alex', '--answer', 'x']);
+  assert.equal(closed.code, 0, closed.stderr);
+  assert.match(closed.stdout, /^TEAM-14 already decided \(Won't Do\)$/m);
+  const missing = await env.jac(['decide', 'TEAM-20', '--answer', 'x']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /--by/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('decide refusal by a validator names the transition and writes nothing else', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.validators = { 31: 'A decision needs an approver.' }; } });
+  const r = await env.jac(['decide', 'TEAM-14', '--by', 'alex', '--answer', 'B']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Jira refused "Done" on TEAM-14: A decision needs an approver\. Nothing else was written\./);
+  assert.deepEqual(commentTexts(env, 'TEAM-14'), []);
+});
+
+test('done, decide and steps.js read the Epic board only', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const name of ['done.js', 'decide.js', 'steps.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '../../lib/commands', name), 'utf8');
+    for (const banned of [/snapshot\(/, /\bfindIssue\b/, /model\/meta/, /model\/workflow/, /ctx\.gh\b/, /require\('\.\/review'\)/, /setDescription/]) {
+      assert.doesNotMatch(src, banned, `${name} uses ${banned}`);
+    }
+  }
+});

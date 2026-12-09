@@ -1,0 +1,415 @@
+{
+  "me": "acc-alex",
+  "users": [
+    {
+      "accountId": "acc-alex",
+      "displayName": "Alex Rivera",
+      "emailAddress": "alex@example.com"
+    },
+    {
+      "accountId": "acc-sam",
+      "displayName": "Sam Okafor",
+      "emailAddress": "sam@example.com"
+    }
+  ],
+  "project": {
+    "id": "10000",
+    "key": "TEAM",
+    "style": "next-gen"
+  },
+  "issueTypes": [
+    {
+      "id": "10001",
+      "name": "Epic",
+      "subtask": false,
+      "hierarchyLevel": 1
+    },
+    {
+      "id": "10002",
+      "name": "Task",
+      "subtask": false,
+      "hierarchyLevel": 0
+    },
+    {
+      "id": "10003",
+      "name": "Bug",
+      "subtask": false,
+      "hierarchyLevel": 0
+    },
+    {
+      "id": "10004",
+      "name": "Sub-task",
+      "subtask": true,
+      "hierarchyLevel": -1
+    }
+  ],
+  "statuses": [
+    {
+      "id": "10100",
+      "name": "To Do",
+      "statusCategory": "new"
+    },
+    {
+      "id": "10101",
+      "name": "In Progress",
+      "statusCategory": "indeterminate"
+    },
+    {
+      "id": "10102",
+      "name": "In Review",
+      "statusCategory": "indeterminate"
+    },
+    {
+      "id": "10103",
+      "name": "Done",
+      "statusCategory": "done"
+    }
+  ],
+  "workflows": {
+    "Epic": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "12",
+          "name": "Stop",
+          "to": "To Do"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        }
+      ],
+      "Done": [
+        {
+          "id": "41",
+          "name": "Reopen",
+          "to": "To Do"
+        }
+      ]
+    },
+    "Task": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "12",
+          "name": "Stop",
+          "to": "To Do"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        }
+      ],
+      "Done": [
+        {
+          "id": "41",
+          "name": "Reopen",
+          "to": "To Do"
+        }
+      ]
+    },
+    "Bug": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "12",
+          "name": "Stop",
+          "to": "To Do"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        }
+      ],
+      "Done": [
+        {
+          "id": "41",
+          "name": "Reopen",
+          "to": "To Do"
+        }
+      ]
+    },
+    "Sub-task": {
+      "To Do": [
+        {
+          "id": "11",
+          "name": "Start",
+          "to": "In Progress"
+        }
+      ],
+      "In Progress": [
+        {
+          "id": "21",
+          "name": "Request review",
+          "to": "In Review"
+        },
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "12",
+          "name": "Stop",
+          "to": "To Do"
+        }
+      ],
+      "In Review": [
+        {
+          "id": "31",
+          "name": "Done",
+          "to": "Done"
+        },
+        {
+          "id": "23",
+          "name": "Back to work",
+          "to": "In Progress"
+        }
+      ],
+      "Done": [
+        {
+          "id": "41",
+          "name": "Reopen",
+          "to": "To Do"
+        }
+      ]
+    }
+  },
+  "linkTypes": [
+    {
+      "id": "10000",
+      "name": "Blocks",
+      "inward": "is blocked by",
+      "outward": "blocks"
+    },
+    {
+      "id": "10001",
+      "name": "Relates",
+      "inward": "relates to",
+      "outward": "relates to"
+    }
+  ],
+  "fields": {
+    "flagged": "customfield_10021",
+    "startDate": "customfield_10015"
+  },
+  "createmetaFields": {
+    "Epic": [
+      "summary",
+      "description",
+      "labels",
+      "duedate",
+      "assignee",
+      "reporter",
+      "customfield_10021",
+      "customfield_10015"
+    ],
+    "Task": [
+      "summary",
+      "description",
+      "parent",
+      "labels",
+      "duedate",
+      "assignee",
+      "reporter",
+      "customfield_10021",
+      "customfield_10015"
+    ],
+    "Bug": [
+      "summary",
+      "description",
+      "parent",
+      "labels",
+      "duedate",
+      "assignee",
+      "reporter",
+      "customfield_10021",
+      "customfield_10015"
+    ],
+    "Sub-task": [
+      "summary",
+      "description",
+      "parent",
+      "labels",
+      "duedate",
+      "assignee",
+      "reporter",
+      "customfield_10021",
+      "customfield_10015"
+    ]
+  },
+  "issues": [
+    {
+      "key": "TEAM-1",
+      "type": "Epic",
+      "summary": "Launch plan",
+      "status": "In Progress",
+      "assignee": "acc-alex",
+      "reporter": "acc-alex",
+      "labels": [],
+      "description": "Top-level **goal**.",
+      "created": "2026-11-01T09:00:00.000Z",
+      "updated": "2026-11-20T09:00:00.000Z",
+      "comments": [],
+      "links": [],
+      "watchers": []
+    },
+    {
+      "key": "TEAM-2",
+      "type": "Task",
+      "summary": "Build the importer",
+      "status": "In Progress",
+      "parent": "TEAM-1",
+      "assignee": "acc-sam",
+      "reporter": "acc-alex",
+      "labels": [
+        "backend"
+      ],
+      "duedate": "2026-11-30",
+      "description": "Parse the file.\n\n- read rows\n- validate rows",
+      "created": "2026-11-02T09:00:00.000Z",
+      "updated": "2026-11-22T09:00:00.000Z",
+      "comments": [
+        {
+          "author": "acc-sam",
+          "body": "Started on this.",
+          "created": "2026-11-10T09:00:00.000Z"
+        }
+      ],
+      "links": [
+        {
+          "type": "Blocks",
+          "outward": "TEAM-3"
+        }
+      ],
+      "watchers": [
+        "acc-alex"
+      ]
+    },
+    {
+      "key": "TEAM-3",
+      "type": "Task",
+      "summary": "Write the docs",
+      "status": "To Do",
+      "parent": "TEAM-1",
+      "reporter": "acc-alex",
+      "labels": [],
+      "created": "2026-11-03T09:00:00.000Z",
+      "updated": "2026-11-03T09:00:00.000Z",
+      "comments": [],
+      "links": [
+        {
+          "type": "Blocks",
+          "inward": "TEAM-2"
+        }
+      ],
+      "watchers": []
+    },
+    {
+      "key": "TEAM-4",
+      "type": "Sub-task",
+      "summary": "Handle empty files",
+      "status": "Done",
+      "parent": "TEAM-2",
+      "assignee": "acc-sam",
+      "reporter": "acc-sam",
+      "labels": [
+        "backend"
+      ],
+      "created": "2026-11-04T09:00:00.000Z",
+      "updated": "2026-11-05T09:00:00.000Z",
+      "comments": [],
+      "links": [],
+      "watchers": []
+    },
+    {
+      "key": "TEAM-5",
+      "type": "Bug",
+      "summary": "Crash on large input",
+      "status": "To Do",
+      "reporter": "acc-sam",
+      "labels": [
+        "urgent"
+      ],
+      "duedate": "2026-11-20",
+      "created": "2026-11-06T09:00:00.000Z",
+      "updated": "2026-11-06T09:00:00.000Z",
+      "comments": [],
+      "links": [],
+      "watchers": []
+    }
+  ],
+  "now": "2026-11-23T12:00:00.000Z"
+}
