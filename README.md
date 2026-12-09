@@ -1,21 +1,28 @@
 # jira-agent-collaboration (`jac`)
 
 A zero-dependency Node CLI and Claude Code plugin that lets a team, and the AI
-agents each person drives, coordinate work in Jira Cloud. Every ask has an
-owner and a date, decisions are recorded by people, PR reviews are tracked
-items, and nobody has to remember to go check the board.
+agents each person drives, share one Jira Cloud board. The board stays a normal
+Jira board: Epics, typed issues, statuses, links, releases. `jac` reads it and
+makes guarded writes. It reads the team's code host (GitHub through `gh`,
+GitLab through `glab`) and never writes to it.
 
-One read command (`jac next --for me`) says what to do now across every
-initiative. Writes are guarded, can be previewed with `--dry-run`, and put
-items in the right place with the right shape. The plugin's skill teaches any
-agent session in a configured repo the team's rules.
+One read command (`jac next`) says what to do now. Every write can be previewed
+with `--dry-run`. The plugin's skill teaches any agent session in a configured
+repository the team's rules, and two hooks put a short digest and a
+pull/merge request reminder in front of the person.
 
-Requires Node 20 or newer. No runtime dependencies. GitHub features use the
-`gh` CLI when it is installed.
+**Status: jac has never run against a live Jira site, GitHub or GitLab.** It
+was built and tested against an in-memory fake of Jira and a fake code host,
+with hand-written CLI output. The assumptions that still need a live check are
+listed under [Not yet verified against a live site](#not-yet-verified-against-a-live-site).
+Run `jac doctor` (read-only) on your site first, and try every write with
+`--dry-run`.
+
+Requires Node 20 or newer. No runtime dependencies.
 
 ## Install
 
-Clone the repo, then either run it in place:
+Clone the repository, then either run it in place:
 
 ```
 node bin/jac.js --help
@@ -28,19 +35,17 @@ npm link
 jac --help
 ```
 
-For Claude Code, install it as a plugin from the local clone. The repo carries
-a one-plugin marketplace (`.claude-plugin/marketplace.json`), so inside Claude
-Code run:
+For Claude Code, install it as a plugin from the local clone. The repository
+carries a one-plugin marketplace (`.claude-plugin/marketplace.json`), so inside
+Claude Code run:
 
 ```
 /plugin marketplace add <path-to-your-clone>
 /plugin install jira-agent-collaboration@jira-agent-collaboration
 ```
 
-(verify on first install; the command forms follow the current Claude Code
-plugin docs). The plugin provides the `jira-board` skill and two hooks. The
-session digest line says `run: jac next --for me`, which assumes `jac` is on
-your PATH (`npm link`); otherwise run `node <path-to-your-clone>/bin/jac.js next --for me`.
+The plugin provides the `jira-board` skill and two hooks. The hooks' lines say
+`jac next`, which assumes `jac` is on your PATH (`npm link`).
 
 ## Credentials
 
@@ -60,105 +65,433 @@ your PATH (`npm link`); otherwise run `node <path-to-your-clone>/bin/jac.js next
    { "site": "example.atlassian.net", "email": "you@example.com", "token": "..." }
    ```
 
-   Run `chmod 600` on that file; `jac` warns when it is group or world
-   readable. The token is never printed. If `.jira-agent.json` names a
-   `site`, `jac` refuses to run with credentials for a different site.
+   The environment wins when all three variables are set; otherwise the file is
+   read. Run `chmod 600` on the file; `jac` warns when other users can read it.
+   The token is never printed. When `.jira-agent.json` names a `site`, `jac`
+   refuses to run with credentials for a different site.
+
+### Scoped tokens and `baseUrl`
+
+By default requests go to `https://<site>`. A scoped API token or a service
+account must call the Atlassian gateway instead,
+`https://api.atlassian.com/ex/jira/<cloudId>`. Set that request base as
+`baseUrl`:
+
+- `baseUrl` comes only from your own setup: the `JIRA_BASE_URL` environment
+  variable or a `"baseUrl"` key in `~/.config/jira-agent/credentials.json`.
+- It is never read from `.jira-agent.json`. A checked-in file could otherwise
+  send your credentials to a host the repository names, so a `baseUrl` key
+  there is a config error that says where to put it instead.
+- `JIRA_BASE_URL` is honored only when all three `JIRA_*` credential variables
+  are set (the environment is used as a whole). With credentials from the file,
+  put `baseUrl` in the file. `jac doctor` warns when `JIRA_BASE_URL` is set but
+  ignored.
+- It must use `https`, carry no user name or password, and its host must be
+  either the credentials' site or `api.atlassian.com`. Anything else is a
+  config error that never prints the token.
 
 ## First run
 
 ```
-jac init --project TEAM          # writes .jira-agent.json, checks credentials
-jac workflow discover --write    # proposes stages/actions from your workflows
+jac init --project TEAM          # writes .jira-agent.json
+jac workflow discover --write    # status ids, actions, resolutions, link type, field ids
 jac users find alex              # accountIds for people.* in the config
+jac doctor                       # read-only check against the live site and the code host
 ```
 
-Then edit `.jira-agent.json` (see `config.example.json`): add your initiatives
-(each is an Epic key plus branch patterns) and your people (accountId, name,
-GitHub login). Run `jac doctor` until it is clean. Try writes with `--dry-run`
-first, for example:
+`init` refuses to overwrite an existing `.jira-agent.json`. It writes the site,
+the project, the issue type ids, the code host from the `origin` remote,
+`dating.mode` from the project's boards, and you in `people`.
+`workflow discover --write` fills in what is unset and never overwrites a value
+you set by hand; review what it proposes, especially lines marked `guessed`.
+
+Then edit `.jira-agent.json` (see `config.example.json`):
+
+- `initiatives`: each is a list of Epic keys plus the git branch patterns that
+  work on them (`{ "epics": ["TEAM-12"], "branches": ["feat/checkout*"] }`).
+  jac reads only the Epics listed here.
+- `people`: an alias per person with their Jira `accountId`, display `name` and
+  code-host `login` (`people.<alias>.login`).
+
+Run `jac doctor` until it has no `fail` lines. Try writes with `--dry-run`
+first:
 
 ```
-jac add TEAM-140 --kind need --name "Review the copy" --assignee sam --notes "Two lines on what you need." --dry-run
+jac add TEAM-12 need "Review the checkout copy" --assignee sam --notes "Two lines on what you need." --dry-run
 ```
 
-The reference for every command, the config keys and troubleshooting is
-[`skills/jira-board/REFERENCE.md`](skills/jira-board/REFERENCE.md). The
-short rules agents follow are in
+The reference for every command, every config key, the hooks and
+troubleshooting is [`skills/jira-board/REFERENCE.md`](skills/jira-board/REFERENCE.md).
+The short rules agents follow are in
 [`skills/jira-board/SKILL.md`](skills/jira-board/SKILL.md).
 
-## Concepts
+## What jac puts on a Jira board
 
-- Hierarchy: an initiative is an Epic, a focus is a Story or Task under it,
-  and an item is a Sub-task of a focus. Items cannot have children, so the
-  board stays flat.
-- Item kinds, by summary prefix plus a label: Decide, Work through, Need, Dev,
-  Review, Waiting on, Deploy.
-- Stages are your workflow statuses, mapped by `workflow discover` and edited
-  by hand. Actions are the transitions the tool performs.
-- Same work moves to the next person: change status. New work: a new item.
-  Information: a comment.
-- Four enforced rules, each with an override flag: people own the top level,
-  do not rewrite other people's items, no closing a Dev item while a Review is
-  open, decisions are human.
-- Dependencies are Blocks links plus a flag on the board and an "Unblocked"
-  comment when the blocker closes. `jac drift` catches what the Jira UI
-  bypasses.
-- The Claude Code hooks print one digest line at session start and an advisory
-  reminder when a PR is not on the board.
+| jac term | Jira construct | Notes |
+|---|---|---|
+| Initiative | A named group of Epic keys in `.jira-agent.json`, with branch globs | Not a Jira issue. |
+| Focus | Epic | What `next`, `focus` and `opening` talk about. People create Epics; jac never moves one. |
+| Item | A standard issue whose parent is the Epic | Has its own sprint, rank, estimate and development panel. |
+| Step | A sub-task of one item | Only for a step of that item. The step jac creates is Verify. |
 
-## Design decisions
+An item is never a child of another item, and a sub-task is never independent
+work.
 
-- Review sub-tasks, not reassignment. Handing a PR to a reviewer creates a
-  linked `Review:` sub-task assigned to them and moves the Dev item to In
-  Review while it stays with its owner. The author keeps the work and sees it
-  through, a notification reaches the owner when the review finishes, and the
-  reviewer has an item with a date. Creating a new issue per handoff reads as
-  noise to Jira teams, so only the reviewer's ask is new.
-- REST with an API token, not ACLI. REST covers change history, transitions,
-  links, due dates, comment edits and a raw passthrough, needs no extra
-  binary and is easy to fake in tests. The transport interface leaves room for
-  another backend. Using another tool's stored OAuth token was rejected.
-- Proposals and ideas are deferred. The target board is for work, not
-  planning, so there is no intake flow. If a planning surface turns up, the
-  leading candidate is a standing "Proposals & ideas" task with one sub-task
-  per proposal.
-- People own the top level. Epics and focuses are made in Jira by people;
-  agents work at the item level.
+An item's kind comes from its issue type when the project has a matching type,
+otherwise from one label. Summaries carry no prefix; jac reads no fact from
+one (a focus argument may match part of an Epic's summary).
 
-## Verify on your site
+| Kind | How jac recognizes it | How `add` creates it |
+|---|---|---|
+| `work` | type id in `types.work`, and no jac kind label | the type named by `--type` (default: the first of `types.work`) |
+| `need` | label `labels.need` (default `jac-need`) | `types.task` plus the label; assignee required; the reporter is the asker |
+| `decision` | type id `types.decision`, else label `labels.decision` (default `jac-decision`) | `types.decision` when set, else `types.task` plus the label |
+| `verify` (step) | a sub-task with label `labels.verify` (default `jac-verify`) | made by `link --for verify`, not `add` |
+| `step` | any other sub-task of an item | not created by jac |
+| `other` | none of the above | not created by jac; still shown |
 
-The build was tested offline against an in-memory fake of Jira. Check these
-once on your real site:
+A `later` label (default `later`) marks non-urgent polish: an unassigned,
+undated work item in a To Do status (`add --later`).
 
-- Link direction: the first `jac block` or `link-pr --hand-to` reads the new
-  link back, repairs it if Jira stored it reversed, and warns to set
-  `links.swapDirection: true` (which skips the repair round trip). `jac doctor`
-  prints which side is the blocker for an existing Blocks link, so you can
-  compare it with the Jira UI.
-- JQL acceptance: `doctor` runs the epic-children query
-  (`parent in (...) AND type in (<focus types>)`), which every command depends
-  on, so a rejection there is a `fail`. It also runs one bounded
-  `issueLinkType` query; a `warn` there means `drift` and the link-direction
-  check need attention.
-- Permissions: `doctor` warns for each of `MANAGE_WATCHERS`,
-  `VIEW_VOTERS_AND_WATCHERS`, `LINK_ISSUES` and `TRANSITION_ISSUES` you lack on
-  the project. Without the watcher permissions (admin-only on many schemes),
-  `add --with` and Review items still work but other people are not added as
-  watchers; jac warns each time.
-- Transition screens: if a configured close action has a screen with a
-  required field (a "Resolve" screen asking for a resolution), `done` posts its
-  note and then stops with `written:` / `to finish:` lines. Pick an action
-  without a required screen, or finish the move in Jira.
-- Stop-hook reminder: it is printed as a `systemMessage`, which Claude Code
-  shows to the user. Open a PR on an initiative branch without `link-pr` and
-  confirm the reminder appears after the next turn.
-- Plugin hooks load: `plugin.json` deliberately has no `hooks` field, since
-  installed plugins auto-load `hooks/hooks.json`. After installing, start a
-  session in a configured repo and confirm the digest line appears; if the
-  hooks do not load, add `"hooks": "./hooks/hooks.json"` to
-  `.claude-plugin/plugin.json`.
-- Workflow transitions, whether `duedate` is settable on sub-tasks, and the
-  start-date and Flagged field ids come from `workflow discover` and `doctor`.
+Facts live in fields, links and statuses, never in prose:
+
+| Fact | Where it lives |
+|---|---|
+| Who asked | `reporter` (`add --asked-by` sets someone else and needs the Modify Reporter permission) |
+| Due | the Due date field; `add` refuses when the field is not on the create screen |
+| Opens | the start date field (`fields.startDate`), with the same refusal |
+| Participants | watchers, plus mentions in the one ask comment (`add --with`) |
+| Blocked by an issue | a Blocks link, by link type id |
+| Waiting on a pull/merge request | a remote link (globalId `jac-wait:<url>`, relationship `waits on`) plus the Flagged field |
+| Whose flag it is | the issue property `jac.flag`, set when jac flags and removed when jac clears |
+| Change request | the development panel; a remote link when `codeHost.devPanel` is `false` |
+| Decided | the Done status category plus a resolution |
+| Release | fix versions |
+
+Descriptions are human prose. jac writes `--notes` into a new issue's
+description and never reads a fact back from a description or a comment.
+
+## Code hosts
+
+jac reads pull requests (GitHub) or merge requests (GitLab) through the
+provider's own CLI, so it uses your existing login (including GitHub
+Enterprise and self-managed GitLab) and stores no code-host token. Every CLI
+call has a 15-second timeout. When the CLI is missing, logged out or hangs,
+read commands still print the Jira data with one `... unavailable: <reason>`
+line.
+
+jac never requests a review, edits a title or merges. Where something should
+happen on the code host, it prints the exact command for you to run (for
+example `gh pr edit 41 --repo example/app --add-reviewer samr`).
+
+### GitHub
+
+1. Install `gh` and run `gh auth login` (for GitHub Enterprise:
+   `gh auth login --hostname <host>`).
+2. `jac init` reads the `origin` remote: `github.com` sets
+   `codeHost.provider: "github"` and the project (`owner/repo`).
+3. For GitHub Enterprise, set `codeHost.provider` to `"github"` and
+   `codeHost.host` to the Enterprise host.
+
+### GitLab
+
+1. Install `glab` and run `glab auth login` (for a self-managed instance:
+   `glab auth login --hostname gitlab.example.com`).
+2. `jac init` reads the `origin` remote: `gitlab.com` sets
+   `codeHost.provider: "gitlab"`. Nested groups are kept whole: the remote
+   `git@gitlab.example.com:group/sub/app.git` is the project `group/sub/app`.
+3. For a self-managed instance, set `codeHost.provider` to `"gitlab"` and
+   `codeHost.host` to its host (`gitlab.example.com`).
+
+jac uses `glab api` against GitLab's REST endpoints, not `glab mr list`.
+
+### `codeHost` keys
+
+| Key | Meaning |
+|---|---|
+| `provider` | `"github"`, `"gitlab"` or `null`. Unset, it is detected from the `origin` remote's host: `github.com` or `gitlab.com`. Any other host must be set. |
+| `host` | The code host's host name. Unset, it comes from the remote, else `github.com` / `gitlab.com`. |
+| `projects` | The projects jac reads (`["example/app"]`). Empty: the current repository's project. |
+| `defaultProject` | The project a bare `#41` or `!12` refers to when the current repository's remote is not in `projects`. |
+| `devPanel` | `true` when Jira's development panel shows your pull/merge requests (the GitHub for Jira or GitLab for Jira Cloud app is installed). `false` (default): `link` writes one remote link on the item instead. |
+| `major` | `{ lines, files, sensitivePaths }`: when `drift` calls a change with no reviewer "major" (defaults 400 lines, 20 files, no paths). A path ending in `/` is a prefix; otherwise `*` matches within one path segment and `**` across segments. |
+
+**SSH host aliases.** A remote such as `git@work-gitlab:group/app.git` names an
+alias from `~/.ssh/config`, not the real host. jac cannot resolve it: set
+`codeHost.host` to the real host (and `codeHost.provider`). `init` and `doctor`
+both say so when they see an unknown host.
+
+Each person's code-host login goes in `people.<alias>.login`. It is how `next`
+finds review requests for a person and how `link --hand-to` checks whether the
+reviewer is already requested. For the caller, `whoami()` on the code host
+supplies the login when `people` has none.
+
+### The key is the link
+
+`link` requires the item's key, uppercase, in the pull/merge request's title,
+and refuses otherwise, printing the title to use. It warns when the source
+branch does not contain the key too (uppercase on GitLab, any case on GitHub),
+because a branch cannot always be renamed. "On the board" means a key in the
+title or the source branch names an item on the board; no comment or
+description text is searched. A pull/merge request that names two or more
+items is reported, never placed.
+
+### GitHub for Jira and GitLab's Jira integration
+
+With the **GitHub for Jira** app (or the **GitLab for Jira Cloud** app)
+installed, Jira's development panel shows each pull/merge request whose title
+or branch carries the key. That is the record: set `codeHost.devPanel: true`
+and `link` writes nothing for the link itself. `jac doctor` probes whether the
+development panel has data and proposes the value; a person confirms it.
+
+GitLab also has a **Jira issue integration** (project settings) that can
+comment on a Jira issue when a key is mentioned and transition issues on merge
+(`Closes TEAM-1`). Use it with **comments on, transitions off**: jac and people
+own status. jac posts no link comments on any provider and `done` is
+idempotent, so the two do not collide. `jac doctor` reads the integration's
+settings when your token allows and warns when transitions are enabled.
+
+### GitLab tiers
+
+- **Approvals.** On tiers or projects without required approvals, GitLab's
+  `approved` says nothing useful. jac then counts a merge request as approved
+  when it has at least one approval, passing (or no) checks and a clean merge
+  state, and `drift` says so on the line. `approval.required` and
+  `approval.left` are null where the API omits them.
+- **Reviewer state.** The merge request object lists reviewers without their
+  review state, so every reviewer reads as `requested` until jac reads
+  `/merge_requests/:iid/reviewers` in a detail read (`next`, `drift`,
+  `opening`, `sync-reviews`). When that read fails the states are reported as
+  unread: `sync-reviews` skips the merge request with a warning, `opening`
+  names no reviewer from it, and `drift` leaves a merge request it could not
+  read in detail out of its judgments. The SessionStart hook skips detail
+  reads, so its "waiting on you" count can include a merge request you already
+  approved.
+- **Pipelines** are one aggregate status; a project with no CI reports `none`.
+- **Size** is a file count unless `drift --sizes` asks for line counts, which
+  costs one call per merge request.
+- **Merge states** only GitLab has (`need_rebase`, unresolved discussions,
+  a missing Jira association) are added to `drift` lines.
+
+## Reviews, verification and the three lanes
+
+Code review is not a Jira issue. `jac link <item> [<ref>] --hand-to <person>`
+moves the item to its in-review status (the owner stays assignee) and posts one
+comment mentioning the reviewer. jac says whether the reviewer is already
+requested on the code host and prints the `gh`/`glab` command when not.
+
+Verification (`--for verify`, or `--for ux-check` with `--hold`) is a Verify
+step under the item, assigned to the verifier and due the next working day; the
+assignment is the notification. With `verify.mode: "status"` the item moves to a
+verifying status and `fields.reviewer` names the verifier instead.
+`jac done <verify step>` hands it back; `--changes "<what>"` sends the item back.
+
+Three lanes for a change that is ready:
+
+- **Merge, no notice:** plain `jac link`, then merge and `jac done`.
+- **Merge and notify:** `jac link <item> --notify <person> --note "<what changed>"`
+  posts one mention. Nothing waits on it.
+- **Hold:** `jac link <item> --hold "<why>"` sets Flagged with the reason.
+
+When unsure between hold and notify: notify.
+
+## Epics: jac never moves one
+
+jac never changes an Epic's status. `drift` reports an Epic whose status
+disagrees with its items (all items done but the Epic open, an item in progress
+under an Epic still in To Do, a closed Epic with open items), and `done` says
+when an Epic has no open items left. People, or a Jira Automation rule, move
+Epics. The usual rule, from Jira's automation templates:
+
+- Trigger: **Work item transitioned** ("Issue transitioned" on older sites), to your Done status.
+- Branch: **For Parent** (the Epic).
+- Condition: **Related work items**, type "Child work items" (or "Stories (or
+  other work items in Epic)"), all match `statusCategory = Done`.
+- Action: **Transition work item** to the Epic's Done status.
+
+A second rule with the trigger "transitioned to In Progress" and the action
+"transition the parent to In Progress" covers starting. Test both on your site;
+jac does not depend on them.
+
+## Workflow: ids, required fields, validators and conditions
+
+Statuses, types, link types and fields are matched by id, never by name.
+`workflow discover` records each status id with its category and a proposed
+stage (`backlog`, `developing`, `in-review`, `verifying`, `done`), and the
+target status id of each action (`actions.work.*`, `actions.step.*`). A status
+the config does not map takes the stage of its category.
+
+- **Resolution on close.** jac reads transitions with their screen fields. When
+  the closing screen has the resolution field, jac sends `resolutions.done`
+  (`resolutions.wontDo` for `decide --wont-do`) in the same request as the
+  closing comment; when it has none, jac sends none (Jira sets it).
+- **Validators and conditions.** When Jira refuses a transition, jac prints the
+  transition, the issue, Jira's messages and "Nothing else was written."
+  Commands that need several transitions resolve all of them before the first
+  write.
+- **Required fields on create.** Create metadata is cached per issue type for
+  24 hours. `add` refuses, naming each field, when the type requires a field
+  jac does not set and neither `--field <id>=<value>` nor
+  `createDefaults.<typeId>.<fieldId>` supplies it. `reporter` never counts as
+  missing (Jira fills it with the caller).
+- **Open steps.** A work item with an open step does not close; `--force`
+  closes the steps with it. jac enforces this itself rather than relying on a
+  Jira workflow condition.
+
+## Sprint and dates modes
+
+`dating.mode` is `sprint` or `dates`; `init` picks `sprint` when the project has
+a Scrum board, else `dates`.
+
+- **Sprint mode.** Work items get no due date by default. A work item is late
+  when it is open and every sprint it is in has ended. An open work item in no
+  sprint is backlog, not late. With no sprint field configured
+  (`fields.sprint`), nothing is late; `doctor` warns.
+- **Dates mode.** A work item's due date defaults to its Epic's due date, else
+  none; `drift` lists open work items with no due date.
+- **Always dated**, in both modes: needs and Verify steps (next working day) and
+  decisions (the next `decideByWeekdays` day, starting three working days
+  before).
+- Items in review or verifying, blocked or flagged are waiting on someone else,
+  never late.
+
+## Comments jac posts
+
+Every Jira comment notifies the watchers, the assignee and the reporter, so jac
+comments only for these, and never to record a link:
+
+| Comment | Posted by |
+|---|---|
+| `@sam please review PR #41: <title> (<url>)`: the code-review hand-off, on the move to review | `link --hand-to` (review) |
+| `@sam PR #41 changed: <what changed>` | `link --notify --note` |
+| `Flagged by jac: <reason>`: the flag reason | `block`, `link --hold` |
+| `Self-reviewed PR #41: <why>` / `PR #41 reviewed with <how>.`: a review outcome | `link --self-review`, `link --reviewed` |
+| `@alex Verified by <name>.` / `@alex Changes requested by <name>: <what>`: the hand-back to the owner | `done` on a Verify step (or `done --changes` in status mode) |
+| `Decided by <name>: <answer>`: a decision's answer, on the closing transition | `decide` |
+| The closing note, on the closing transition | `done --note` |
+| `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker |
+| `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
+| `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
+| `📎 Attached <file>: <summary>` | `attach` |
+| Your own text | `comment` |
+
+A comment jac already posted on the item, word for word, is not posted again
+when `link` is re-run.
+
+## Keeping everyone's jac current: `tool.minVersion`
+
+`.jira-agent.json` may set `tool.minVersion` (for example `"0.2.0"`). A jac
+older than that refuses every write (exit 3, override `--allow-stale`) and
+warns once on reads. Raise the pin in the shared config when a release matters.
+A version is dotted whole numbers (`1`, `1.4`, `1.4.0`); segments compare as
+numbers and a missing segment is 0. Anything else, including pre-release text
+such as `1.2.0-rc1`, is a config error. `--dry-run` still prints the writes.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done, or nothing to do (`done` on a closed issue, a re-run that finds everything in place) |
+| 1 | an error: bad arguments or config, a Jira or code-host failure, a command that stopped partway (it prints `written:` and `to finish:` lines), `doctor` with a `fail` line, `sync-reviews --apply` that could not move an item |
+| 2 | unknown or removed command |
+| 3 | refused by a rule: open steps on `done`, `block`/`unblock` on an Epic, a jac older than `tool.minVersion`, `init` over an existing config; the message names the override flag when there is one |
+
+## Not yet verified against a live site
+
+jac has only run against the in-memory fake of Jira and a fake code host. Each
+assumption below is isolated so a wrong guess is a config change or a
+one-module fix. `jac doctor` runs the read-only probes it can and prints which
+held, under `Assumptions`.
+
+| Assumption | Isolation |
+|---|---|
+| A repeated remote-link POST with the same `globalId` updates instead of duplicating | `jira.upsertRemoteLink` lists first and updates by id when one exists; it does not rely on the upsert. |
+| Jira's `development[pullrequests]` JQL fields cover GitHub and GitLab data on Cloud | Used only by `doctor`'s probe. `codeHost.devPanel` is an explicit config value; the probe proposes it, a person confirms. |
+| REST returns status, type and field names untranslated on non-English sites | Nothing matches on names; ids only. Fields are found by schema type. |
+| Team-managed projects allow one sub-task type and let admins add a Decision type | `types.step` and `types.decision` are discovered per project; the label fallback needs no admin. |
+| Jira blocks closing a parent with open sub-tasks (company-managed condition) | Not relied on; jac's own open-step guard enforces it. |
+| The search `comment` field returns enough comments to avoid per-issue reads | Not used; comments are read per issue with a concurrency cap. |
+| Sprint is a custom field with schema `com.pyxis.greenhopper.jira:gh-sprint` returning `{ id, name, state, endDate }` | `fields.sprint` is configurable; when unset or unreadable, sprint mode degrades to "no lateness" with a doctor warning. |
+| The Agile board API reports `scrum` or `kanban` for the project's board | Only `init` uses it; `dating.mode` is a plain config value. |
+| Scoped tokens work with Basic auth at the `api.atlassian.com/ex/jira/<cloudId>` base | `baseUrl` comes from `JIRA_BASE_URL` or the credentials file (never `.jira-agent.json`); `doctor` reports the 401 with that hint. |
+| The resolution field appears in `expand=transitions.fields` when the screen has it | When Jira rejects a close for a missing resolution, the refusal message names `resolutions.done` and the transition. |
+| `glab api` output and `glab auth status` exit codes behave as documented | All GitLab parsing is in `lib/codehost/gitlab.js`, tested against recorded output; recordings must come from real runs before the adapter is called verified. |
+| `gh` JSON fields `reviewDecision`, `mergeStateStatus`, `statusCheckRollup`, `autoMergeRequest` have the documented shapes | Same, in `lib/codehost/github.js`. |
+| GitLab links by an uppercase key in branch and title; GitHub's app is case-insensitive | `link` requires the uppercase key in the title on both providers. |
+| `GET /projects/:id/integrations/jira` is readable with the user's token | `doctor` treats a failure as "could not read" and prints a note. |
+| GitLab reviewer states and the approvals payload on each tier | Mapped in one function with an `unknown`/null fallback; tier caveats are printed with the line. |
+
+The implementation adds these assumptions, each made in one place:
+
+**Code-host CLIs and fixtures**
+
+- The `gh` and `glab` outputs the adapter tests replay are hand-written
+  (`"recorded": false` in `tests/codehost/fixtures/`), not captured from a real run.
+  Record real output before calling either adapter verified.
+- `glab auth status --hostname <host>` exits non-zero when logged out of that
+  host; a missing binary surfaces as `ENOENT`.
+- `glab api --paginate` prints pages as back-to-back JSON arrays (one merged
+  array also parses); `glab api` exits non-zero on a 404 or 5xx.
+- `glab mr update <id> --repo <project> --reviewer +<login>` adds a reviewer
+  (without the `+` it would replace every reviewer). This is the command jac
+  prints for a GitLab review request.
+- `glab api user` returns `{ username }`.
+- `gh pr list --search "updated:>=<ISO time>"` is accepted (the Stop hook and
+  `drift` read recently merged pull requests this way).
+- GitHub keeps a team review request in `reviewRequests` after one team member
+  reviews, and `latestReviews` does not hide a re-request.
+
+**GitLab REST**
+
+- `GET /projects/:id/merge_requests/:iid/reviewers` exists and returns
+  `[{ user: { username }, state }]` with `state` one of `unreviewed`,
+  `reviewed`, `requested_changes`, `approved`. The `state` on the merge request
+  object's reviewers is the account state and is ignored.
+- The approvals payload per tier: `approvals_required` and `approvals_left` on
+  tiers with approval rules, absent on others; `approved_by[].user.username`.
+  `GET /projects/:id/approvals` reports `approvals_before_merge` (doctor).
+- `detailed_merge_status` values (`mergeDetail`): `mergeable`, `conflict`,
+  `need_rebase`, `checking`, `unchecked`, `preparing`,
+  `discussions_not_resolved`, `jira_association_missing`. Older instances with
+  only `merge_status` read as `unknown`.
+- The list endpoint omits `head_pipeline` and `changes_count`; the single read
+  has them (`changes_count` is a string, possibly `"1000+"`).
+- `merge_when_pipeline_succeeds` reflects auto-merge; merge trains are not read.
+- `updated_after` is inclusive and accepts an ISO time ending in `Z`;
+  `state=opened` excludes `locked`.
+- `/merge_requests/:iid/diffs` entries carry `old_path`, `new_path`, `diff` and
+  `too_large`; when the endpoint is missing, sizes and paths stay unknown.
+- Project paths are case-insensitive (a lower-cased URL reaches the project),
+  so jac lower-cases them in wait ids.
+- The Jira integration settings carry `jira_issue_transition_automatic` and
+  `jira_issue_transition_id` (doctor's transitions warning).
+
+**Jira REST**
+
+- `GET /issue/{key}/remotelink?globalId=` semantics are not relied on: jac lists
+  every remote link and matches `globalId` itself.
+- The development-panel JQL `development[pullrequests].all > 0` is accepted
+  (doctor's probe only).
+- Create metadata may list `reporter` as required with no default, and Jira
+  fills an omitted reporter with the caller; `add` never counts it as missing.
+- Issue entity properties: `GET /issue/{key}/properties/jac.flag` returns
+  `{ key, value }` and 404 when absent; `PUT` takes the raw JSON value; the
+  write needs Edit Issues; a refusal comes back as 403 or 404 (jac then flags
+  without the mark and warns).
+- Setting the reviewer user-picker field with `PUT /issue/{key}` and
+  `{ accountId }` needs the field on the edit screen (status mode).
+- A transition request carries its comment in `update.comment` alongside the
+  screen `fields`.
+- Edit metadata (`editmeta`) is empty for fields in a status whose workflow
+  step is not editable, so a status-mode re-run there refuses rather than
+  converges; doctor uses editmeta as the proxy for "can edit Flagged and the
+  reviewer field".
+- `GET /issue/{key}/changelog` returns `values[].items[]` with
+  `fieldId: "status"` and status ids in `from`/`to`, paged with `isLast` and
+  `total` (`sync-reviews --apply` reads it to spot a handed-back item).
+- The Flagged field is a multi-checkbox set with `[{ "value": "Impediment" }]`.
+- `issueLinkType = "<name>"` JQL takes the link type's name (doctor's link
+  direction check).
 
 ## Development
 
@@ -167,7 +500,7 @@ npm test
 node bin/jac.js --help
 ```
 
-Tests use `node --test` with the fake transport in `lib/transport/fake.js`;
-nothing in the suite touches a network. The design and plan live in
-`docs/superpowers/`, and the Jira API facts the design relies on, with
-citations, in `docs/jira-api-notes.md`.
+Tests use `node --test` with the fake Jira transport (`lib/transport/fake.js`)
+and the fake code host (`lib/codehost/fake.js`); nothing in the suite touches a
+network. The design and plan live in `docs/superpowers/`, and the Jira API
+facts the design relies on, with citations, in `docs/jira-api-notes.md`.
