@@ -99,11 +99,13 @@ jac users find alex              # accountIds for people.* in the config
 jac doctor                       # read-only check against the live site and the code host
 ```
 
-`init` refuses to overwrite an existing `.jira-agent.json`. It writes the site,
-the project, the issue type ids, the code host from the `origin` remote,
-`dating.mode` from the project's boards, and you in `people`.
-`workflow discover --write` fills in what is unset and never overwrites a value
-you set by hand; review what it proposes, especially lines marked `guessed`.
+`init` never overwrites an existing `.jira-agent.json` (it refuses, exit 3;
+there is no `--force`). It writes the site, the project, the issue type ids,
+the code host from the `origin` remote, `dating.mode` from the project's
+boards, and you in `people`. `workflow discover --write` fills in what is unset
+and never overwrites a value you set by hand; review what it proposes,
+especially lines marked `guessed` and the `unmapped` list (see
+[Statuses jac maps, and unmapped ones](#statuses-jac-maps-and-unmapped-ones)).
 
 Then edit `.jira-agent.json` (see `config.example.json`):
 
@@ -249,7 +251,8 @@ comment on a Jira issue when a key is mentioned and transition issues on merge
 (`Closes TEAM-1`). Use it with **comments on, transitions off**: jac and people
 own status. jac posts no link comments on any provider and `done` is
 idempotent, so the two do not collide. `jac doctor` reads the integration's
-settings when your token allows and warns when transitions are enabled.
+settings when your token allows and warns when transitions are enabled, or
+when its answer does not say whether they are (then check by hand).
 
 ### GitLab tiers
 
@@ -321,6 +324,40 @@ stage (`backlog`, `developing`, `in-review`, `verifying`, `done`), and the
 target status id of each action (`actions.work.*`, `actions.step.*`). A status
 the config does not map takes the stage of its category.
 
+### Statuses jac maps, and unmapped ones
+
+`workflow discover --write` writes a `stage` only for:
+
+- each status an action moves to (`actions.work.*`, `actions.step.*`), and
+- the one status in Jira's category `new`, as `backlog`, when there is exactly
+  one (printed as `guessed`). With several `new` statuses, none is mapped.
+
+Every other status is written as `{ "name", "category" }` with no stage and
+listed as `unmapped`. Unmapped means:
+
+- Read commands (`next`, `focus`, `opening`, `drift`) still place it by its Jira
+  category: `new` reads as backlog, In Progress as developing, Done as done.
+- `sync-reviews --apply` never moves an item out of an unmapped status. It moves
+  an item into review only from a status mapped `backlog` or `developing`, so
+  a hold status such as "Parked" is left alone.
+- `sync-reviews --apply`'s hand-back check (an item that already left review
+  once is not moved back) only recognizes statuses that carry an explicit
+  `in-review` or `verifying` stage.
+
+So a team with a second review status, a hold status it does want treated as
+in progress, or several `new` statuses adds `"stage"` by hand:
+
+```json
+"statuses": {
+  "10100": { "name": "To Do", "category": "new", "stage": "backlog" },
+  "10104": { "name": "Icebox", "category": "new" },
+  "10105": { "name": "Design Review", "category": "indeterminate", "stage": "in-review" },
+  "10106": { "name": "Blocked", "category": "indeterminate", "stage": "developing" }
+}
+```
+
+A hand-set stage is never overwritten by a later `discover --write`.
+
 - **Resolution on close.** jac reads transitions with their screen fields. When
   the closing screen has the resolution field, jac sends `resolutions.done`
   (`resolutions.wontDo` for `decide --wont-do`) in the same request as the
@@ -329,11 +366,16 @@ the config does not map takes the stage of its category.
   transition, the issue, Jira's messages and "Nothing else was written."
   Commands that need several transitions resolve all of them before the first
   write.
-- **Required fields on create.** Create metadata is cached per issue type for
-  24 hours. `add` refuses, naming each field, when the type requires a field
-  jac does not set and neither `--field <id>=<value>` nor
+- **Required fields on create.** `add` refuses, naming each field, when the
+  type requires a field jac does not set and neither `--field <id>=<value>` nor
   `createDefaults.<typeId>.<fieldId>` supplies it. `reporter` never counts as
   missing (Jira fills it with the caller).
+- **The create-screen cache.** `add` and `link` cache each issue type's create
+  metadata for 24 hours in `jac-<site>-<project key>-createmeta.json` under
+  `JAC_CACHE_DIR` (default: the OS temp directory). `doctor` and `workflow
+  discover` always read screens fresh. So after an admin fixes a create screen,
+  `doctor` sees the fix at once, but `add` can keep refusing for up to a day:
+  delete that file to clear it (`--fresh` does not).
 - **Open steps.** A work item with an open step does not close; `--force`
   closes the steps with it. jac enforces this itself rather than relying on a
   Jira workflow condition.
@@ -346,7 +388,7 @@ a Scrum board, else `dates`.
 - **Sprint mode.** Work items get no due date by default. A work item is late
   when it is open and every sprint it is in has ended. An open work item in no
   sprint is backlog, not late. With no sprint field configured
-  (`fields.sprint`), nothing is late; `doctor` warns.
+  (`fields.sprint`), nothing is late, and `doctor` reports it as a `fail`.
 - **Dates mode.** A work item's due date defaults to its Epic's due date, else
   none; `drift` lists open work items with no due date.
 - **Always dated**, in both modes: needs and Verify steps (next working day) and
@@ -375,6 +417,11 @@ comments only for these, and never to record a link:
 | `📎 Attached <file>: <summary>` | `attach` |
 | Your own text | `comment` |
 
+In every comment and description jac writes, a change-request reference in the
+host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`,
+`!12` or `group/sub/app!12` on GitLab. A bare `#12` never links (on GitLab `#`
+means an issue), and with no provider configured nothing links.
+
 A comment jac already posted on the item, word for word, is not posted again
 when `link` is re-run.
 
@@ -392,9 +439,9 @@ such as `1.2.0-rc1`, is a config error. `--dry-run` still prints the writes.
 | Code | Meaning |
 |---|---|
 | 0 | done, or nothing to do (`done` on a closed issue, a re-run that finds everything in place) |
-| 1 | an error: bad arguments or config, a Jira or code-host failure, a command that stopped partway (it prints `written:` and `to finish:` lines), `doctor` with a `fail` line, `sync-reviews --apply` that could not move an item |
-| 2 | unknown or removed command |
-| 3 | refused by a rule: open steps on `done`, `block`/`unblock` on an Epic, a jac older than `tool.minVersion`, `init` over an existing config; the message names the override flag when there is one |
+| 1 | an error: a usage error (a missing argument or flag), a bad config, a Jira or code-host failure, a command that stopped partway (it prints `written:` and `to finish:` lines), `doctor` with a `fail` line, `sync-reviews --apply` that could not move an item |
+| 2 | an unknown or removed command (a removed one prints what replaced it); nothing else |
+| 3 | refused by a rule (`refused: …`): a jac older than `tool.minVersion` (override `--allow-stale`), `init` over an existing config (no override), open steps on `done` (override `--force`), `block`/`unblock` on an Epic (override `--allow-top-level`) |
 
 ## Not yet verified against a live site
 
@@ -449,7 +496,10 @@ The implementation adds these assumptions, each made in one place:
   object's reviewers is the account state and is ignored.
 - The approvals payload per tier: `approvals_required` and `approvals_left` on
   tiers with approval rules, absent on others; `approved_by[].user.username`.
-  `GET /projects/:id/approvals` reports `approvals_before_merge` (doctor).
+- `GET /projects/:id/approvals` reports `approvals_before_merge` (doctor's
+  "approvals required" line). GitLab documents that field as deprecated in favor
+  of approval rules, so on current instances it may be missing or 0 while rules
+  require approvals.
 - `detailed_merge_status` values (`mergeDetail`): `mergeable`, `conflict`,
   `need_rebase`, `checking`, `unchecked`, `preparing`,
   `discussions_not_resolved`, `jira_association_missing`. Older instances with
@@ -463,8 +513,11 @@ The implementation adds these assumptions, each made in one place:
   `too_large`; when the endpoint is missing, sizes and paths stay unknown.
 - Project paths are case-insensitive (a lower-cased URL reaches the project),
   so jac lower-cases them in wait ids.
-- The Jira integration settings carry `jira_issue_transition_automatic` and
-  `jira_issue_transition_id` (doctor's transitions warning).
+- `GET /projects/:id/integrations/jira` carries `jira_issue_transition_automatic`,
+  `jira_issue_transition_id`, `commit_events` and `merge_requests_events`,
+  believed to sit under `properties`; jac reads `properties` first and the top
+  level second. When neither has a transition setting, doctor says it could not
+  tell whether issue transitions are on.
 
 **Jira REST**
 
@@ -490,8 +543,8 @@ The implementation adds these assumptions, each made in one place:
   `fieldId: "status"` and status ids in `from`/`to`, paged with `isLast` and
   `total` (`sync-reviews --apply` reads it to spot a handed-back item).
 - The Flagged field is a multi-checkbox set with `[{ "value": "Impediment" }]`.
-- `issueLinkType = "<name>"` JQL takes the link type's name (doctor's link
-  direction check).
+- `issueLinkType = "blocks"` JQL accepts the link type's outward description
+  (doctor's link direction check).
 
 ## Development
 
