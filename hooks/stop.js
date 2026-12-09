@@ -1,11 +1,22 @@
 'use strict';
-// Stop hook: if the current branch belongs to an initiative and has an open PR
-// that nothing on the board mentions, remind once per branch per day. When every
-// PR is already on the board, or the branch has no open PR, a 30-minute
-// "checked" marker skips all network work, since this hook runs after every
-// assistant turn. An unmapped branch is settled from the local config alone.
-// The reminder is printed as {"systemMessage": …}, which Claude Code shows
-// to the user.
+// Stop hook: for a branch that belongs to an initiative, remind once per branch
+// per day about the branch's open change requests (`codeHost.forBranch` in the
+// current repository's project):
+//
+// - one that names no item on the board (by key, in its title or branch):
+//   put the key in its title, then `jac link <KEY>`;
+// - one that names an item still in the `developing` stage, not a draft: pick
+//   a lane (`jac link <KEY> --hand-to | --notify --note | --hold`);
+// - and, for the caller, an open Verify step whose item's change request has
+//   merged: `jac done <step>` hands it back.
+//
+// Facts come from keys, stages and change-request states only; no Jira
+// comment or description is read. When there is nothing to say, a 30-minute
+// "checked" marker skips all work, since this hook runs after every assistant
+// turn; after a reminder, a per-day marker keeps the branch quiet until
+// tomorrow. An unmapped branch is settled from the local config alone. The
+// reminder is printed as {"systemMessage": …}, which Claude Code shows to the
+// user.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -13,12 +24,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { findConfigPath, loadConfig } = require('../lib/config');
 const { createContext, currentBranch, localDate } = require('../lib/cli/context');
-const { initiativeForBranch, isInMotion } = require('../lib/model/initiative');
+const { initiativeForBranch } = require('../lib/model/find');
+const { boardItemKeysOf, itemKeysOf } = require('../lib/commands/crs');
+const { shellQuote } = require('../lib/commands/show');
 const { TIMEOUT_MS, sink, boundedBy, runAsScript } = require('./common');
 
-const MAX_COMMENT_READS = 20;
 const CHECKED_MINUTES = 30;
-const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// How far back a merged change request is looked for (as drift does).
+const MERGED_WINDOW_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const markerFile = (deps, name) => path.join((deps.env || {}).JAC_CACHE_DIR || os.tmpdir(), name);
 
@@ -30,36 +44,39 @@ function isFresh(file, now) {
   }
 }
 
-// Does `text` mention the PR as "PR #n" or by its URL (not as a prefix of a longer number)?
-function mentions(text, pr) {
-  const re = new RegExp(`PR #${pr.number}(?!\\d)${pr.url ? `|${escapeRegExp(pr.url)}(?!\\d)` : ''}`, 'i');
-  return re.test(String(text || ''));
-}
-
-// Every text on the board that could record a PR: descriptions of the
-// initiative's focuses and items, plus comments (capped, each read isolated)
-// of focuses in motion, where link-pr comments, and of open Dev and Review items.
-async function boardTexts(ctx, name) {
-  const snapshot = await ctx.snapshot();
-  const initiative = snapshot.initiatives.find((i) => i.name === name);
-  if (!initiative) return [];
-  const texts = [];
-  const focusKeys = [];
-  const itemKeys = [];
-  for (const focus of initiative.focuses) {
-    texts.push(focus.descriptionText);
-    if (focus.open && isInMotion(focus, ctx.config)) focusKeys.push(focus.key);
-    for (const item of focus.items) {
-      texts.push(item.descriptionText);
-      if (item.open && (item.kind === 'dev' || item.kind === 'review')) itemKeys.push(item.key);
+// The lines about the branch's own change requests. "On the board" counts a
+// closed item too (boardItemKeysOf): its key is already in the title, so
+// asking for one would be wrong. Only an open, developing item gets the lane
+// line (itemKeysOf is open items only).
+function branchLines(ctx, board, crs, home) {
+  const lines = [];
+  for (const cr of crs) {
+    const label = ctx.codeHost.nameOf(cr.project, cr.id, home);
+    if (!boardItemKeysOf(cr, board).length) {
+      lines.push(`jac: ${label} isn't on the board — put <KEY> in its title, then: jac link <KEY>`);
+      continue;
+    }
+    if (cr.draft) continue;
+    for (const key of itemKeysOf(cr, board)) {
+      if (board.byKey[key].stage !== 'developing') continue;
+      const k = shellQuote(key);
+      lines.push(`jac: ${label} is open for ${key} — pick a lane: jac link ${k} --hand-to <person> | --notify <person> --note "..." | --hold "..."`);
     }
   }
-  for (const key of [...focusKeys, ...itemKeys].slice(0, MAX_COMMENT_READS)) {
-    try {
-      for (const c of await ctx.jira.listComments(key)) texts.push(c.text);
-    } catch { /* one unreadable issue must not hide the rest */ }
-  }
-  return texts;
+  return lines;
+}
+
+// The caller's open Verify steps whose item's change request merged in the
+// window. The merged list is read only when the caller has such a step.
+async function verifyLines(ctx, board, home) {
+  const mine = board.steps().filter((s) => s.kind === 'verify' && s.open
+    && s.assignee && s.assignee.accountId === ctx.me.accountId);
+  if (!mine.length) return [];
+  const since = new Date(ctx.now.getTime() - MERGED_WINDOW_DAYS * DAY_MS).toISOString();
+  const merged = (await ctx.codeHost.listUpdatedSince(home, since)).filter((cr) => cr.state === 'merged');
+  return mine
+    .filter((s) => merged.some((cr) => (cr.keys || []).includes(s.parentKey)))
+    .map((s) => `jac: ${s.key} looks finished — jac done ${shellQuote(s.key)}`);
 }
 
 async function compute(deps) {
@@ -78,33 +95,29 @@ async function compute(deps) {
     try { fs.writeFileSync(checkedFile, today); } catch { /* costs only a repeat check */ }
   };
 
-  // The config is local: an unmapped branch or no repo costs no request.
+  // The config is local: an unmapped branch costs no request.
   const { config } = loadConfig({ cwd: deps.cwd });
-  const name = initiativeForBranch(branch, config);
-  if (!name) return null;
-  const repo = config.github.defaultRepo || (config.github.repos || [])[0];
-  if (!repo) return null;
+  if (!initiativeForBranch(branch, config)) return null;
 
   const ctx = await createContext({ ...deps, stdout: sink, stderr: sink }, {});
-  if (!(await ctx.gh.available())) return null;
-  const prs = await ctx.gh.prsForBranch(repo, branch);
-  if (!prs.length) {
+  // A code host that is missing or logged out: nothing to check for a while.
+  if (!(await ctx.codeHost.available())) {
     markChecked();
     return null;
   }
-  const texts = await boardTexts(ctx, name);
-  const missing = prs.filter((pr) => !texts.some((t) => mentions(t, pr)));
-  if (!missing.length) {
+  const home = await ctx.codeProject();
+  if (!home) return null;
+  const [board, crs] = await Promise.all([ctx.board(), ctx.codeHost.forBranch(home, branch)]);
+  const lines = [...branchLines(ctx, board, crs, home), ...await verifyLines(ctx, board, home)];
+  if (!lines.length) {
     markChecked();
     return null;
   }
   try { fs.writeFileSync(remindedFile, today); } catch { /* costs only a repeat reminder */ }
-  return missing
-    .map((pr) => `jac: PR #${pr.number} isn't on the board — jac link-pr <focus> --pr ${pr.number} --item <key> --hand-to <person>`)
-    .join('\n');
+  return lines.join('\n');
 }
 
-// stop(deps, { timeoutMs }) -> the line to print, or null for silence.
+// stop(deps, { timeoutMs }) -> the line(s) to print, or null for silence.
 async function stop(deps, { timeoutMs = TIMEOUT_MS } = {}) {
   try {
     if ((deps.env || {}).JAC_QUIET) return null;
