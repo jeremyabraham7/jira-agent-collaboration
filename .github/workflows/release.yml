@@ -1,0 +1,81 @@
+name: release
+
+# A release is an ordinary pull request that bumps the version in package.json
+# and adds a "## X.Y.Z" section to CHANGELOG.md. When such a change lands on
+# main and that version has no tag yet, this workflow tags the commit and
+# publishes the GitHub Release. It never pushes commits to main.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A manual run from any other branch must never publish a release.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read and validate the version
+        id: version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::package.json version must be MAJOR.MINOR.PATCH, got: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check whether this version is already released
+        id: check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tags="$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||')"
+          if printf '%s\n' "$tags" | grep -Fxq "v$VERSION"; then
+            echo "::notice::v$VERSION is already tagged; nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          highest="$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)"
+          if [ -n "$highest" ]; then
+            first="$(printf '%s\n%s\n' "$highest" "$VERSION" | sort -V | head -n 1)"
+            if [ "$first" = "$VERSION" ]; then
+              echo "::error::package.json version $VERSION is not newer than the existing tag v$highest and has no tag of its own. Versions must go forward."
+              exit 1
+            fi
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+      - name: Test
+        if: steps.check.outputs.release == 'true'
+        run: node --test
+      - name: Write release notes
+        if: steps.check.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: node scripts/release-notes.js "$VERSION" > "$NOTES_FILE"
+      - name: Tag and publish the GitHub Release
+        if: steps.check.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          gh release create "v$VERSION" --target "$TARGET_SHA" --title "v$VERSION" --notes-file "$NOTES_FILE"

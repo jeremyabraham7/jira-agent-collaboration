@@ -22,6 +22,109 @@ Requires Node 20 or newer. No runtime dependencies.
 
 ## Install
 
+### As a Claude Code plugin (from GitHub)
+
+Inside Claude Code:
+
+```
+/plugin marketplace add jeremyabraham7/jira-agent-collaboration
+/plugin install jira-agent-collaboration@jira-agent-collaboration
+```
+
+In a session the install opens the plugin's details so you pick a scope. The
+shell equivalents are `claude plugin marketplace add
+jeremyabraham7/jira-agent-collaboration` and `claude plugin install
+jira-agent-collaboration@jira-agent-collaboration` (user scope by default;
+`--scope project` or `--scope local` to change it).
+
+Add the marketplace as `owner/repo` or a git URL, never as a raw URL to
+`marketplace.json`: the plugin's `source` is the relative path `./`, which
+cannot resolve from a bare file URL.
+
+The plugin provides the `jira-board` skill and two hooks. The hooks' lines say
+`jac next`. The plugin's `bin/` folder holds an executable named `jac`, and
+`claude plugin validate` lists it under `bin`. Claude Code adds a plugin's
+`bin/` to the PATH of its shell, so `jac` should resolve inside Claude Code
+sessions without `npm link`. This has not been confirmed in a live session; if
+`jac` is not found there, run `npm link` (see "CLI only"), which is also how
+you get `jac` in your own terminal outside Claude Code.
+
+The manifest declares the Jira hosts jac calls directly (`*.atlassian.net`,
+`api.atlassian.com`); the `gh` and `glab` CLIs it runs reach your own code
+host.
+
+### Keeping it up to date
+
+Claude Code treats a new `version` in `.claude-plugin/plugin.json` as a new
+release. If that string does not change, you stay on your cached copy however
+many commits land. So you receive releases (see "Releasing"), not every merge.
+
+- **Auto-update is off by default** for third-party marketplaces, and the
+  marketplace file has no field to turn it on. Turn it on in `/plugin` ->
+  Marketplaces tab -> select the marketplace -> turn auto-update on, or set
+  `"autoUpdate": true` on the marketplace's `extraKnownMarketplaces` entry in a
+  settings file (see "Team setup"). When on, Claude Code refreshes the
+  marketplace and updates installed plugins in the background shortly after a
+  session's first message (after a random delay of up to ten minutes).
+- **Manual update:** `claude plugin update
+  jira-agent-collaboration@jira-agent-collaboration`, or `/plugin` -> Installed
+  -> the plugin -> "Update now". There is no update-everything command.
+- **After an update mid-session, run `/reload-plugins`.** Hooks keep using the
+  previous version's path until then. The new version also loads on the next
+  launch.
+
+jac refuses writes when it is older than the repository's `tool.minVersion`
+(see below); the fix is the manual update above, then `/reload-plugins`.
+
+### Pinning to a release
+
+```
+/plugin marketplace add jeremyabraham7/jira-agent-collaboration#v0.2.0
+```
+
+A tag, branch or full commit SHA after `#` pins the marketplace to that ref. It
+then updates only to that ref's latest commit, so a tag pin stays put. Without
+`#` the marketplace follows the default branch.
+
+### Team setup
+
+Commit this to a repository's `.claude/settings.json` so contributors are
+offered the plugin:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "jira-agent-collaboration": {
+      "source": { "source": "github", "repo": "jeremyabraham7/jira-agent-collaboration" },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": { "jira-agent-collaboration@jira-agent-collaboration": true }
+}
+```
+
+A `github` source also accepts `"ref": "v0.2.0"` to pin. Two caveats: these
+entries apply only in a folder the contributor has trusted, and
+`enabledPlugins` does not install the plugin. Each contributor still runs
+`claude plugin install jira-agent-collaboration@jira-agent-collaboration
+--scope project` once.
+
+### From a local clone (development)
+
+A marketplace added from a local path loads its source files at every session
+start regardless of version. That is right for developing jac and wrong for
+receiving updates. Clone the repository, then inside Claude Code:
+
+```
+/plugin marketplace add <path-to-your-clone>
+/plugin install jira-agent-collaboration@jira-agent-collaboration
+```
+
+`jac` should resolve in Claude Code sessions from the plugin's `bin/`, as
+above; `npm link` (below) puts it on your own terminal's PATH.
+
+### CLI only
+
 Clone the repository, then either run it in place:
 
 ```
@@ -34,18 +137,6 @@ or put `jac` on your PATH:
 npm link
 jac --help
 ```
-
-For Claude Code, install it as a plugin from the local clone. The repository
-carries a one-plugin marketplace (`.claude-plugin/marketplace.json`), so inside
-Claude Code run:
-
-```
-/plugin marketplace add <path-to-your-clone>
-/plugin install jira-agent-collaboration@jira-agent-collaboration
-```
-
-The plugin provides the `jira-board` skill and two hooks. The hooks' lines say
-`jac next`, which assumes `jac` is on your PATH (`npm link`).
 
 ## Credentials
 
@@ -555,6 +646,50 @@ warns once on reads. Raise the pin in the shared config when a release matters.
 A version is dotted whole numbers (`1`, `1.4`, `1.4.0`); segments compare as
 numbers and a missing segment is 0. Anything else, including pre-release text
 such as `1.2.0-rc1`, is a config error. `--dry-run` still prints the writes.
+
+## Releasing
+
+A release is a git tag `vX.Y.Z` on `main` plus a GitHub Release. Nothing is
+published to npm. Plugin users receive an update when the `version` in
+`.claude-plugin/plugin.json` changes on `main`, so unreleased merges do not
+reach them. That is why the plugin version equals `package.json`, and why the
+marketplace entry carries no `version` of its own (`tests/release.test.js`
+fails if it gains one). Versions are semver; before 1.0, a change to default
+behavior is a minor bump, and a fix is a patch bump.
+
+1. Branch from `main`.
+2. Set the new version in `package.json` (the single source of truth) and in
+   `.claude-plugin/plugin.json`. `tests/release.test.js` fails if the two
+   differ or if the version is not plain `MAJOR.MINOR.PATCH`.
+3. Add a `## X.Y.Z - YYYY-MM-DD` section at the top of `CHANGELOG.md`. The same
+   test fails without it, and the section becomes the release notes.
+4. Open a pull request and merge it.
+
+When a push to `main` carries a version with no tag yet, the `release`
+workflow runs `node --test`, creates the tag on that commit and publishes the
+GitHub Release with the changelog section as its notes. It never pushes a
+commit to `main`. If the version already has a tag it does nothing, and it
+fails if the version is not newer than the highest existing tag. To preview
+the notes locally: `node scripts/release-notes.js X.Y.Z`.
+
+`tool.minVersion` (see below) is compared with the `version` in
+`package.json` of the jac a person runs, so it should name a released version.
+Raise it in the shared config only after that version is released.
+
+To install a specific release as a plugin, pin the marketplace to its tag:
+
+```
+/plugin marketplace add jeremyabraham7/jira-agent-collaboration#v0.2.0
+```
+
+For CLI-only use, clone the tag instead:
+
+```
+git clone --branch v0.2.0 --depth 1 https://github.com/jeremyabraham7/jira-agent-collaboration.git jac
+```
+
+then use the clone as described under "Install". `--branch` and `#` also take
+any other released tag.
 
 ## Exit codes
 
