@@ -147,7 +147,10 @@ test('shellQuote leaves safe words bare and single-quotes everything else', () =
   assert.equal(shellQuote('1.5'), '1.5');
   assert.equal(shellQuote('TEAM-12'), 'TEAM-12');
   assert.equal(shellQuote('/tmp/out/a_b.md'), '/tmp/out/a_b.md');
-  assert.equal(shellQuote('a=b@c+d:e'), 'a=b@c+d:e');
+  assert.equal(shellQuote('b@c+d:e'), 'b@c+d:e');
+  // zsh expands a leading `=word` to a path, so `=` is never left bare.
+  assert.equal(shellQuote('=ls'), "'=ls'");
+  assert.equal(shellQuote('a=b'), "'a=b'");
   assert.equal(shellQuote('two words'), "'two words'");
   assert.equal(shellQuote('say "hi"'), `'say "hi"'`);
   assert.equal(shellQuote("it's"), `'it'\\''s'`);
@@ -158,9 +161,13 @@ test('shellQuote leaves safe words bare and single-quotes everything else', () =
   assert.equal(shellQuote(''), "''");
 });
 
+test('shellQuote has one definition, in lib/shell.js, re-exported by show.js', () => {
+  assert.equal(show.shellQuote, require('../../lib/shell').shellQuote);
+});
+
 test('shellQuote round-trips byte for byte through sh', () => {
   const { execFileSync } = require('node:child_process');
-  const values = ['plain', 'two words', `it's "quoted" \`date\` $HOME $(id) \\ back`, 'line\nbreak', '📎 Attached a.md', '', '*'];
+  const values = ['plain', 'two words', `it's "quoted" \`date\` $HOME $(id) \\ back`, 'line\nbreak', '📎 Attached a.md', '', '*', '=ls'];
   for (const value of values) {
     const out = execFileSync('sh', ['-c', `printf %s ${show.shellQuote(value)}`], { encoding: 'utf8' });
     assert.equal(out, value);

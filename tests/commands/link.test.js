@@ -135,6 +135,7 @@ test('link with no ref uses the open change request of the current branch; two c
   const r3 = await none.jac(['link', 'TEAM-10']);
   assert.equal(r3.code, 1);
   assert.match(r3.stderr, /no open pull request for branch feat\/other/);
+  assert.match(r3.stderr, /hint: name one: jac link TEAM-10 <ref>/);
   assert.equal(writes(none).length, 0);
 });
 

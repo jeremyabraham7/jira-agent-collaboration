@@ -449,6 +449,26 @@ test('doctor names the fix when no code host is configured or the remote host is
   assert.ok(lineFor(r.lines, /^warn not checked \(no code host\): CLI login, project example\/app is readable, your code-host login/), r.stdout);
 });
 
+test('doctor fails a codeHost.host the user did not allow and says how to allow it (an SSH alias remote)', async () => {
+  const env = epicEnv({
+    remote: 'git@work-alias:example/app.git',
+    mutate: (seed, config) => { config.codeHost = { provider: 'github', host: 'ghe.example.com', projects: ['example/app'] }; },
+  });
+  delete env.deps.codeHost;
+  env.deps.home = tmpDir('jac-home-');
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.notEqual(r.code, 0, r.stdout);
+  const line = lineFor(r.lines, /^fail code host: codeHost\.host "ghe\.example\.com"/);
+  assert.ok(line, r.stdout);
+  assert.match(line, /work-alias/);
+  assert.match(line, /JAC_CODE_HOSTS=ghe\.example\.com/);
+  assert.match(line, /"codeHosts"/);
+  assert.ok(lineFor(r.lines, /^warn not checked \(code host not allowed\): CLI login, project example\/app is readable, your code-host login/), r.stdout);
+  // Every Jira check still ran.
+  assert.ok(lineFor(r.lines, /^ok {3}action work\.close -> Done/), r.stdout);
+});
+
 test('doctor warns when the GitLab Jira integration has transitions enabled', async () => {
   const gitlab = (options) => fakeHost([], { provider: 'gitlab', host: 'gitlab.example.com', project: 'group/sub/app', me: { login: 'alex-r' }, ...options });
   const configure = (seed, config) => {

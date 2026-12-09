@@ -312,3 +312,21 @@ test('boundedBy resolves null on timeout with nothing else keeping the loop aliv
   assert.equal(await boundedBy(Promise.resolve('x'), 20), 'x');
   assert.equal(await boundedBy(Promise.reject(new Error('no')), 20), null);
 });
+
+test('both hooks stay silent, and send nothing, when codeHost.host names a host the user did not allow', async () => {
+  const e = epicEnv({ branch: 'feat/launch-form', remote: 'git@work-alias:example/app.git' });
+  delete e.deps.codeHost;
+  e.deps.home = tmpDir('jac-home-');
+  const file = path.join(e.cwd, '.jira-agent.json');
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  config.codeHost = { provider: 'github', host: 'ghe.example.com', projects: ['example/app'], defaultProject: 'example/app' };
+  fs.writeFileSync(file, JSON.stringify(config));
+  e.deps.exec = (cmd, args, opts, cb) => {
+    if (cmd === 'git' && args[0] === 'remote') return cb(null, 'git@work-alias:example/app.git\n', '');
+    if (cmd === 'git') return cb(null, 'feat/launch-form\n', '');
+    return cb(new Error(`no ${cmd} expected`));
+  };
+  assert.equal(await sessionStart(e.deps), null);
+  assert.equal(await stop(e.deps), null);
+  assert.deepEqual(e.calls, []);
+});
