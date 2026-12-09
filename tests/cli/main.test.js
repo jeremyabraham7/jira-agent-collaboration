@@ -106,33 +106,33 @@ test('unknown errors print the stack only when JAC_DEBUG=1', async () => {
   assert.match(loud.io.text().stderr, /at /);
 });
 
-test('<command> --help prints usage and never touches Jira or GitHub, for every command', async () => {
-  const { boardEnv } = require('../helpers');
+test('<command> --help prints usage and never touches Jira or the code host, for every command', async () => {
+  const { epicEnv } = require('../helpers');
   const { USAGE } = require('../../lib/cli/help');
   for (const name of Object.keys(COMMANDS)) {
     assert.ok(USAGE[name], `no help entry for ${name}`);
-    const env = boardEnv();
-    const ghCalls = [];
-    env.deps.exec = (cmd, args, opts, cb) => { ghCalls.push(cmd); cb(new Error('no exec under --help')); };
+    const env = epicEnv();
+    const execCalls = [];
+    env.deps.exec = (cmd, args, opts, cb) => { execCalls.push(cmd); cb(new Error('no exec under --help')); };
     const argv = name === 'done' ? ['done', 'TEAM-9', '--note', 'x', '--help'] : [name, '--help'];
     assert.equal(await run(argv, env.deps), 0, `${name}: ${env.io.text().stderr}`);
     assert.match(env.io.text().stdout, new RegExp(`Usage: jac ${name}`));
     assert.equal(env.calls.length, 0, `${name} --help made ${env.calls.length} Jira calls`);
-    assert.deepEqual(ghCalls, [], `${name} --help ran ${ghCalls.join(', ')}`);
+    assert.deepEqual(execCalls, [], `${name} --help ran ${execCalls.join(', ')}`);
   }
 });
 
 test('sync-reviews --help makes zero transport calls', async () => {
-  const { boardEnv } = require('../helpers');
-  const env = boardEnv();
+  const { epicEnv } = require('../helpers');
+  const env = epicEnv();
   assert.equal(await run(['sync-reviews', '--help'], env.deps), 0);
   assert.match(env.io.text().stdout, /Usage: jac sync-reviews \[--apply\] \[--include-drafts\]/);
   assert.deepEqual(env.calls, []);
 });
 
 test('sync-prs is replaced: unknown (exit 2), with a pointer to sync-reviews and no calls', async () => {
-  const { boardEnv } = require('../helpers');
-  const env = boardEnv();
+  const { epicEnv } = require('../helpers');
+  const env = epicEnv();
   assert.equal(await run(['sync-prs', '--apply'], env.deps), 2);
   assert.match(env.io.text().stderr, /unknown command "sync-prs"[\s\S]*replaced by "jac sync-reviews"/);
   assert.doesNotMatch(env.io.text().stderr, /did you mean/);
@@ -142,8 +142,8 @@ test('sync-prs is replaced: unknown (exit 2), with a pointer to sync-reviews and
 });
 
 test('sync-status is removed: unknown (exit 2), with a pointer to drift and no calls', async () => {
-  const { boardEnv } = require('../helpers');
-  const env = boardEnv();
+  const { epicEnv } = require('../helpers');
+  const env = epicEnv();
   assert.equal(await run(['sync-status', '--help'], env.deps), 2);
   assert.match(env.io.text().stderr, /unknown command "sync-status"[\s\S]*"jac drift" reports an Epic/);
   assert.doesNotMatch(env.io.text().stderr, /did you mean/);

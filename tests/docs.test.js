@@ -15,6 +15,7 @@ const DOCS = [
   'config.example.json',
   'docs/superpowers/specs/2026-11-23-jira-agent-collaboration-design.md',
   'docs/superpowers/plans/2026-11-23-jira-agent-collaboration.md',
+  'docs/superpowers/specs/2026-12-01-jira-native-reshape-design.md', 'docs/superpowers/plans/2026-12-01-jira-native-reshape.md',
 ];
 
 test('docs contain no absolute home paths', () => {

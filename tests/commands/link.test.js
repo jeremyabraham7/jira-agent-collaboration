@@ -164,7 +164,7 @@ test('--hand-to moves the item to In Review, posts one mention, and prints the r
   assert.equal(r.code, 0, r.stderr);
   assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
   assert.equal(env.state.issueByKey('TEAM-10').assignee, 'acc-sam');
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41: TEAM-10 build the form (${URL41})`]);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41 (https://github.com/example/app/pull/41): TEAM-10 build the form (${URL41})`]);
   assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
   assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
   // The comment rides on the transition (one request), the first write; then
@@ -247,7 +247,7 @@ test('--for verify files one assigned Verify step due the next working day and p
   assert.equal(step.duedate, '2026-11-24');
   assert.equal(step.type, 'Sub-task');
   const description = descriptionText(env, step.key);
-  assert.match(description, /PR #41: TEAM-10 build the form/);
+  assert.match(description, /PR #41 \(https:\/\/github\.com\/example\/app\/pull\/41\): TEAM-10 build the form/);
   assert.match(description, new RegExp(URL41.replace(/[./]/g, '\\$&')));
   assert.match(description, /Environment: staging/);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
@@ -388,7 +388,7 @@ test('--notify posts one mention comment and requires --note', async () => {
 
   const r = await env.jac(['link', 'TEAM-10', '41', '--notify', 'jo', '--note', 'the API now returns cents']);
   assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['@Jo Lindqvist PR #41 changed: the API now returns cents']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['@Jo Lindqvist PR #41 (https://github.com/example/app/pull/41) changed: the API now returns cents']);
   // Repeated: the same comment is not posted twice.
   const again = await env.jac(['link', 'TEAM-10', '41', '--notify', 'jo', '--note', 'the API now returns cents']);
   assert.equal(again.code, 0, again.stderr);
@@ -404,8 +404,8 @@ test('--self-review and --reviewed each record one comment and need no hand-off'
   const other = epicEnv({ codeHost: fakeHost([cr({ id: 45, title: 'TEAM-12 tax rounding' })]) });
   const r3 = await other.jac(['link', 'TEAM-12', '45', '--reviewed', 'pr-review']);
   assert.equal(r3.code, 0, r3.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed PR #41: copy change only']);
-  assert.deepEqual(commentTexts(other, 'TEAM-12'), ['PR #45 reviewed with pr-review.']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed PR #41 (https://github.com/example/app/pull/41): copy change only']);
+  assert.deepEqual(commentTexts(other, 'TEAM-12'), ['PR #45 (https://github.com/example/app/pull/45) reviewed with pr-review.']);
   assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
   const both = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--self-review', 'small']);
   assert.equal(both.code, 1);
@@ -426,7 +426,7 @@ test('on gitlab the comment says MR !12 and the command is glab', async () => {
   const r = await env.jac(['link', 'TEAM-10', '!12', '--hand-to', 'jo']);
   assert.equal(r.code, 0, r.stderr);
   const url = 'https://gitlab.com/group/sub/app/-/merge_requests/12';
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review MR !12: TEAM-10 build the form (${url})`]);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review MR !12 (https://gitlab.com/group/sub/app/-/merge_requests/12): TEAM-10 build the form (${url})`]);
   assert.match(r.stdout, /glab mr update 12 --repo group\/sub\/app --reviewer \+jo-l/);
   const [link] = remoteLinks(env, 'TEAM-10');
   assert.deepEqual(link.application, { name: 'GitLab' });
@@ -491,7 +491,7 @@ test('with the code host unavailable link still records the link under the short
     assert.equal(link.object.title, 'example/app#41');
     assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('pull requests unavailable: ')).length, 1);
     assert.match(r.stdout, /skipped the title, branch and draft checks/);
-    assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41: example/app#41 (${URL41})`]);
+    assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41 (https://github.com/example/app/pull/41): example/app#41 (${URL41}) (${URL41})`]);
     assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
   }
 });
@@ -540,7 +540,7 @@ test('a link that stops partway prints one re-run line for every unfinished writ
   assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 1);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), [
     "Flagged by jac: Sam's copy needs a look",
-    '@Sam Okafor PR #41 changed: new $total field',
+    '@Sam Okafor PR #41 (https://github.com/example/app/pull/41) changed: new $total field',
   ]);
   // A third run changes nothing but the remote link refresh.
   const before = writes(env).length;
@@ -568,7 +568,7 @@ test('a link whose notify comment fails finishes with the one re-run line and po
   assert.deepEqual(lines, ["jac link TEAM-10 'example/app#41' --hold 'legal review' --notify jo --note 'copy changed'"]);
   const again = await env.jac(argvOf(lines[0]));
   assert.equal(again.code, 0, again.stderr);
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: legal review', '@Jo Lindqvist PR #41 changed: copy changed']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Flagged by jac: legal review', '@Jo Lindqvist PR #41 (https://github.com/example/app/pull/41) changed: copy changed']);
 });
 
 test('link with no ref and the code host unavailable asks for the ref and writes nothing', async () => {
@@ -597,9 +597,9 @@ test('each change request on an item gets its own outcome and notify comment; a 
   const self = await env.jac(['link', 'TEAM-10', '42', '--self-review', 'copy only']);
   assert.equal(self.code, 0, self.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), [
-    '@Jo Lindqvist PR #41 changed: copy changed', 'PR #41 reviewed with pr-review.',
-    '@Jo Lindqvist PR #42 changed: copy changed', 'PR #42 reviewed with pr-review.',
-    'Self-reviewed PR #42: copy only',
+    '@Jo Lindqvist PR #41 (https://github.com/example/app/pull/41) changed: copy changed', 'PR #41 (https://github.com/example/app/pull/41) reviewed with pr-review.',
+    '@Jo Lindqvist PR #42 (https://github.com/example/app/pull/42) changed: copy changed', 'PR #42 (https://github.com/example/app/pull/42) reviewed with pr-review.',
+    'Self-reviewed PR #42 (https://github.com/example/app/pull/42): copy only',
   ]);
 });
 
@@ -612,7 +612,7 @@ test('on gitlab the outcome comments name the MR', async () => {
   });
   assert.equal((await env.jac(['link', 'TEAM-10', '!12', '--self-review', 'copy only'])).code, 0);
   assert.equal((await env.jac(['link', 'TEAM-10', '!12', '--reviewed', 'pr-review'])).code, 0);
-  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed MR !12: copy only', 'MR !12 reviewed with pr-review.']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Self-reviewed MR !12 (https://gitlab.com/group/sub/app/-/merge_requests/12): copy only', 'MR !12 (https://gitlab.com/group/sub/app/-/merge_requests/12) reviewed with pr-review.']);
 });
 
 test('status mode sends the reviewer on the submit-verify transition when its screen has the field', async () => {
@@ -727,8 +727,8 @@ test('two change requests with the same number in different projects each get th
     assert.equal(r.code, 0, r.stderr);
   }
   assert.deepEqual(commentTexts(env, 'TEAM-10'), [
-    '@Jo Lindqvist PR #41 changed: copy changed', 'PR #41 reviewed with pr-review.',
-    '@Jo Lindqvist PR other/lib#41 changed: copy changed', 'PR other/lib#41 reviewed with pr-review.',
+    '@Jo Lindqvist PR #41 (https://github.com/example/app/pull/41) changed: copy changed', 'PR #41 (https://github.com/example/app/pull/41) reviewed with pr-review.',
+    '@Jo Lindqvist PR other/lib#41 (https://github.com/other/lib/pull/41) changed: copy changed', 'PR other/lib#41 (https://github.com/other/lib/pull/41) reviewed with pr-review.',
   ]);
   const titles = remoteLinks(env, 'TEAM-10').map((l) => l.object.title).sort();
   assert.deepEqual(titles, ['PR #41: TEAM-10 build the form', 'PR other/lib#41: TEAM-10 shared helper']);
@@ -740,12 +740,12 @@ test('a hand-off and a Verify step for a change request in another project name 
   const r = await env.jac(['link', 'TEAM-10', 'other/lib#41', '--hand-to', 'jo']);
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), [
-    '@Jo Lindqvist please review PR other/lib#41: TEAM-10 shared helper (https://github.com/other/lib/pull/41)',
+    '@Jo Lindqvist please review PR other/lib#41 (https://github.com/other/lib/pull/41): TEAM-10 shared helper (https://github.com/other/lib/pull/41)',
   ]);
   const v = await env.jac(['link', 'TEAM-10', 'other/lib#41', '--hand-to', 'sam', '--for', 'verify']);
   assert.equal(v.code, 0, v.stderr);
   const [step] = stepsOf(env, 'TEAM-10').filter(isVerify);
-  assert.match(descriptionText(env, step.key), /Change: PR other\/lib#41: TEAM-10 shared helper/);
+  assert.match(descriptionText(env, step.key), /Change: PR other\/lib#41 \(https:\/\/github\.com\/other\/lib\/pull\/41\): TEAM-10 shared helper/);
 });
 
 test('--project only picks where the change request is read; its name compares against the context default project', async () => {
@@ -757,8 +757,8 @@ test('--project only picks where the change request is read; its name compares a
     assert.equal(r.code, 0, r.stderr);
   }
   assert.deepEqual(commentTexts(env, 'TEAM-10'), [
-    '@Jo Lindqvist PR #41 changed: copy changed', 'PR #41 reviewed with pr-review.',
-    '@Jo Lindqvist PR other/lib#41 changed: copy changed', 'PR other/lib#41 reviewed with pr-review.',
+    '@Jo Lindqvist PR #41 (https://github.com/example/app/pull/41) changed: copy changed', 'PR #41 (https://github.com/example/app/pull/41) reviewed with pr-review.',
+    '@Jo Lindqvist PR other/lib#41 (https://github.com/other/lib/pull/41) changed: copy changed', 'PR other/lib#41 (https://github.com/other/lib/pull/41) reviewed with pr-review.',
   ]);
   const titles = remoteLinks(env, 'TEAM-10').map((l) => l.object.title).sort();
   assert.deepEqual(titles, ['PR #41: TEAM-10 build the form', 'PR other/lib#41: TEAM-10 shared helper']);

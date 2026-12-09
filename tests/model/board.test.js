@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { loadBoard, toIssue, invalidateBoard, boardCacheFile } = require('../../lib/model/board');
 const { createContext } = require('../../lib/cli/context');
-const { cacheFile: snapshotCacheFile } = require('../../lib/model/snapshot');
 const { epicEnv, epicConfig, EPIC_CONFIG } = require('../helpers');
 
 const searches = (env) => env.calls.filter((c) => c.path.endsWith('/search/jql'));
@@ -273,7 +272,7 @@ test('the cache is reused within cacheMinutes and dropped on a config change or 
   assert.doesNotThrow(() => invalidateBoard(ctx.config, { cacheDir: '/nonexistent-dir' }));
 });
 
-test('ctx.board memoizes per process, honors --fresh, and ctx.invalidate clears the board and snapshot caches', async () => {
+test('ctx.board memoizes per process, honors --fresh, and ctx.invalidate clears the board cache', async () => {
   const env = epicEnv();
   const ctx = await ctxOf(env);
   const a = await ctx.board();
@@ -289,17 +288,14 @@ test('ctx.board memoizes per process, honors --fresh, and ctx.invalidate clears 
   assert.equal(searches(env).length, 9);
 
   const boardFile = boardCacheFile(ctx.config, env.cacheDir);
-  const snapFile = snapshotCacheFile(ctx.config, env.cacheDir);
-  fs.writeFileSync(snapFile, '{}');
   assert.equal(fs.existsSync(boardFile), true);
   ctx.invalidate();
   assert.equal(fs.existsSync(boardFile), false);
-  assert.equal(fs.existsSync(snapFile), false);
   const c = await ctx.board();
   assert.notEqual(c, b);
   assert.equal(searches(env).length, 12);
 
-  // A dry run keeps both caches.
+  // A dry run keeps the cache.
   const dry = await ctxOf(env, { 'dry-run': true });
   await dry.board();
   dry.invalidate();

@@ -2,7 +2,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { resolveFocus, resolveItem, initiativeForBranch, focusForBranch } = require('../../lib/model/find');
-const initiative = require('../../lib/model/initiative');
 const { createContext } = require('../../lib/cli/context');
 const { JacError } = require('../../lib/errors');
 const { epicEnv, epicConfig } = require('../helpers');
@@ -42,9 +41,8 @@ test('resolveFocus says what a non-focus key is, and reports misses, ambiguity a
   assert.throws(() => resolveFocus(b, 'e', { initiative: 'Launch' }), (e) => e instanceof JacError && /is ambiguous: TEAM-1 .*; TEAM-2 /.test(e.message) && /--initiative/.test(e.hint));
 });
 
-test('initiativeForBranch moved to find.js and the old module re-exports it', () => {
+test('initiativeForBranch matches a branch to an initiative by its patterns', () => {
   const config = epicConfig();
-  assert.equal(initiative.initiativeForBranch, initiativeForBranch);
   assert.equal(initiativeForBranch('feat/launch-emails', config), 'Launch');
   assert.equal(initiativeForBranch('feat/platform/index', config), 'Platform');
   assert.equal(initiativeForBranch('fix/other', config), null);

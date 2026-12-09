@@ -1,30 +1,22 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boardEnv } = require('./helpers');
 const { createContext } = require('../lib/cli/context');
 const { openBlockers, blocking } = require('../lib/deps');
 
-test('openBlockers lists inward Blocks links whose other side is open', async () => {
-  const env = boardEnv({
+test('openBlockers counts only open Blocks links: a closed blocker and a Relates link do not block', async () => {
+  const { epicEnv } = require('./helpers');
+  const env = epicEnv({
     mutate: (seed) => {
-      const t15 = seed.issues.find((i) => i.key === 'TEAM-15');
-      t15.links.push({ type: 'Blocks', inward: 'TEAM-17' }); // TEAM-17 is Done
-      t15.links.push({ type: 'Relates', inward: 'TEAM-10' }); // not a Blocks link
+      const t17 = seed.issues.find((i) => i.key === 'TEAM-17');
+      t17.links = [...(t17.links || []), { type: 'Blocks', inward: 'TEAM-12' }, { type: 'Relates', inward: 'TEAM-10' }];
+      seed.issues.find((i) => i.key === 'TEAM-12').status = 'Done';
     },
   });
   const ctx = await createContext(env.deps, {});
-  const snap = await ctx.snapshot();
-  assert.deepEqual(openBlockers(snap.byKey['TEAM-15'], snap, ctx.config).map((l) => l.key), ['TEAM-16']);
-  assert.deepEqual(openBlockers(snap.byKey['TEAM-16'], snap, ctx.config), []);
-});
-
-test('blocking lists the items an item blocks (outward Blocks links)', async () => {
-  const env = boardEnv();
-  const ctx = await createContext(env.deps, {});
-  const snap = await ctx.snapshot();
-  assert.deepEqual(blocking(snap.byKey['TEAM-16'], ctx.config).map((l) => l.key), ['TEAM-15']);
-  assert.deepEqual(blocking(snap.byKey['TEAM-15'], ctx.config), []);
+  const board = await ctx.board();
+  assert.deepEqual(openBlockers(board.byKey['TEAM-17'], board, ctx.config).map((l) => l.key), ['TEAM-13']);
+  assert.deepEqual(blocking(board.byKey['TEAM-10'], ctx.config), []);
 });
 
 test('openBlockers and blocking read a Board, matching the Blocks link by id when the link carries one', async () => {

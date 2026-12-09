@@ -2,8 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const show = require('../../lib/commands/show');
-const render = require('../../lib/commands/render');
-const { findBoardIssue, findIssue } = require('../../lib/commands/lookup');
+const lookup = require('../../lib/commands/lookup');
+const { findBoardIssue } = lookup;
 const { createContext } = require('../../lib/cli/context');
 const { epicEnv, epicConfig, cr, fakeHost } = require('../helpers');
 
@@ -15,7 +15,7 @@ async function boardOf(env) {
   return { ctx, board: await ctx.board() };
 }
 
-test('oneLine, dateOf and timeOf are defined once; render re-exports them', () => {
+test('oneLine, dateOf and timeOf read text and times', () => {
   assert.equal(show.oneLine('  a\n b\t c '), 'a b c');
   assert.equal(show.oneLine(null), '');
   assert.equal(show.dateOf('2026-11-22T23:30:00.000-0200'), '2026-11-23');
@@ -23,7 +23,6 @@ test('oneLine, dateOf and timeOf are defined once; render re-exports them', () =
   assert.equal(show.dateOf(undefined), '');
   assert.equal(show.timeOf('2026-11-22T10:00:00.000+0000'), Date.parse('2026-11-22T10:00:00.000Z'));
   assert.equal(show.timeOf('nonsense'), 0);
-  for (const name of ['oneLine', 'dateOf', 'timeOf', 'blockerText']) assert.equal(render[name], show[name], name);
 });
 
 test('standingText phrases each standing', () => {
@@ -114,7 +113,7 @@ test('findBoardIssue gives an off-board item its sub-tasks as steps; a board hit
   assert.equal(step.steps, undefined);
 });
 
-test('findBoardIssue reads the board first and falls back to Jira; findIssue is unchanged', async () => {
+test('findBoardIssue reads the board first and falls back to Jira; the snapshot lookup is gone', async () => {
   const env = epicEnv({
     mutate: (seed) => {
       seed.issues.push({ key: 'TEAM-30', type: 'Task', summary: 'Loose task', status: 'In Progress', reporter: 'acc-alex', assignee: 'acc-pat', labels: ['jac-need'] });
@@ -140,7 +139,7 @@ test('findBoardIssue reads the board first and falls back to Jira; findIssue is 
   assert.equal(step.parentKey, 'TEAM-10');
 
   await assert.rejects(findBoardIssue(ctx, '  '), /which issue\? give a key such as TEAM-12/);
-  assert.equal(typeof findIssue, 'function');
+  assert.equal('findIssue' in lookup, false);
 });
 
 test('shellQuote leaves safe words bare and single-quotes everything else', () => {
