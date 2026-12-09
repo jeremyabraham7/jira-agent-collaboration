@@ -36,6 +36,9 @@ Behavior changes to know before upgrading:
   on auto-update, manual update and `/reload-plugins`, pinning to a release,
   and team setup. Plugin users receive an update when the version in
   `plugin.json` changes on `main`, so unreleased merges do not reach them.
+- `bin/jac`, so a plugin install provides the `jac` command that the hooks
+  name (`bin/jac.js` still works). `npm link` is only for using `jac` in your
+  own terminal.
 - Manifest metadata (`author`, `homepage`, `repository`, a marketplace
   description and `network.hosts`).
 

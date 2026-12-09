@@ -7,7 +7,7 @@ description: Use when working in a repo with a .jira-agent.json, or when asked w
 
 The team coordinates on a Jira Cloud board. `jac` reads it and makes guarded
 writes; it reads the code host (GitHub or GitLab) and never writes to it. Run
-it as `jac` (or `node bin/jac.js` from the plugin checkout). Setup,
+it as `jac` (the plugin's `bin/` provides it; or `node bin/jac.js` from a checkout). Setup,
 credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
 
 ## When to use it
