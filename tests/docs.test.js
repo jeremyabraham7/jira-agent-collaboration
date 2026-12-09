@@ -128,3 +128,19 @@ test('help lists --allow-stale and every command help names the board cache', ()
   for (const name of Object.keys(COMMANDS)) assert.doesNotMatch(commandHelp(name, 'x'), /snapshot/, name);
   assert.doesNotMatch(helpText(), /snapshot/);
 });
+
+test('the docs quote the old-config refusals as lib/config.js words them', () => {
+  const reference = read('skills/jira-board/REFERENCE.md');
+  const messageOf = (raw) => { try { normalizeConfig(raw); } catch (e) { return e.message; } return null; };
+  const reinit = messageOf({ hierarchy: {} }).replace(/^hierarchy /, '<key> ');
+  assert.ok(reference.includes(reinit), reinit);
+  const rename = messageOf({ people: { alex: { accountId: 'a', github: 'x' } } }).replace('alex', '<alias>');
+  assert.ok(reference.includes(rename), rename);
+});
+
+test('the docs explain unmapped statuses and the create-screen cache', () => {
+  const readme = read('README.md');
+  assert.match(readme, /### Statuses jac maps, and unmapped ones/);
+  assert.match(readme, /createmeta\.json/);
+  assert.match(read('skills/jira-board/REFERENCE.md'), /unmapped \(no stage written\)/);
+});

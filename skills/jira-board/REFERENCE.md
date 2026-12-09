@@ -13,11 +13,14 @@ not yet checked on a live site are in the `README.md`.
 - `jac <command> --help` prints that command's usage and runs nothing (no
   config, credentials or network).
 - **Exit codes:** 0 done (including "already closed" and "nothing to do"); 1 an
-  error (bad arguments or config, a Jira or code-host failure, a command that
-  stopped partway, `doctor` with a `fail` line, `sync-reviews --apply` that
-  could not move an item); 2 an unknown or removed command (a removed one
-  prints what replaced it); 3 refused by a rule (the message names
-  the override flag when there is one).
+  error (a usage error such as a missing argument or flag, a bad config, a
+  Jira or code-host failure, a command that stopped partway, `doctor` with a
+  `fail` line, `sync-reviews --apply` that could not move an item); 2 only an
+  unknown or removed command (a removed one prints what replaced it); 3
+  refused by a rule, printed as `refused: …`: a jac older than
+  `tool.minVersion` (override `--allow-stale`), `init` over an existing config
+  (no override), open steps on `done` (`--force`), `block`/`unblock` on an Epic
+  (`--allow-top-level`).
 - **Stopped partway:** a command with several writes that fails after the first
   (a network error, a screen that wants a field) prints `written: …` and a
   `to finish: …` line per step left, then exits 1. Most commands' `to finish:`
@@ -35,7 +38,10 @@ not yet checked on a live site are in the `README.md`.
   project-qualified ref (`example/app#41`, `group/sub/app!12`) or a URL.
 - **Names in text:** jac writes `PR #41` (GitHub) or `MR !12` (GitLab) for the
   default project and `PR other/lib#41` for any other, so two numbers never
-  read the same.
+  read the same. In every comment and description jac writes, a reference in
+  the host's form (`PR #12`, `example/app#12`, `MR !12`, `!12`,
+  `group/sub/app!12`) becomes a link to it; a bare `#12` never links, and with
+  no provider configured nothing links.
 - **Code host unavailable:** when the CLI is missing, logged out or hangs (each
   call has a 15-second timeout), read commands print the Jira data and one
   `pull requests unavailable: <reason>` (or `merge requests …`) line.
@@ -44,7 +50,8 @@ not yet checked on a live site are in the `README.md`.
 
 ### init
 `jac init --project <KEY>` writes `.jira-agent.json` at the git repository root
-and refuses (exit 3) when one already exists; there is no overwrite flag. It
+and never overwrites one: when the file exists (even one created while `init`
+ran) it refuses with exit 3. There is no `--force`. It
 reads your account, the project and its boards, and writes only these keys:
 
 - `site`, `project` (`key`, `id`);
@@ -72,17 +79,26 @@ nothing.
 link types, field catalog and the transitions of up to 100 open issues per
 level, then prints a proposal as JSON with `// notes`:
 
-- `statuses`: every project status as `"<id>": { name, category, stage }`. The
-  stage comes from the category (`new` backlog, `indeterminate` developing,
-  `done` done); an in-progress status whose name suggests review or
-  verification is proposed as `in-review` or `verifying` and marked
-  `// guessed`. Check those.
 - `actions.work.*` and `actions.step.*`: the target status id of each action
-  (`start`, `submit-review`, `submit-verify`, `request-changes`, `close`). One
-  status in the action's stage is proposed; with several, the one a sampled
-  transition reaches from the right stage; otherwise `null` with the
-  candidates listed. Each level's closing transition screen is printed
-  (`// close work: "Done" (31) screen: resolution (required)`).
+  (`start`, `submit-review`, `submit-verify`, `request-changes`, `close`). To
+  choose them, discover gives every status a working stage from its category
+  (`new` backlog, `indeterminate` developing, `done` done), or `in-review` /
+  `verifying` for an in-progress status whose name suggests review or
+  verification (printed `// guessed`). One status in the action's stage is
+  proposed; with several, the one a sampled transition reaches from the right
+  stage; otherwise `null` with the candidates listed. Each level's closing
+  transition screen is printed (`// close work: "Done" (31) screen: resolution
+  (required)`).
+- `statuses`: every project status. Only action targets are written with their
+  `stage`, plus `backlog` for the one status in category `new` when there is
+  exactly one (`// guessed: statuses.<id>.stage backlog`). Every other status
+  is written `{ name, category }` and listed on an
+  `// unmapped (no stage written): …` line; with several `new` statuses a line
+  says none was mapped. Read commands place an unmapped status by its
+  category, but `sync-reviews --apply` never moves an item out of one, and its
+  hand-back check only knows statuses with an explicit `in-review` or
+  `verifying` stage. Add `"stage"` by hand to opt a status in (README,
+  "Statuses jac maps, and unmapped ones").
 - `resolutions.done` and `resolutions.wontDo`, matched by the names Done and
   Won't Do and marked guessed, with every choice listed.
 - `links.blocks`: `{ id, name }` of the Blocks link type.
@@ -94,8 +110,9 @@ level, then prints a proposal as JSON with `// notes`:
   `fields.reviewer` is already set; otherwise `subtask`.
 
 `--write` merges the proposal into the file: a value already set is never
-overwritten, and a guess among several candidates is never written. It prints
-`written`, `kept (already set)` and `not written` lists.
+overwritten, and a guess among several candidates is never written. The result
+is checked to load before it is written. It prints `written`, `kept (already
+set)` and `not written` lists.
 
 ### users find
 `jac users find <query>` prints `accountId  name  email` for each match, for
@@ -105,7 +122,10 @@ the query is too narrow or that you lack "Browse users and groups".
 ### doctor
 `jac doctor` is read-only: it never writes to Jira, the code host or the config
 file. It prints one `ok`, `warn` or `fail` line per check and exits 1 only when
-a line is `fail`. Run it after setup and after any config change.
+a line is `fail`. Run it after setup and after any config change. It reads
+create and edit screens fresh every run (no 24-hour cache), so a screen an
+admin just fixed shows up at once; `add` and `link` keep their cached copy for
+up to a day (see Troubleshooting).
 
 - **Config and credentials:** the config loads (a `baseUrl` key in it is a
   `fail` explaining where it goes); `JIRA_BASE_URL` set but ignored (a `warn`);
@@ -118,15 +138,21 @@ a line is `fail`. Run it after setup and after any config change.
 - **Statuses and actions:** each configured status id exists (unmapped project
   statuses are listed with the stage they get from their category); each
   action's target is a project status, in the level's workflow, in the
-  expected stage, and reached by a sampled transition ("could not verify" when
-  none was seen). Required: `work.submit-review`, `work.request-changes`,
+  expected stage, and reachable from the stage the action starts from: `ok …
+  reachable from <statuses>` when a sampled transition from such a status goes
+  there; `warn … is reached only from <statuses>; expected from <stages>` when
+  it was seen only from elsewhere; `warn … could not verify (no issue in
+  <stages> to sample)` when no open issue sits in a starting stage. Required: `work.submit-review`, `work.request-changes`,
   `work.close`, `step.close`, plus `work.submit-verify` in status mode.
-- **Resolutions:** both ids exist; a close screen that asks for a resolution
-  needs `resolutions.done`.
-- **Link type:** the Blocks id exists, and for an existing Blocks link which
-  side Jira shows as the blocker.
+- **Resolutions:** both ids exist. Every distinct transition seen into the close
+  status is checked: when its screen asks for a resolution, it must offer
+  `resolutions.done` and, for work items, `resolutions.wontDo` (each a `fail`
+  otherwise); a screen with no resolution field is `ok … Jira sets it`.
+- **Link type:** the Blocks id exists, and for an existing Blocks link (found
+  with `issueLinkType = "<outward description>"`) which side Jira shows as the
+  blocker.
 - **Fields and screens:** field ids exist (unset `flagged` or `startDate`
-  warns; unset sprint warns in sprint mode; unset reviewer fails in status
+  warns; unset sprint fails in sprint mode; unset reviewer fails in status
   mode); the start date on each item type's create screen; Flagged on each
   item type's edit screen; in subtask mode the Sub-task create screen against
   what `link` sends and its edit screen for the due date; in status mode the
@@ -141,13 +167,17 @@ a line is `fail`. Run it after setup and after any config change.
   `warn` with the SSH-alias fix when none); people without a `login`; the CLI
   is present and logged in; each project is readable; your code-host login
   maps to a person; on GitLab, the Jira integration (a `warn` when it
-  transitions issues) and whether approvals are required. What could not be
+  transitions issues, or `could not tell whether issue transitions are on`
+  when its answer has no transition setting) and whether approvals are
+  required. What could not be
   checked is named on a `warn … not checked` line.
 
 Then an `Assumptions` block with the probes it can run without writing: the
 resolution on a close screen, the sprint field readable as sprint objects,
 whether the development panel has data (`ok … set codeHost.devPanel true`),
-the `jac.flag` issue property readable and `EDIT_ISSUES` granted, the
+the `jac.flag` issue property readable and `EDIT_ISSUES` granted (a `warn`
+even on a healthy board: writing it was not verified, since doctor is
+read-only), the
 remote-link upsert (not relied on), and `tool.minVersion` against this jac (a
 `fail` when this jac is older).
 
@@ -520,11 +550,14 @@ Set `JIRA_BASE_URL` (honored only with all three `JIRA_*` credential variables)
 or `"baseUrl"` in the credentials file; it must be https on the site's host or
 `api.atlassian.com`.
 
-**Coming from an older config:** keys from the sub-task model (`hierarchy`,
+**Coming from an older config:** a key from the sub-task model (`hierarchy`,
 `issueTypeIds`, `stages`, `actions.item`, `actions.focus`, `labels.kindPrefix`,
-`links.review`, `github`, `initiatives.*.epic`) are refused with a message
-saying they are from an older jac. Move the file aside and run `jac init` and
-`jac workflow discover --write`.
+`links.review`, `github`, `initiatives.<name>.epic`) is refused with
+`<key> is from an older jac; run "jac init" and "jac workflow discover --write"`.
+Move the file aside, run those two commands, and copy your `initiatives` and
+`people` back (an initiative is now `{ "epics": [...], "branches": [...] }`).
+`people.<alias>.github` is refused with
+`people.<alias>.github is from an older jac; rename it to "login"`.
 
 **Environment:** `JIRA_SITE`, `JIRA_EMAIL`, `JIRA_API_TOKEN` (or
 `~/.config/jira-agent/credentials.json`, mode 0600), `JIRA_BASE_URL`;
@@ -606,4 +639,9 @@ detect pull/merge requests by key, never by text.
   `codeHost.host`).
 - **"this jac is X; this repository needs Y or newer":** update the plugin, or
   pass `--allow-stale` when a person says the write is safe.
+- **`add` or `link` still refuses after an admin fixed a create screen:** they
+  cache each type's create screen for 24 hours in
+  `jac-<site>-<project key>-createmeta.json` under `JAC_CACHE_DIR` (default:
+  the OS temp directory). Delete that file; `--fresh` does not clear it.
+  `doctor` always reads screens fresh.
 - **Stale output:** `--fresh` skips the board cache.
