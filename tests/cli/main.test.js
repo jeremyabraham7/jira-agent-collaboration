@@ -199,3 +199,79 @@ test('createContext takes the request base only from JIRA_BASE_URL or the creden
   await assert.rejects(() => attempt({ config: { ...EPIC_CONFIG, baseUrl: gw } }), (e) => e instanceof ConfigError && /baseUrl/.test(e.message));
   assert.equal(urls.length, 0, 'a repo config baseUrl makes no request');
 });
+
+// Stale-copy guard (tool.minVersion). Reads are whatever lib/transport/dry-run's
+// isReadRequest says, so these tests count writes the same way.
+const { epicEnv, writes } = require('../helpers');
+const { isReadRequest } = require('../../lib/transport/dry-run');
+const INSTALLED = require('../../package.json').version;
+const staleEnv = (extra = {}) => epicEnv({ mutate: (seed, config) => { config.tool = { minVersion: '99.0.0' }; }, ...extra });
+const sent = (env) => env.calls.filter((c) => !isReadRequest(c.method, c.path));
+
+test('a stale copy refuses a write, names both versions and the override, and sends nothing', async () => {
+  const env = staleEnv();
+  const r = await env.jac(['comment', 'TEAM-10', '--text', 'x']);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /needs 99\.0\.0 or newer/);
+  assert.match(r.stderr, new RegExp(`this jac is ${INSTALLED.replace(/\./g, '\\.')}`));
+  assert.match(r.stderr, /--allow-stale/);
+  assert.match(r.stderr, /hint: update the jira-agent-collaboration plugin/);
+  assert.equal(writes(env).length, 0);
+  assert.equal(sent(env).length, 0);
+});
+
+test('a stale copy refuses before the first write of a multi-write command', async () => {
+  const env = staleEnv();
+  const r = await env.jac(['block', 'TEAM-10', '--on', 'TEAM-13', '--reason', 'waiting']);
+  // block runs its writes through finishSteps, which reports any failed step
+  // as "stopped partway" (exit 1); the guard's warning, printed on the first
+  // read, still names both versions, the update and the override.
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /this jac is .*needs 99\.0\.0 or newer/);
+  assert.match(r.stderr, /update the jira-agent-collaboration plugin/);
+  assert.match(r.stderr, /--allow-stale/);
+  assert.match(r.stdout, /written: nothing/);
+  assert.equal(sent(env).length, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').flagged, false);
+});
+
+test('a stale copy still reads, with one warning', async () => {
+  const env = staleEnv();
+  const r = await env.jac(['focus', 'TEAM-1']);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /TEAM-10/);
+  const warnings = r.stderr.split('\n').filter((l) => /99\.0\.0/.test(l));
+  assert.equal(warnings.length, 1, r.stderr);
+  assert.match(warnings[0], /^warning: this jac is .*needs 99\.0\.0 or newer.*writes are refused/);
+  assert.equal(sent(env).length, 0);
+});
+
+test('--allow-stale lets the write through', async () => {
+  const env = staleEnv();
+  const r = await env.jac(['comment', 'TEAM-10', '--text', 'stale but allowed', '--allow-stale']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /refused/);
+  assert.equal(writes(env).length, 1);
+  assert.equal(env.state.issueByKey('TEAM-10').comments.length > 0, true);
+});
+
+test('a stale copy under --dry-run still prints the write and sends nothing', async () => {
+  const env = staleEnv();
+  const r = await env.jac(['comment', 'TEAM-10', '--text', 'x', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/);
+  assert.equal(sent(env).length, 0);
+});
+
+test('a current copy is not guarded; a malformed tool.minVersion is a config error naming the key', async () => {
+  const current = epicEnv({ mutate: (seed, config) => { config.tool = { minVersion: INSTALLED }; } });
+  const ok = await current.jac(['comment', 'TEAM-10', '--text', 'x']);
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.doesNotMatch(ok.stderr, /warning/);
+
+  const bad = epicEnv({ mutate: (seed, config) => { config.tool = { minVersion: '1.2.0-beta' }; } });
+  const r = await bad.jac(['focus', 'TEAM-1']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /error: .*tool\.minVersion/);
+  assert.equal(bad.calls.length, 0);
+});
