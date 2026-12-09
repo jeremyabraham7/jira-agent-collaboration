@@ -392,7 +392,8 @@ test('jiraIntegration and approvalsRequired read the project settings through gl
     [`projects/${ENC}/approvals`]: JSON.stringify({ approvals_before_merge: 2 }),
   };
   const host = createGitlabHost({ exec: routed(routes, seen), host: HOST, projectKey: 'TEAM' });
-  assert.deepEqual(await host.jiraIntegration('group/sub/app'), { active: true, commit_events: true, jira_issue_transition_automatic: false });
+  // Normalized; the transition settings are read from `properties`, else the top level.
+  assert.deepEqual(await host.jiraIntegration('group/sub/app'), { active: true, commitEvents: true, mergeRequestEvents: false, transitions: false });
   assert.equal(await host.approvalsRequired('group/sub/app'), 2);
   assert.deepEqual(seen.filter((a) => a[0] === 'api').map((a) => a.slice(1)), [
     [`projects/${ENC}/integrations/jira`, '--hostname', HOST],
@@ -404,4 +405,14 @@ test('jiraIntegration and approvalsRequired read the project settings through gl
   delete routes[`projects/${ENC}/integrations/jira`];
   await assert.rejects(createGitlabHost({ exec: routed(routes), host: HOST }).jiraIntegration('group/sub/app'),
     (err) => err instanceof JacError && /^the Jira integration of group\/sub\/app could not be read: glab: 404/.test(err.message));
+});
+
+test('jiraIntegrationSettings reads transitions from properties first, then the top level, else null', () => {
+  const { jiraIntegrationSettings } = require('../../lib/codehost/gitlab');
+  assert.deepEqual(jiraIntegrationSettings({ active: true, commit_events: true, merge_requests_events: true, properties: { jira_issue_transition_id: '31,41' } }),
+    { active: true, commitEvents: true, mergeRequestEvents: true, transitions: true });
+  assert.equal(jiraIntegrationSettings({ properties: { jira_issue_transition_automatic: false, jira_issue_transition_id: '' }, jira_issue_transition_automatic: true }).transitions, false);
+  assert.equal(jiraIntegrationSettings({ jira_issue_transition_automatic: true }).transitions, true);
+  assert.equal(jiraIntegrationSettings({ active: false, properties: {} }).transitions, null);
+  assert.equal(jiraIntegrationSettings({ active: false }).active, false);
 });

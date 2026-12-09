@@ -128,7 +128,8 @@ test('reviewerStatesRead is true by default and false when the fake is built wit
 
 test('a GitLab fake answers the project-settings reads it was seeded with, and rejects the rest', async () => {
   const seeded = createFakeCodeHost({ provider: 'gitlab', jiraIntegration: { active: true }, approvalsRequired: 0 });
-  assert.deepEqual(await seeded.jiraIntegration('group/sub/app'), { active: true });
+  // Seeded as the raw GitLab shape, answered normalized like the adapter.
+  assert.deepEqual(await seeded.jiraIntegration('group/sub/app'), { active: true, commitEvents: false, mergeRequestEvents: false, transitions: null });
   assert.equal(await seeded.approvalsRequired('group/sub/app'), 0);
   const unseeded = createFakeCodeHost({ provider: 'gitlab' });
   await assert.rejects(unseeded.jiraIntegration('group/sub/app'), /the Jira integration of group\/sub\/app could not be read/);
