@@ -4,16 +4,17 @@
 // current repository's project):
 //
 // - one that names no item on the board (by key, in its title or branch):
-//   put the key in its title, then `jac link <KEY>`;
+//   put the key in its title, then `jac link <KEY> <ref>`;
 // - one that names an item still in the `developing` stage, not a draft: pick
-//   a lane (`jac link <KEY> --hand-to | --notify --note | --hold`);
+//   a lane (`jac link <KEY> <ref> --hand-to | --notify --note | --hold`);
 // - and, for the caller, an open Verify step whose item's change request has
 //   merged: `jac done <step>` hands it back.
 //
 // Facts come from keys, stages and change-request states only; no Jira
-// comment or description is read. When there is nothing to say, a 30-minute
-// "checked" marker skips all work, since this hook runs after every assistant
-// turn; after a reminder, a per-day marker keeps the branch quiet until
+// comment or description is read. Every check of a mapped branch first writes
+// a 30-minute "checked" marker that skips all work, since this hook runs after
+// every assistant turn (so a hang or failure costs one bounded attempt per 30
+// minutes); after a reminder, a per-day marker keeps the branch quiet until
 // tomorrow. An unmapped branch is settled from the local config alone. The
 // reminder is printed as {"systemMessage": …}, which Claude Code shows to the
 // user.
@@ -52,15 +53,18 @@ function branchLines(ctx, board, crs, home) {
   const lines = [];
   for (const cr of crs) {
     const label = ctx.codeHost.nameOf(cr.project, cr.id, home);
+    // The short ref, as link prints it in its own lane lines: the command
+    // names this change request even when the branch has several.
+    const ref = shellQuote(ctx.codeHost.shortRef(cr.project, cr.id));
     if (!boardItemKeysOf(cr, board).length) {
-      lines.push(`jac: ${label} isn't on the board — put <KEY> in its title, then: jac link <KEY>`);
+      lines.push(`jac: ${label} isn't on the board — put <KEY> in its title, then: jac link <KEY> ${ref}`);
       continue;
     }
     if (cr.draft) continue;
     for (const key of itemKeysOf(cr, board)) {
       if (board.byKey[key].stage !== 'developing') continue;
       const k = shellQuote(key);
-      lines.push(`jac: ${label} is open for ${key} — pick a lane: jac link ${k} --hand-to <person> | --notify <person> --note "..." | --hold "..."`);
+      lines.push(`jac: ${label} is open for ${key} — pick a lane: jac link ${k} ${ref} --hand-to <person> | --notify <person> --note "..." | --hold "..."`);
     }
   }
   return lines;
@@ -99,21 +103,21 @@ async function compute(deps) {
   const { config } = loadConfig({ cwd: deps.cwd });
   if (!initiativeForBranch(branch, config)) return null;
 
+  // Marked checked before any network work: a code host or Jira that hangs,
+  // times out or fails (the bound cuts it off and the process exits) then
+  // costs one bounded attempt per CHECKED_MINUTES, not one per turn.
+  markChecked();
   const ctx = await createContext({ ...deps, stdout: sink, stderr: sink }, {});
-  // A code host that is missing or logged out: nothing to check for a while.
-  if (!(await ctx.codeHost.available())) {
-    markChecked();
-    return null;
-  }
+  if (!(await ctx.codeHost.available())) return null;
   const home = await ctx.codeProject();
   if (!home) return null;
   const [board, crs] = await Promise.all([ctx.board(), ctx.codeHost.forBranch(home, branch)]);
   const lines = [...branchLines(ctx, board, crs, home), ...await verifyLines(ctx, board, home)];
-  if (!lines.length) {
-    markChecked();
-    return null;
-  }
+  if (!lines.length) return null;
+  // A reminder: quiet for the rest of the day, and not held back tomorrow by
+  // the checked marker written above.
   try { fs.writeFileSync(remindedFile, today); } catch { /* costs only a repeat reminder */ }
+  try { fs.unlinkSync(checkedFile); } catch { /* none to remove */ }
   return lines.join('\n');
 }
 
