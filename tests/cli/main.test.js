@@ -294,3 +294,47 @@ for (const entry of WRITE_ENTRIES) {
     assert.equal((r.stderr.match(/^warning: this jac is /mg) || []).length, 1, r.stderr);
   });
 }
+
+// The scope sweep: every entry of the write table that names an existing issue
+// is pointed at an issue outside scope by dropping that issue's Epic from the
+// initiatives (the issue and its argv stay as they are). Each must be refused
+// with exit 3 and --allow-outside named, sending no write, with and without
+// --dry-run. Entries that name a focus (add, note) or none (drift, sync-reviews)
+// resolve from the board only and are covered in tests/scope.test.js.
+const NAMES_AN_ISSUE = new Set(['assign', 'comment', 'attach', 'release', 'done', 'decide', 'block', 'unblock', 'link']);
+const namedKeys = (argv) => (argv[0] === 'release' ? argv.slice(2) : [argv[1]]).filter((a) => /^[A-Z]+-\d+$/.test(a));
+function epicOf(seed, key) {
+  let issue = seed.issues.find((i) => i.key === key);
+  while (issue && issue.type !== 'Epic') issue = seed.issues.find((i) => i.key === issue.parent);
+  return issue ? issue.key : null;
+}
+// Drops the Epics of `keys` from every initiative (an initiative left with no
+// Epic goes too), so those issues are off the board and outside scope.
+const unlistEpicsOf = (keys) => (seed, config) => {
+  const gone = new Set(keys.map((k) => epicOf(seed, k)));
+  for (const [name, initiative] of Object.entries(config.initiatives)) {
+    initiative.epics = initiative.epics.filter((e) => !gone.has(e));
+    if (!initiative.epics.length) delete config.initiatives[name];
+  }
+};
+
+for (const entry of WRITE_ENTRIES.filter((e) => NAMES_AN_ISSUE.has(e.argv[0]))) {
+  const keys = namedKeys(entry.argv);
+  for (const dry of [false, true]) {
+    const argv = [...entry.argv, ...(dry ? ['--dry-run'] : [])];
+    test(`an outside issue is refused with exit 3 and nothing written: ${argv.filter((a) => !a.startsWith('/')).slice(0, 4).join(' ')}${dry ? ' --dry-run' : ''}`, async () => {
+      assert.ok(keys.length, `no issue key in ${argv.join(' ')}`);
+      const env = epicEnv({
+        codeHost: entry.codeHost,
+        mutate: (seed, config) => { if (entry.mutate) entry.mutate(seed, config); unlistEpicsOf(keys)(seed, config); },
+      });
+      if (entry.before) await entry.before(env);
+      const seen = env.calls.length;
+      const r = await env.jac(argv);
+      assert.equal(r.code, 3, `${argv.join(' ')}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /^refused: .*outside this board's scope.* \(override: --allow-outside\)$/m);
+      assert.doesNotMatch(r.stdout, /DRY RUN|written:|to finish:/);
+      assert.equal(env.calls.slice(seen).filter((c) => !isReadRequest(c.method, c.path)).length, 0);
+    });
+  }
+}

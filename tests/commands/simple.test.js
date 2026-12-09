@@ -41,16 +41,31 @@ test('assign sets, clears and resolves me on board keys', async () => {
   assert.equal(writes(env).length, before);
 });
 
-test('assign and comment reach an issue that is not on the board', async () => {
+// An issue off the board is outside scope (lib/scope.js, tests/scope.test.js):
+// reached with --allow-outside, or when it carries the configured scope label.
+test('assign and comment reach an issue that is not on the board with --allow-outside or the scope label', async () => {
   const env = epicEnv({
     mutate: (seed) => seed.issues.push({ key: 'TEAM-30', type: 'Task', summary: 'Loose task', status: 'To Do', assignee: null, reporter: 'acc-alex', labels: [] }),
   });
-  const r = await env.jac(['assign', 'TEAM-30', '--to', 'jo']);
+  const refused = await env.jac(['assign', 'TEAM-30', '--to', 'jo']);
+  assert.equal(refused.code, 3);
+  assert.equal(writes(env).length, 0);
+  const r = await env.jac(['assign', 'TEAM-30', '--to', 'jo', '--allow-outside']);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(env.state.issueByKey('TEAM-30').assignee, 'acc-jo');
-  const c = await env.jac(['comment', 'TEAM-30', '--text', 'picked up']);
+  const c = await env.jac(['comment', 'TEAM-30', '--text', 'picked up', '--allow-outside']);
   assert.equal(c.code, 0, c.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-30'), ['picked up']);
+
+  const labeled = epicEnv({
+    mutate: (seed, config) => {
+      config.scope = { label: 'team-a' };
+      seed.issues.push({ key: 'TEAM-30', type: 'Task', summary: 'Loose task', status: 'To Do', assignee: null, reporter: 'acc-alex', labels: ['team-a'] });
+    },
+  });
+  const l = await labeled.jac(['assign', 'TEAM-30', '--to', 'jo']);
+  assert.equal(l.code, 0, l.stderr);
+  assert.equal(labeled.state.issueByKey('TEAM-30').assignee, 'acc-jo');
 });
 
 test('comment posts on an Epic or an item, and nudges long and duplicate text to stderr', async () => {

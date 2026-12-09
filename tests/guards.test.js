@@ -7,8 +7,16 @@ const { epicConfig } = require('./helpers');
 
 const ctxOf = (flags = {}) => ({ config: epicConfig(), me: { accountId: 'acc-alex', displayName: 'Alex Rivera' }, flags });
 
-test('there is no guard on other people\'s items: only the top-level guard and afterWrite', () => {
+test('guards holds the top-level guard and afterWrite; the scope guard on other people\'s items is lib/scope.js', () => {
   assert.deepEqual(Object.keys(require('../lib/guards')).sort(), ['afterWrite', 'assertTopLevelAllowed', 'isTopLevel']);
+  const scope = require('../lib/scope');
+  assert.equal(typeof scope.assertInScope, 'function');
+  assert.equal(typeof scope.assertAllInScope, 'function');
+});
+
+test('the top-level guard and the scope guard are independent: --allow-outside does not pass --allow-top-level', () => {
+  const focus = { key: 'TEAM-3', typeId: '10001', issueType: 'Epic', items: [] };
+  assert.throws(() => assertTopLevelAllowed(focus, ctxOf({ 'allow-outside': true })), (e) => e.override === 'allow-top-level');
 });
 
 test('assertTopLevelAllowed refuses editing a focus or Epic unless --allow-top-level', () => {

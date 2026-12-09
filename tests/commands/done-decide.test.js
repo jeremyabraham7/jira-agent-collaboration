@@ -112,10 +112,13 @@ test('done lists every transition it cannot resolve in one refusal', async () =>
 });
 
 // An item off the board (no parent Epic) with an open and a closed sub-task.
-const offBoard = (status = 'In Progress') => (seed) => {
+// It carries the scope label "team-a", configured here, so it is in scope
+// (lib/scope.js) and done reaches it through findBoardIssue's Jira fallback.
+const offBoard = (status = 'In Progress') => (seed, config) => {
+  config.scope = { label: 'team-a' };
   const base = { reporter: 'acc-alex', labels: [], created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z' };
   seed.issues.push(
-    { ...base, key: 'TEAM-40', type: 'Story', summary: 'Loose story', status, assignee: 'acc-sam', ...(status === 'Done' ? { resolution: 'Done' } : {}) },
+    { ...base, labels: ['team-a'], key: 'TEAM-40', type: 'Story', summary: 'Loose story', status, assignee: 'acc-sam', ...(status === 'Done' ? { resolution: 'Done' } : {}) },
     { ...base, key: 'TEAM-41', type: 'Sub-task', parent: 'TEAM-40', summary: 'Wire the form', status: 'To Do', assignee: 'acc-jo' },
     { ...base, key: 'TEAM-42', type: 'Sub-task', parent: 'TEAM-40', summary: 'Old check', status: 'Done', resolution: 'Done' },
   );
