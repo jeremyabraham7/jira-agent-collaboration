@@ -144,6 +144,11 @@ command) reports open pull/merge requests against the board.
   twice).
 - `refused:` means a rule stopped the write; the message names the override.
   Use an override only when a person says so.
+- `refused: this jac is X; this repository needs Y or newer` means the plugin
+  copy is stale. Tell the person to run `claude plugin update
+  jira-agent-collaboration@jira-agent-collaboration` in a shell (or `/plugin`
+  -> Installed -> the plugin -> "Update now"), then `/reload-plugins`. Do not
+  use `--allow-stale` unless they say the write is safe.
 - Nudges (one stderr line) are advice: long text, a repeated comment, a
   decision with no `--with`, a need that reads like a handover. Heed them.
 

@@ -733,8 +733,10 @@ detect pull/merge requests by key, never by text.
   the config is not a plain path (`owner/repo` on GitHub, `group/sub/project`
   on GitLab): no scheme, no host, no `:`, no leading `-`. The host comes only
   from `codeHost.host`.
-- **"this jac is X; this repository needs Y or newer":** update the plugin, or
-  pass `--allow-stale` when a person says the write is safe.
+- **"this jac is X; this repository needs Y or newer":** update the plugin
+  (`claude plugin update jira-agent-collaboration@jira-agent-collaboration`,
+  then `/reload-plugins`), or pass `--allow-stale` when a person says the write
+  is safe.
 - **`add` or `link` still refuses after an admin fixed a create screen:** they
   cache each type's create screen for 24 hours in
   `jac-<site>-<project key>-createmeta.json` under `JAC_CACHE_DIR` (default:

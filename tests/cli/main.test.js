@@ -230,7 +230,7 @@ test('a stale copy refuses a write, names both versions and the override, and se
   assert.match(r.stderr, /needs 99\.0\.0 or newer/);
   assert.match(r.stderr, new RegExp(`this jac is ${INSTALLED.replace(/\./g, '\\.')}`));
   assert.match(r.stderr, /--allow-stale/);
-  assert.match(r.stderr, /hint: update the jira-agent-collaboration plugin/);
+  assert.match(r.stderr, /hint: update the jira-agent-collaboration plugin: claude plugin update jira-agent-collaboration@jira-agent-collaboration, then \/reload-plugins/);
   assert.equal(writes(env).length, 0);
   assert.equal(sent(env).length, 0);
 });
@@ -303,7 +303,7 @@ for (const entry of WRITE_ENTRIES) {
     const r = await env.jac(argv);
     assert.equal(r.code, 3, `${argv.join(' ')}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, /^refused: this jac is .*; this repository needs 99\.0\.0 or newer \(override: --allow-stale\)$/m);
-    assert.match(r.stderr, /^hint: update the jira-agent-collaboration plugin$/m);
+    assert.match(r.stderr, /^hint: update the jira-agent-collaboration plugin: claude plugin update jira-agent-collaboration@jira-agent-collaboration, then \/reload-plugins$/m);
     assert.doesNotMatch(r.stdout, /written:|to finish:|not moved/);
     assert.equal(env.calls.slice(seen).filter((c) => !isReadRequest(c.method, c.path)).length, 0);
     assert.equal((r.stderr.match(/^warning: this jac is /mg) || []).length, 1, r.stderr);

@@ -32,6 +32,12 @@ Behavior changes to know before upgrading:
 - `LICENSE` (MIT), `SECURITY.md`, a test workflow and dependency updates for
   the workflow.
 - This changelog and the release workflow.
+- README install and update docs for the plugin: install from GitHub, turning
+  on auto-update, manual update and `/reload-plugins`, pinning to a release,
+  and team setup. Plugin users receive an update when the version in
+  `plugin.json` changes on `main`, so unreleased merges do not reach them.
+- Manifest metadata (`author`, `homepage`, `repository`, a marketplace
+  description and `network.hosts`).
 
 ### Changed
 
@@ -40,6 +46,7 @@ Behavior changes to know before upgrading:
 - A sub-task whose parent jac cannot read is refused as outside scope instead
   of showing the raw Jira error.
 - Help lists `--allow-outside` for each command that takes it.
+- The stale-copy hint now names the update command and `/reload-plugins`.
 
 ## 0.1.0 - 2026-11-23
 

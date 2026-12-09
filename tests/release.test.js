@@ -15,9 +15,13 @@ test('the version is plain MAJOR.MINOR.PATCH', () => {
 
 test('every other stated version equals package.json', () => {
   assert.equal(readJson('.claude-plugin/plugin.json').version, version);
+});
+
+test('the marketplace entry states no version: plugin.json is the plugin\'s version', () => {
   const market = readJson('.claude-plugin/marketplace.json');
   for (const p of market.plugins) {
-    if ('version' in p) assert.equal(p.version, version, `marketplace entry ${p.name}`);
+    assert.ok(!('version' in p),
+      `marketplace entry ${p.name} has a "version"; remove it. plugin.json is the plugin's version (it wins over the entry, and setting both lets them drift)`);
   }
 });
 

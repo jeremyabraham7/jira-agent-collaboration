@@ -1,6 +1,7 @@
 {
   "name": "jira-agent-collaboration",
-  "owner": { "name": "jira-agent-collaboration maintainers" },
+  "description": "A one-plugin marketplace for jac, a Jira Cloud coordination CLI with a session digest and a pull/merge request reminder",
+  "owner": { "name": "jeremyabraham7" },
   "plugins": [
     {
       "name": "jira-agent-collaboration",
