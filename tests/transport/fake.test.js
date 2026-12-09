@@ -334,6 +334,10 @@ test('jql: issueLinkType matches issues carrying a link of that type', async () 
   const { req } = make();
   assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "Blocks"'), ['TEAM-2', 'TEAM-3']);
   assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "Relates"'), []);
+  // A description matches its own side of the link, as on a real site: TEAM-2 blocks TEAM-3.
+  // ("blocks" also equals the type name, case aside, so it matches both sides.)
+  assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "is blocked by"'), ['TEAM-3']);
+  assert.deepEqual(await search(req, 'project = TEAM AND issueLinkType = "relates to"'), []);
 });
 
 // ---- the Epic board fixture (tests/fixtures/epic-board.json) ----------------

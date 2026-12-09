@@ -163,9 +163,8 @@ test('discover proposes statuses and actions by id and finds the sprint and flag
   const r = await env.jac(['workflow', 'discover']);
   assert.equal(r.code, 0, r.stderr);
   const p = proposalOf(r.stdout);
-  // Only action targets get a stage; the rest take one from their category when read.
-  // To Do keeps its hand-set stage in the config, so only Parked is listed as unmapped.
-  assert.deepEqual(p.statuses['10100'], { name: 'To Do', category: 'new' });
+  // Only action targets and the single `new` status get a stage; the rest take one from their category when read.
+  assert.deepEqual(p.statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
   assert.deepEqual(p.statuses['10102'], { name: 'In Review', category: 'indeterminate', stage: 'in-review' });
   assert.deepEqual(p.statuses['10104'], { name: 'Verifying', category: 'indeterminate', stage: 'verifying' });
   assert.deepEqual(p.statuses['10199'], { name: 'Parked', category: 'indeterminate' });
@@ -214,7 +213,7 @@ test('discover --write keeps hand-set values and unions the rest', async () => {
   assert.equal(after.actions.work.close, '10103');
   // Unset: filled from the proposal.
   assert.deepEqual(after.statuses['10199'], { name: 'Parked', category: 'indeterminate' });
-  assert.deepEqual(after.statuses['10100'], { name: 'To Do', category: 'new' });
+  assert.deepEqual(after.statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
   assert.equal(after.statuses['10103'].stage, 'done');
   assert.equal(after.actions.work.start, '10101');
   assert.equal(after.actions.work['submit-review'], '10102');
@@ -249,6 +248,55 @@ test('after discover --write, sync-reviews --apply moves an item from a mapped s
   const r = await env.jac(['sync-reviews', '--apply']);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  assert.equal(env.state.issueByKey('TEAM-22').status, 'Parked');
+});
+
+test('discover maps backlog when exactly one status is in category new, and an item there is placed', async () => {
+  const reviewOf = (id, key) => cr({ id, title: `${key} change`, reviewers: [{ login: 'jo-l', state: 'requested' }] });
+  const env = epicEnv({
+    codeHost: fakeHost([reviewOf(43, 'TEAM-21'), reviewOf(42, 'TEAM-22')]),
+    mutate: (seed, config) => {
+      config.statuses = {};
+      // A path from To Do into review, so an item in To Do can be placed.
+      for (const type of ['Story', 'Task', 'Bug']) seed.workflows[type]['To Do'].push({ id: '21', name: 'Request review', to: 'In Review' });
+    },
+  });
+  const d = await env.jac(['workflow', 'discover', '--write']);
+  assert.equal(d.code, 0, d.stderr);
+  assert.match(d.stdout, /^\/\/ guessed: statuses\.10100\.stage backlog \(the only status in category new\)/m);
+  const statuses = readConfig(env).statuses;
+  assert.deepEqual(statuses['10100'], { name: 'To Do', category: 'new', stage: 'backlog' });
+  assert.equal(statuses['10199'].stage, undefined);
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-21').status, 'In Review');
+  assert.equal(env.state.issueByKey('TEAM-22').status, 'Parked');
+});
+
+test('discover maps no backlog status when several are in category new, and nothing is moved out of them', async () => {
+  const reviewOf = (id, key) => cr({ id, title: `${key} change`, reviewers: [{ login: 'jo-l', state: 'requested' }] });
+  const env = epicEnv({
+    codeHost: fakeHost([reviewOf(43, 'TEAM-21'), reviewOf(44, 'TEAM-15'), reviewOf(42, 'TEAM-22')]),
+    mutate: (seed, config) => {
+      config.statuses = {};
+      seed.statuses.push({ id: '10105', name: 'Icebox', statusCategory: 'new' });
+      for (const type of ['Story', 'Task', 'Bug']) {
+        seed.workflows[type]['To Do'].push({ id: '21', name: 'Request review', to: 'In Review' });
+        seed.workflows[type].Icebox = [{ id: '21', name: 'Request review', to: 'In Review' }];
+      }
+      seed.issues.find((i) => i.key === 'TEAM-15').status = 'Icebox';
+    },
+  });
+  const d = await env.jac(['workflow', 'discover', '--write']);
+  assert.equal(d.code, 0, d.stderr);
+  assert.match(d.stdout, /^\/\/ unmapped \(no stage written\): To Do \(10100\), Icebox \(10105\), Parked \(10199\); sync-reviews --apply will not move items out of them; add a stage by hand to opt in/m);
+  assert.match(d.stdout, /2 statuses are in category new/);
+  const statuses = readConfig(env).statuses;
+  assert.equal(statuses['10100'].stage, undefined);
+  assert.equal(statuses['10105'].stage, undefined);
+  await env.jac(['sync-reviews', '--apply']);
+  assert.equal(env.state.issueByKey('TEAM-21').status, 'To Do');
+  assert.equal(env.state.issueByKey('TEAM-15').status, 'Icebox');
   assert.equal(env.state.issueByKey('TEAM-22').status, 'Parked');
 });
 
@@ -657,4 +705,7 @@ test('doctor reads the link direction by the outward description', async () => {
   await doctor(env);
   const jqls = env.calls.filter((c) => c.path.endsWith('/search/jql')).map((c) => c.body.jql);
   assert.ok(jqls.includes('project = "TEAM" AND issueLinkType = "blocks"'), jqls.join('\n'));
+  // The search finds a blocker, so the direction is read from a real link.
+  const r = await doctor(env);
+  assert.ok(lineFor(r.lines, /^ok {3}Blocks link direction: TEAM-\d+ blocks TEAM-\d+ \(outward side = blocker\)/), r.stdout);
 });
