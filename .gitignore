@@ -3,3 +3,7 @@ node_modules/
 credentials.json
 *.log
 .DS_Store
+.superpowers/
+.env
+.env.*
+.jira-agent.json.bak
