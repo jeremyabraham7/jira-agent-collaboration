@@ -556,6 +556,40 @@ A version is dotted whole numbers (`1`, `1.4`, `1.4.0`); segments compare as
 numbers and a missing segment is 0. Anything else, including pre-release text
 such as `1.2.0-rc1`, is a config error. `--dry-run` still prints the writes.
 
+## Releasing
+
+A release is a git tag `vX.Y.Z` on `main` plus a GitHub Release. Nothing is
+published to npm. Versions are semver; before 1.0, a change to default
+behavior is a minor bump, and a fix is a patch bump.
+
+1. Branch from `main`.
+2. Set the new version in `package.json` (the single source of truth) and in
+   `.claude-plugin/plugin.json`. `tests/release.test.js` fails if the two
+   differ or if the version is not plain `MAJOR.MINOR.PATCH`.
+3. Add a `## X.Y.Z - YYYY-MM-DD` section at the top of `CHANGELOG.md`. The same
+   test fails without it, and the section becomes the release notes.
+4. Open a pull request and merge it.
+
+When a push to `main` carries a version with no tag yet, the `release`
+workflow runs `node --test`, creates the tag on that commit and publishes the
+GitHub Release with the changelog section as its notes. It never pushes a
+commit to `main`. If the version already has a tag it does nothing, and it
+fails if the version is not newer than the highest existing tag. To preview
+the notes locally: `node scripts/release-notes.js X.Y.Z`.
+
+`tool.minVersion` (see below) is compared with the `version` in
+`package.json` of the jac a person runs, so it should name a released version.
+Raise it in the shared config only after that version is released.
+
+To install a specific release, check out its tag and install from the clone:
+
+```
+git clone --branch v0.2.0 --depth 1 <repository-url> jac
+```
+
+then use the clone as described under "Install". `--branch` also takes any
+other released tag.
+
 ## Exit codes
 
 | Code | Meaning |
