@@ -107,7 +107,7 @@ command) reports open pull/merge requests against the board.
 - Closing a blocker (`done`/`decide`) pings each item it unblocked.
 - `jac drift` finds what drifted (late, flags with nothing blocking, waits on a
   merged pull/merge request, Epics out of step); `jac drift --fix` removes
-  finished waits.
+  finished waits and orphan `jac.flag` marks.
 
 ## What jac never does
 
