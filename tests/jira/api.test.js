@@ -377,6 +377,16 @@ test('createIssue sets reporter, start date, fix versions and a type id', async 
   assert.deepEqual(stored.fixVersions.map((v) => v.name), ['1.4']);
 });
 
+test('addFixVersion adds one version with the update form, keeping the others', async () => {
+  const { jira, calls } = epicJira();
+  assert.equal(jira.setFixVersions, undefined, 'no call replaces fix versions');
+  await jira.addFixVersion('TEAM-12', '10201');
+  const put = calls.find((c) => c.method === 'PUT' && c.path === '/rest/api/3/issue/TEAM-12');
+  assert.deepEqual(put.body, { update: { fixVersions: [{ add: { id: '10201' } }] } });
+  const stored = (await jira.getIssue('TEAM-12', { fields: ['fixVersions'] })).fields;
+  assert.deepEqual(stored.fixVersions.map((v) => v.name), ['1.4', '1.5']);
+});
+
 test('createIssue without a type id is refused before any request', async () => {
   const { jira, calls } = make();
   await assert.rejects(() => jira.createIssue({ typeName: 'Task', summary: 'By name' }), /no issue type id/);

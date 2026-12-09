@@ -237,7 +237,7 @@ test('note takes a focus by name within the branch initiative, and refuses items
   assert.equal(writes(env).length, before);
 });
 
-test('release sets the version on each key and refuses an Epic', async () => {
+test('release adds the version to each key, keeping its other versions, and refuses an Epic', async () => {
   const env = epicEnv();
   const r = await env.jac(['release', '1.5', 'TEAM-10', 'team-13', 'TEAM-14', 'TEAM-12']);
   assert.equal(r.code, 0, r.stderr);
@@ -245,12 +245,13 @@ test('release sets the version on each key and refuses an Epic', async () => {
     'TEAM-10 release 1.5',
     'TEAM-13 release 1.5',
     'TEAM-14 release 1.5',
-    'TEAM-12 release 1.5 (was 1.4)',
+    'TEAM-12 release 1.5 (also in 1.4)',
   ].join('\n') + '\n');
-  for (const key of ['TEAM-10', 'TEAM-13', 'TEAM-14', 'TEAM-12']) assert.deepEqual(versionsOf(env, key), ['1.5'], key);
+  for (const key of ['TEAM-10', 'TEAM-13', 'TEAM-14']) assert.deepEqual(versionsOf(env, key), ['1.5'], key);
+  assert.deepEqual(versionsOf(env, 'TEAM-12'), ['1.4', '1.5']);
   assert.deepEqual(writeLines(env), ['TEAM-10', 'TEAM-13', 'TEAM-14', 'TEAM-12'].map((k) => `PUT /rest/api/3/issue/${k}`));
-  // The write is the fix version alone, by id.
-  assert.deepEqual(writes(env)[0].body, { fields: { fixVersions: [{ id: '10201' }] } });
+  // The write adds the one fix version, by id; it never replaces the list.
+  for (const call of writes(env)) assert.deepEqual(call.body, { update: { fixVersions: [{ add: { id: '10201' } }] } });
 
   // An Epic anywhere in the list stops the command before any write.
   const env2 = epicEnv();
@@ -276,6 +277,17 @@ test('release refuses steps and Verify steps, and leaves an issue already in the
   assert.equal(same.code, 0, same.stderr);
   assert.equal(same.stdout, 'TEAM-12 already in release 1.4\nTEAM-15 release 1.4\n');
   assert.deepEqual(writeLines(env), ['PUT /rest/api/3/issue/TEAM-15']);
+});
+
+test('release of an issue already in the version among others is a no-op success', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-12').fixVersions = ['1.4', '1.5']; } });
+  for (const name of ['1.5', '1.4']) {
+    const r = await env.jac(['release', name, 'TEAM-12']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, `TEAM-12 already in release ${name}\n`);
+  }
+  assert.deepEqual(writes(env), []);
+  assert.deepEqual(versionsOf(env, 'TEAM-12'), ['1.4', '1.5']);
 });
 
 test('release with an unknown name lists unreleased versions', async () => {

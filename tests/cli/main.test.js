@@ -122,6 +122,21 @@ test('<command> --help prints usage and never touches Jira or the code host, for
   }
 });
 
+test('help names --allow-outside on every command that writes to a named issue, and release adds a version', async () => {
+  const { epicEnv } = require('../helpers');
+  for (const name of ['assign', 'comment', 'attach', 'release', 'done', 'decide', 'block', 'unblock', 'link']) {
+    const env = epicEnv();
+    assert.equal(await run([name, '--help'], env.deps), 0);
+    assert.match(env.io.text().stdout, /--allow-outside/, name);
+  }
+  const env = epicEnv();
+  assert.equal(await run(['release', '--help'], env.deps), 0);
+  assert.match(env.io.text().stdout, /^jac release: add an existing fix version to work items \(their other fix versions stay\)$/m);
+  const top = epicEnv();
+  assert.equal(await run(['--help'], top.deps), 0);
+  assert.match(top.io.text().stdout, /--allow-outside \(write to an issue outside this board's scope\)/);
+});
+
 test('sync-reviews --help makes zero transport calls', async () => {
   const { epicEnv } = require('../helpers');
   const env = epicEnv();
