@@ -37,10 +37,6 @@ test('every command in the main dispatch is documented in REFERENCE.md', () => {
   }
 });
 
-// The old-model keys Task 25 removes (an older jac's config). The example
-// must not set them; while lib/config.js still has defaults for them, they are
-// left out of the comparison.
-const OLD_KEYS = ['hierarchy', 'issueTypeIds', 'stages', 'actions.item', 'actions.focus', 'labels.kindPrefix', 'links.review', 'github'];
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 // Every key path of a defaults object, down to the leaves. Maps whose keys are
 // the user's own (statuses, initiatives, people, createDefaults) are empty
@@ -56,10 +52,8 @@ const has = (object, dotted) => dotted.split('.').reduce((o, k) => (isPlainObjec
 test('config.example.json validates and sets every default key', () => {
   const example = JSON.parse(read('config.example.json'));
   assert.doesNotThrow(() => normalizeConfig(example));
-  const old = (p) => OLD_KEYS.some((k) => p === k || p.startsWith(`${k}.`));
-  const missing = keyPaths(normalizeConfig({})).filter((p) => !old(p) && !has(example, p));
+  const missing = keyPaths(normalizeConfig({})).filter((p) => !has(example, p));
   assert.deepEqual(missing, []);
-  assert.deepEqual(OLD_KEYS.filter((k) => has(example, k)), [], 'the example sets a key from an older jac');
   assert.ok('swapDirection' in example.links);
   assert.equal('baseUrl' in example, false, 'baseUrl never goes in .jira-agent.json');
 });

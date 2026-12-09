@@ -29,38 +29,6 @@ function loadFixture(name) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-// The jac config that matches tests/fixtures/team-board.json (see its _notes).
-const BOARD_CONFIG = {
-  site: 'fake.atlassian.net',
-  project: { key: 'TEAM', id: '10000' },
-  hierarchy: { initiative: 'Epic', focus: ['Task', 'Bug'], item: 'Sub-task' },
-  issueTypeIds: { Epic: '10001', Task: '10002', Bug: '10003', 'Sub-task': '10004' },
-  initiatives: {
-    Launch: { epic: 'TEAM-1', branches: ['feat/launch-*'] },
-    Platform: { epic: 'TEAM-2', branches: ['feat/platform/*'] },
-  },
-  stages: {
-    backlog: ['To Do'], developing: ['In Progress'], 'in-review': ['In Review'], testing: ['Testing'], done: ['Done'],
-  },
-  actions: {
-    item: { start: 'Start', 'submit-review': 'Request review', 'request-changes': 'Back to work', approve: 'Done', close: 'Done' },
-    focus: { start: 'Start', close: 'Done', 'submit-review': 'Request review' },
-  },
-  people: {
-    alex: { accountId: 'acc-alex', name: 'Alex Rivera', github: 'alex-r' },
-    sam: { accountId: 'acc-sam', name: 'Sam Okafor', github: 'sam-o' },
-    jo: { accountId: 'acc-jo', name: 'Jo Lindqvist', github: 'jo-l' },
-  },
-  fields: { flagged: 'customfield_10021', startDate: 'customfield_10015' },
-  github: { repos: ['example/app'], defaultRepo: 'example/app' },
-};
-
-// A normalized board config (deep copy), optionally overlaid with `extra`.
-function boardConfig(extra) {
-  const { normalizeConfig } = require('./../lib/config');
-  return normalizeConfig({ ...JSON.parse(JSON.stringify(BOARD_CONFIG)), ...(extra || {}) });
-}
-
 // The v2 (Jira-native) config: types, statuses and transitions by id. Ids match
 // the Epic-based fixture the new model's tests use.
 const EPIC_CONFIG = {
@@ -104,30 +72,6 @@ function epicConfig(extra) {
   return normalizeConfig({ ...JSON.parse(JSON.stringify(EPIC_CONFIG)), ...(extra || {}) });
 }
 
-// Everything a command test needs: the board in a fake Jira, a temp repo dir
-// holding .jira-agent.json, a private snapshot cache dir and a deps object for
-// run()/createContext(). `branch` is what the stubbed `git rev-parse` answers
-// (null makes it fail). Dates are pinned: JAC_TODAY 2026-11-23.
-function boardEnv({ branch = null, env = {}, mutate } = {}) {
-  const { createFakeJira } = require('./../lib/transport/fake');
-  const seed = loadFixture('team-board');
-  if (mutate) mutate(seed);
-  const fake = createFakeJira(seed);
-  const cwd = tmpDir('jac-repo-');
-  const cacheDir = tmpDir('jac-cache-');
-  fs.writeFileSync(path.join(cwd, '.jira-agent.json'), JSON.stringify(BOARD_CONFIG));
-  const io = capture();
-  const exec = (cmd, args, opts, cb) => {
-    if (branch === null) cb(new Error('not a git repository'));
-    else cb(null, `${branch}\n`, '');
-  };
-  const deps = {
-    env: { JAC_TODAY: '2026-11-23', JAC_NOW: '2026-11-23T12:00:00.000Z', JAC_CACHE_DIR: cacheDir, ...env },
-    cwd, stdout: io.stdout, stderr: io.stderr, transport: fake.transport, exec,
-  };
-  return { ...fake, io, deps, cwd, cacheDir };
-}
-
 // A normalized ChangeRequest for the fake code host: GitHub example/app, open,
 // by sam-o, then `overrides`; `url` and `keys` (project key TEAM) are computed
 // when not given, because the code-host fake does not derive keys.
@@ -148,11 +92,12 @@ function fakeHost(changeRequests = [], options = {}) {
   return createFakeCodeHost({ project: 'example/app', me: { login: 'alex-r' }, changeRequests, ...options });
 }
 
-// boardEnv for the Jira-native model: the epic-board fixture, EPIC_CONFIG
-// (after `mutate(seed, config)` on deep copies) in .jira-agent.json, `git
-// rev-parse` answering `branch` and `git remote get-url origin` answering
-// `remote` (null makes either fail), and deps.codeHost = `codeHost` or an empty
-// fakeHost. `jac(argv)` runs one command with fresh output streams.
+// Everything a command test needs: the epic-board fixture in a fake Jira,
+// EPIC_CONFIG (after `mutate(seed, config)` on deep copies) in .jira-agent.json
+// in a temp repo dir, a private cache dir, `git rev-parse` answering `branch`
+// and `git remote get-url origin` answering `remote` (null makes either fail),
+// and deps.codeHost = `codeHost` or an empty fakeHost. Dates are pinned:
+// JAC_TODAY 2026-11-23. `jac(argv)` runs one command with fresh output streams.
 function epicEnv({ branch = null, remote = 'git@github.com:example/app.git', env = {}, mutate, codeHost } = {}) {
   const seed = loadFixture('epic-board');
   const config = JSON.parse(JSON.stringify(EPIC_CONFIG));
@@ -237,6 +182,6 @@ function stepsOf(env, key) {
 }
 
 module.exports = {
-  capture, tmpDir, loadFixture, BOARD_CONFIG, boardConfig, boardEnv, EPIC_CONFIG, epicConfig,
+  capture, tmpDir, loadFixture, EPIC_CONFIG, epicConfig,
   epicEnv, cr, fakeHost, failOnce, writes, commentTexts, descriptionText, created, stepsOf,
 };
