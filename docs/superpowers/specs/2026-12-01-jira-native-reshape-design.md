@@ -1,11 +1,14 @@
 ---
-status: planned
+status: implemented
 created: 2026-12-01
+implemented_by: feat/initial-build
 supersedes: docs/superpowers/specs/2026-11-23-jira-agent-collaboration-design.md
 plan: docs/superpowers/plans/2026-12-01-jira-native-reshape.md
 ---
 
 # jac — Jira-native reshape and code-host boundary
+
+> Historical: shipped in feat/initial-build (draft pull request #1). The README and `skills/jira-board/REFERENCE.md` are the current reference.
 
 ## Why
 

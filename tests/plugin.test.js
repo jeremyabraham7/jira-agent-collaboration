@@ -35,3 +35,12 @@ test('hooks.json wires SessionStart and Stop to existing scripts via CLAUDE_PLUG
   }
   assert.equal(hooks.SessionStart[0].matcher, 'startup|resume|clear');
 });
+
+test('the plugin manifests describe the pull/merge request reminder', () => {
+  const plugin = readJson('.claude-plugin/plugin.json');
+  const market = readJson('.claude-plugin/marketplace.json');
+  for (const description of [plugin.description, market.plugins[0].description]) {
+    assert.match(description, /pull\/merge request reminder/);
+    assert.doesNotMatch(description, /\bPR\b/);
+  }
+});
