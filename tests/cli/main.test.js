@@ -272,25 +272,25 @@ test('a current copy is not guarded; a malformed tool.minVersion is a config err
   assert.equal(bad.calls.length, 0);
 });
 
-test('a stale copy refuses the finishSteps commands (release, block, unblock, attach) with exit 3, having written nothing', async () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const { tmpDir } = require('../helpers');
-  const file = path.join(tmpDir('jac-stale-'), 'findings.md');
-  fs.writeFileSync(file, '# findings');
-  const runs = [
-    ['release', '1.5', 'TEAM-10', 'TEAM-13'],
-    ['block', 'TEAM-10', '--on', 'TEAM-13', '--reason', 'waiting'],
-    ['unblock', 'TEAM-17', '--from', 'TEAM-13'],
-    ['attach', 'TEAM-10', file, '--summary', 'what I found'],
-  ];
-  for (const argv of runs) {
-    const env = staleEnv();
+// Every write invocation in the dry-run table (tests/e2e/write-entries.js), so a
+// future write command is held to the guard automatically.
+const { ENTRIES: WRITE_ENTRIES } = require('../e2e/write-entries');
+
+for (const entry of WRITE_ENTRIES) {
+  const { argv } = entry;
+  test(`a stale copy refuses with exit 3 and writes nothing: ${argv.filter((a) => !a.startsWith('--')).slice(0, 3).join(' ')}`, async () => {
+    const env = epicEnv({
+      codeHost: entry.codeHost,
+      mutate: (seed, config) => { if (entry.mutate) entry.mutate(seed, config); config.tool = { minVersion: '99.0.0' }; },
+    });
+    if (entry.before) await entry.before(env);
+    const seen = env.calls.length;
     const r = await env.jac(argv);
-    assert.equal(r.code, 3, `${argv[0]}: ${r.stderr}`);
-    assert.match(r.stderr, /^refused: this jac is .*; this repository needs 99\.0\.0 or newer \(override: --allow-stale\)$/m, argv[0]);
-    assert.match(r.stderr, /^hint: update the jira-agent-collaboration plugin$/m, argv[0]);
-    assert.doesNotMatch(r.stdout, /written:|to finish:/, argv[0]);
-    assert.equal(sent(env).length, 0, argv[0]);
-  }
-});
+    assert.equal(r.code, 3, `${argv.join(' ')}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /^refused: this jac is .*; this repository needs 99\.0\.0 or newer \(override: --allow-stale\)$/m);
+    assert.match(r.stderr, /^hint: update the jira-agent-collaboration plugin$/m);
+    assert.doesNotMatch(r.stdout, /written:|to finish:|not moved/);
+    assert.equal(env.calls.slice(seen).filter((c) => !isReadRequest(c.method, c.path)).length, 0);
+    assert.equal((r.stderr.match(/^warning: this jac is /mg) || []).length, 1, r.stderr);
+  });
+}

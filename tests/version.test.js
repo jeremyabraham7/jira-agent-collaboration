@@ -39,3 +39,20 @@ test('staleness: a malformed tool.minVersion is a ConfigError, not a silent pass
     assert.throws(() => staleness({ tool: { minVersion: bad } }), (e) => e instanceof ConfigError && /tool\.minVersion/.test(e.message), String(bad));
   }
 });
+
+test('staleness: a malformed installed version is reported as the installed version, not as tool.minVersion', () => {
+  assert.throws(
+    () => staleness({ tool: { minVersion: '1.0.0' } }, '0.2.0-beta'),
+    (e) => /installed jac version/.test(e.message) && /package\.json/.test(e.message) && !/tool\.minVersion/.test(e.message) && /0\.2\.0-beta/.test(e.message),
+  );
+  assert.deepEqual(staleness({ tool: { minVersion: '1.0.0' } }, '0.9.0'), { stale: true, have: '0.9.0', want: '1.0.0' });
+});
+
+test('stale refusal from the guard is marked stale', async () => {
+  const { epicEnv } = require('./helpers');
+  const { createContext } = require('../lib/cli/context');
+  const { RefusalError } = require('../lib/errors');
+  const env = epicEnv({ mutate: (seed, config) => { config.tool = { minVersion: '99.0.0' }; } });
+  const ctx = await createContext(env.deps, {});
+  await assert.rejects(ctx.jira.addComment('TEAM-10', 'x'), (e) => e instanceof RefusalError && e.stale === true && e.override === 'allow-stale');
+});
