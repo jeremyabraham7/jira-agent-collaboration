@@ -518,7 +518,7 @@ README's "Not yet verified against a live site" list.
 **Create metadata `required`** (section 3)
 - `GET /rest/api/3/issue/createmeta/{projectKey}/issuetypes/{issueTypeId}` is
   read once per type and cached for 24 hours by `add` and `link`; `doctor` and
-  `workflow discover` read it fresh every run. jac keeps
+  `workflow discover` read it fresh every run and delete that cache. jac keeps
   `{ fieldId, name, required, hasDefaultValue }`.
 - `add` refuses when a field it would send is not in `fields[]` (not on the
   create screen), and when a field has `required: true`,

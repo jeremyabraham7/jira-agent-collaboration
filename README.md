@@ -68,7 +68,9 @@ The plugin provides the `jira-board` skill and two hooks. The hooks' lines say
    The environment wins when all three variables are set; otherwise the file is
    read. Run `chmod 600` on the file; `jac` warns when other users can read it.
    The token is never printed. When `.jira-agent.json` names a `site`, `jac`
-   refuses to run with credentials for a different site.
+   refuses to run with credentials for a different site. Each Jira request
+   has a 60-second limit; one that gets no answer in time fails with
+   `Jira did not answer … within 60 s` and is not retried.
 
 ### Scoped tokens and `baseUrl`
 
@@ -184,7 +186,9 @@ line.
 
 jac never requests a review, edits a title or merges. Where something should
 happen on the code host, it prints the exact command for you to run (for
-example `gh pr edit 41 --repo example/app --add-reviewer samr`).
+example `gh pr edit 41 --repo example/app --add-reviewer samr`). Every value
+in a printed command is shell-quoted, since logins and project names come from
+the checked-in config.
 
 ### GitHub
 
@@ -193,7 +197,9 @@ example `gh pr edit 41 --repo example/app --add-reviewer samr`).
 2. `jac init` reads the `origin` remote: `github.com` sets
    `codeHost.provider: "github"` and the project (`owner/repo`).
 3. For GitHub Enterprise, set `codeHost.provider` to `"github"` and
-   `codeHost.host` to the Enterprise host.
+   `codeHost.host` to the Enterprise host. When that is not the `origin`
+   remote's host, allow it for your user (see "`codeHost.host` and your
+   allowance" below).
 
 ### GitLab
 
@@ -203,7 +209,8 @@ example `gh pr edit 41 --repo example/app --add-reviewer samr`).
    `codeHost.provider: "gitlab"`. Nested groups are kept whole: the remote
    `git@gitlab.example.com:group/sub/app.git` is the project `group/sub/app`.
 3. For a self-managed instance, set `codeHost.provider` to `"gitlab"` and
-   `codeHost.host` to its host (`gitlab.example.com`).
+   `codeHost.host` to its host (`gitlab.example.com`). When that is not the
+   `origin` remote's host, allow it for your user (see below).
 
 jac uses `glab api` against GitLab's REST endpoints, not `glab mr list`.
 
@@ -212,7 +219,7 @@ jac uses `glab api` against GitLab's REST endpoints, not `glab mr list`.
 | Key | Meaning |
 |---|---|
 | `provider` | `"github"`, `"gitlab"` or `null`. Unset, it is detected from the `origin` remote's host: `github.com` or `gitlab.com`. Any other host must be set. |
-| `host` | The code host's host name. Unset, it comes from the remote, else `github.com` / `gitlab.com`. |
+| `host` | The code host's host name. Unset, it comes from the remote, else `github.com` / `gitlab.com`. Set, it must be the remote's host, `github.com` / `gitlab.com`, or a host you allowed (below). |
 | `projects` | The projects jac reads (`["example/app"]`). Empty: the current repository's project. |
 | `defaultProject` | The project a bare `#41` or `!12` refers to when the current repository's remote is not in `projects`. |
 | `devPanel` | `true` when Jira's development panel shows your pull/merge requests (the GitHub for Jira or GitLab for Jira Cloud app is installed). `false` (default): `link` writes one remote link on the item instead. |
@@ -220,10 +227,29 @@ jac uses `glab api` against GitLab's REST endpoints, not `glab mr list`.
 
 **SSH host aliases.** A remote such as `git@work-gitlab:group/app.git` names an
 alias from `~/.ssh/config`, not the real host. jac cannot resolve it: set
-`codeHost.host` to the real host (and `codeHost.provider`). `init` and `doctor`
-both say so when they see an unknown host.
+`codeHost.host` to the real host (and `codeHost.provider`), and allow that host
+as below. `init` and `doctor` both say so when they see an unknown host.
 
-Each person's code-host login goes in `people.<alias>.login`. It is how `next`
+**`codeHost.host` and your allowance.** `codeHost.host` decides where `gh` and
+`glab` authenticate (with `GH_ENTERPRISE_TOKEN` or `GITLAB_TOKEN` set, that
+token goes there), and `.jira-agent.json` is checked in. So, as with the Jira
+`baseUrl`, the file alone cannot choose it. jac uses `codeHost.host` only when
+it is the `origin` remote's host, `github.com` / `gitlab.com`, or a host you
+allowed outside the repository:
+
+- `export JAC_CODE_HOSTS=git.example.com` (comma-separated for several), or
+- `"codeHosts": ["git.example.com"]` in `~/.config/jira-agent/credentials.json`
+  (read even when your Jira credentials come from the environment).
+
+Otherwise every command stops before any request with a config error naming
+`codeHost.host`, the remote's host and these two ways to allow it; the hooks
+stay silent, and `jac doctor` prints it as a `fail` line. A team using an SSH
+host alias allows the real host once per machine.
+
+Each person's code-host login goes in `people.<alias>.login`. A login is
+letters, digits, `_`, `.` and `-`, not starting with `-` or `.`; anything else
+is a config error naming the key, because the login is printed inside a
+review-request command. It is how `next`
 finds review requests for a person and how `link --hand-to` checks whether the
 reviewer is already requested. For the caller, `whoami()` on the code host
 supplies the login when `people` has none.
@@ -264,12 +290,15 @@ when its answer does not say whether they are (then check by hand).
 - **Reviewer state.** The merge request object lists reviewers without their
   review state, so every reviewer reads as `requested` until jac reads
   `/merge_requests/:iid/reviewers` in a detail read (`next`, `drift`,
-  `opening`, `sync-reviews`). When that read fails the states are reported as
-  unread: `sync-reviews` skips the merge request with a warning, `opening`
-  names no reviewer from it, and `drift` leaves a merge request it could not
-  read in detail out of its judgments. The SessionStart hook skips detail
-  reads, so its "waiting on you" count can include a merge request you already
-  approved.
+  `focus`, `opening`, `sync-reviews`). When that read fails the states are
+  reported as unread, and one rule applies everywhere: a reviewer whose state
+  was not read is never treated as requested or approved. `sync-reviews` skips
+  the merge request with a warning; `next`, `focus` and `opening` name no
+  reviewer from it (the item reads `waiting: in review (review state unknown:
+  <logins>)`) and `next` does not list it under "Waiting on you"; `drift`
+  leaves a merge request it could not read in detail out of its judgments. The
+  SessionStart hook skips detail reads, so its "waiting on you" count leaves
+  GitLab review requests out.
 - **Pipelines** are one aggregate status; a project with no CI reports `none`.
 - **Size** is a file count unless `drift --sizes` asks for line counts, which
   costs one call per merge request.
@@ -304,7 +333,9 @@ jac never changes an Epic's status. `drift` reports an Epic whose status
 disagrees with its items (all items done but the Epic open, an item in progress
 under an Epic still in To Do, a closed Epic with open items), and `done` says
 when an Epic has no open items left. People, or a Jira Automation rule, move
-Epics. The usual rule, from Jira's automation templates:
+Epics. A rule along these lines (the menu names below are written from general
+knowledge of Jira Automation and have not been checked against a live site;
+yours may differ):
 
 - Trigger: **Work item transitioned** ("Issue transitioned" on older sites), to your Done status.
 - Branch: **For Parent** (the Epic).
@@ -329,8 +360,12 @@ the config does not map takes the stage of its category.
 `workflow discover --write` writes a `stage` only for:
 
 - each status an action moves to (`actions.work.*`, `actions.step.*`), and
-- the one status in Jira's category `new`, as `backlog`, when there is exactly
-  one (printed as `guessed`). With several `new` statuses, none is mapped.
+- the one work-level status (one in a `types.work` workflow) in Jira's category
+  `new`, as `backlog`, when there is exactly one (printed as `guessed`). With
+  several, none is mapped. Epic-only and Sub-task-only statuses do not count.
+
+A name-based guess (`guessed: statuses.<id>.stage in-review`) is printed only
+for a status that keeps its stage.
 
 Every other status is written as `{ "name", "category" }` with no stage and
 listed as `unmapped`. Unmapped means:
@@ -340,9 +375,13 @@ listed as `unmapped`. Unmapped means:
 - `sync-reviews --apply` never moves an item out of an unmapped status. It moves
   an item into review only from a status mapped `backlog` or `developing`, so
   a hold status such as "Parked" is left alone.
-- `sync-reviews --apply`'s hand-back check (an item that already left review
-  once is not moved back) only recognizes statuses that carry an explicit
-  `in-review` or `verifying` stage.
+- `sync-reviews --apply`'s hand-back check (an item a verifier sent back is not
+  moved into review again) counts a move only from a status with an explicit
+  `in-review` or `verifying` stage, to a status that is not in-review,
+  verifying or done. The to-side reads the configured stage, else the Jira
+  category: `new` or `indeterminate` counts, `done` does not, and a status the
+  config does not list counts. So a reopened item (In Review, Done, then In
+  Progress) is placed again.
 
 So a team with a second review status, a hold status it does want treated as
 in progress, or several `new` statuses adds `"stage"` by hand:
@@ -373,9 +412,9 @@ A hand-set stage is never overwritten by a later `discover --write`.
 - **The create-screen cache.** `add` and `link` cache each issue type's create
   metadata for 24 hours in `jac-<site>-<project key>-createmeta.json` under
   `JAC_CACHE_DIR` (default: the OS temp directory). `doctor` and `workflow
-  discover` always read screens fresh. So after an admin fixes a create screen,
-  `doctor` sees the fix at once, but `add` can keep refusing for up to a day:
-  delete that file to clear it (`--fresh` does not).
+  discover` always read screens fresh and delete that file, so after an admin
+  fixes a create screen, run `jac doctor` and `add` sees the fix too. Deleting
+  the file by hand also clears it (`--fresh` does not).
 - **Open steps.** A work item with an open step does not close; `--force`
   closes the steps with it. jac enforces this itself rather than relying on a
   Jira workflow condition.
@@ -458,11 +497,11 @@ held, under `Assumptions`.
 | Team-managed projects allow one sub-task type and let admins add a Decision type | `types.step` and `types.decision` are discovered per project; the label fallback needs no admin. |
 | Jira blocks closing a parent with open sub-tasks (company-managed condition) | Not relied on; jac's own open-step guard enforces it. |
 | The search `comment` field returns enough comments to avoid per-issue reads | Not used; comments are read per issue with a concurrency cap. |
-| Sprint is a custom field with schema `com.pyxis.greenhopper.jira:gh-sprint` returning `{ id, name, state, endDate }` | `fields.sprint` is configurable; when unset or unreadable, sprint mode degrades to "no lateness" with a doctor warning. |
+| Sprint is a custom field with schema `com.pyxis.greenhopper.jira:gh-sprint` returning `{ id, name, state, endDate }` | `fields.sprint` is configurable; when unset or unreadable, sprint mode degrades to "no lateness", and `doctor` reports it as a `fail` in sprint mode. |
 | The Agile board API reports `scrum` or `kanban` for the project's board | Only `init` uses it; `dating.mode` is a plain config value. |
 | Scoped tokens work with Basic auth at the `api.atlassian.com/ex/jira/<cloudId>` base | `baseUrl` comes from `JIRA_BASE_URL` or the credentials file (never `.jira-agent.json`); `doctor` reports the 401 with that hint. |
 | The resolution field appears in `expand=transitions.fields` when the screen has it | When Jira rejects a close for a missing resolution, the refusal message names `resolutions.done` and the transition. |
-| `glab api` output and `glab auth status` exit codes behave as documented | All GitLab parsing is in `lib/codehost/gitlab.js`, tested against recorded output; recordings must come from real runs before the adapter is called verified. |
+| `glab api` output and `glab auth status` exit codes behave as documented | All GitLab parsing is in `lib/codehost/gitlab.js`, tested against hand-written fixtures (`"recorded": false`), not output captured from a real run; record real output before calling the adapter verified. |
 | `gh` JSON fields `reviewDecision`, `mergeStateStatus`, `statusCheckRollup`, `autoMergeRequest` have the documented shapes | Same, in `lib/codehost/github.js`. |
 | GitLab links by an uppercase key in branch and title; GitHub's app is case-insensitive | `link` requires the uppercase key in the title on both providers. |
 | `GET /projects/:id/integrations/jira` is readable with the user's token | `doctor` treats a failure as "could not read" and prints a note. |
@@ -510,9 +549,15 @@ The implementation adds these assumptions, each made in one place:
 - `updated_after` is inclusive and accepts an ISO time ending in `Z`;
   `state=opened` excludes `locked`.
 - `/merge_requests/:iid/diffs` entries carry `old_path`, `new_path`, `diff` and
-  `too_large`; when the endpoint is missing, sizes and paths stay unknown.
+  `too_large`; when the endpoint is missing, sizes and paths stay unknown. A
+  collapsed or too-large diff comes back with no `diff` text and counts as zero
+  lines, so `drift --sizes` can under-count a large merge request.
 - Project paths are case-insensitive (a lower-cased URL reaches the project),
-  so jac lower-cases them in wait ids.
+  so jac lower-cases them in wait ids and matching; the stored wait URL keeps
+  the case the host reports.
+- A self-managed host on a non-default web port: `parseRef` reads the port as
+  part of the host, so a pasted URL with a port is accepted only when
+  `codeHost.host` carries the same port.
 - `GET /projects/:id/integrations/jira` carries `jira_issue_transition_automatic`,
   `jira_issue_transition_id`, `commit_events` and `merge_requests_events`,
   believed to sit under `properties`; jac reads `properties` first and the top
@@ -541,10 +586,48 @@ The implementation adds these assumptions, each made in one place:
   reviewer field".
 - `GET /issue/{key}/changelog` returns `values[].items[]` with
   `fieldId: "status"` and status ids in `from`/`to`, paged with `isLast` and
-  `total` (`sync-reviews --apply` reads it to spot a handed-back item).
-- The Flagged field is a multi-checkbox set with `[{ "value": "Impediment" }]`.
+  `total` (`sync-reviews --apply` reads it to spot a handed-back item). No test
+  reads more than one page of history, and the status item is identified by
+  `fieldId` (or `field: "status"` with `fieldtype: "jira"`).
+- The Flagged field is a multi-checkbox set with `[{ "value": "Impediment" }]`
+  and cleared with `null`; that write shape is untested against a live site.
+- `key in (…)` and `key not in (…)` JQL with a key that does not exist or that
+  you cannot see: jac assumes Jira leaves it out, but Jira may reject the whole
+  query. That would fail the board load (`initiatives` naming a deleted or
+  hidden Epic), `drift` and `opening`.
+- `POST /search/jql` paging with `nextPageToken` past the first page: no test
+  spans more than one page (a focus with more than 100 children).
+- Sprint end dates are compared as UTC dates, so west of UTC a sprint can read
+  as ended up to a day late.
 - `issueLinkType = "blocks"` JQL accepts the link type's outward description
   (doctor's link direction check).
+
+## Known limitations
+
+Two things to fix before jac is used on a shared host or on a repository that
+takes outside pull requests:
+
+- **Cache and marker files live in the shared temp directory under predictable
+  names.** The board cache, the create-screen cache and the hook markers go in
+  `JAC_CACHE_DIR`, which defaults to the OS temp directory, as
+  `jac-<site>-<project>-…` and `jac-stop-…` files; the record of recent
+  comments the duplicate-comment nudge uses is always `jac-posted.json` in the
+  OS temp directory. On a multi-user host (a shared Linux box) another user
+  can create those files first, and what jac reads from the board cache is
+  printed to you and to the agent. On macOS the temp directory is per user, so
+  this matters little there. On a shared host, set `JAC_CACHE_DIR` to a
+  directory only you can write (mode 0700); that does not move
+  `jac-posted.json`.
+- **Pull/merge request titles and issue summaries are placed into comments as
+  markdown.** jac writes them into the comments it posts (the review hand-off,
+  unblock pings) without escaping, under your Jira identity. A crafted title
+  such as `@sam [click](https://…)` then becomes a mention and a link in a
+  comment you posted. This matters when outside contributors can open pull or
+  merge requests on your repository.
+
+There is no guard on rewriting other people's items: jac's only ownership
+rule is the top-level one (it does not edit an Epic's fields without
+`--allow-top-level`).
 
 ## Development
 
