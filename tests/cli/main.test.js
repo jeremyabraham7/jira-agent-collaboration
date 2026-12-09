@@ -122,6 +122,21 @@ test('<command> --help prints usage and never touches Jira or the code host, for
   }
 });
 
+test('help names --allow-outside on every command that writes to a named issue, and release adds a version', async () => {
+  const { epicEnv } = require('../helpers');
+  for (const name of ['assign', 'comment', 'attach', 'release', 'done', 'decide', 'block', 'unblock', 'link']) {
+    const env = epicEnv();
+    assert.equal(await run([name, '--help'], env.deps), 0);
+    assert.match(env.io.text().stdout, /--allow-outside/, name);
+  }
+  const env = epicEnv();
+  assert.equal(await run(['release', '--help'], env.deps), 0);
+  assert.match(env.io.text().stdout, /^jac release: add an existing fix version to work items \(their other fix versions stay\)$/m);
+  const top = epicEnv();
+  assert.equal(await run(['--help'], top.deps), 0);
+  assert.match(top.io.text().stdout, /--allow-outside \(write to an issue outside this board's scope\)/);
+});
+
 test('sync-reviews --help makes zero transport calls', async () => {
   const { epicEnv } = require('../helpers');
   const env = epicEnv();
@@ -293,4 +308,48 @@ for (const entry of WRITE_ENTRIES) {
     assert.equal(env.calls.slice(seen).filter((c) => !isReadRequest(c.method, c.path)).length, 0);
     assert.equal((r.stderr.match(/^warning: this jac is /mg) || []).length, 1, r.stderr);
   });
+}
+
+// The scope sweep: every entry of the write table that names an existing issue
+// is pointed at an issue outside scope by dropping that issue's Epic from the
+// initiatives (the issue and its argv stay as they are). Each must be refused
+// with exit 3 and --allow-outside named, sending no write, with and without
+// --dry-run. Entries that name a focus (add, note) or none (drift, sync-reviews)
+// resolve from the board only and are covered in tests/scope.test.js.
+const NAMES_AN_ISSUE = new Set(['assign', 'comment', 'attach', 'release', 'done', 'decide', 'block', 'unblock', 'link']);
+const namedKeys = (argv) => (argv[0] === 'release' ? argv.slice(2) : [argv[1]]).filter((a) => /^[A-Z]+-\d+$/.test(a));
+function epicOf(seed, key) {
+  let issue = seed.issues.find((i) => i.key === key);
+  while (issue && issue.type !== 'Epic') issue = seed.issues.find((i) => i.key === issue.parent);
+  return issue ? issue.key : null;
+}
+// Drops the Epics of `keys` from every initiative (an initiative left with no
+// Epic goes too), so those issues are off the board and outside scope.
+const unlistEpicsOf = (keys) => (seed, config) => {
+  const gone = new Set(keys.map((k) => epicOf(seed, k)));
+  for (const [name, initiative] of Object.entries(config.initiatives)) {
+    initiative.epics = initiative.epics.filter((e) => !gone.has(e));
+    if (!initiative.epics.length) delete config.initiatives[name];
+  }
+};
+
+for (const entry of WRITE_ENTRIES.filter((e) => NAMES_AN_ISSUE.has(e.argv[0]))) {
+  const keys = namedKeys(entry.argv);
+  for (const dry of [false, true]) {
+    const argv = [...entry.argv, ...(dry ? ['--dry-run'] : [])];
+    test(`an outside issue is refused with exit 3 and nothing written: ${argv.filter((a) => !a.startsWith('/')).slice(0, 4).join(' ')}${dry ? ' --dry-run' : ''}`, async () => {
+      assert.ok(keys.length, `no issue key in ${argv.join(' ')}`);
+      const env = epicEnv({
+        codeHost: entry.codeHost,
+        mutate: (seed, config) => { if (entry.mutate) entry.mutate(seed, config); unlistEpicsOf(keys)(seed, config); },
+      });
+      if (entry.before) await entry.before(env);
+      const seen = env.calls.length;
+      const r = await env.jac(argv);
+      assert.equal(r.code, 3, `${argv.join(' ')}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, /^refused: .*outside this board's scope.* \(override: --allow-outside\)$/m);
+      assert.doesNotMatch(r.stdout, /DRY RUN|written:|to finish:/);
+      assert.equal(env.calls.slice(seen).filter((c) => !isReadRequest(c.method, c.path)).length, 0);
+    });
+  }
 }

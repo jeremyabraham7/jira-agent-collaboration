@@ -502,6 +502,21 @@ test('versions list for the project and fixVersions are set by id on create and 
   await rejects(t.request('GET', '/rest/api/3/project/NOPE/versions'), 404);
 });
 
+test('fixVersions take the update form: add keeps the others (once), remove drops one, set replaces', async () => {
+  const { t } = epic();
+  const names = async (key) => (await t.request('GET', `/rest/api/3/issue/${key}`)).fields.fixVersions.map((v) => v.name);
+  const put = (key, ops) => t.request('PUT', `/rest/api/3/issue/${key}`, { body: { update: { fixVersions: ops } } });
+  await put('TEAM-12', [{ add: { id: '10201' } }]);
+  assert.deepEqual(await names('TEAM-12'), ['1.4', '1.5']);
+  await put('TEAM-12', [{ add: { name: '1.5' } }]);
+  assert.deepEqual(await names('TEAM-12'), ['1.4', '1.5']);
+  await put('TEAM-12', [{ remove: { id: '10200' } }]);
+  assert.deepEqual(await names('TEAM-12'), ['1.5']);
+  await put('TEAM-12', [{ set: [{ id: '10200' }] }]);
+  assert.deepEqual(await names('TEAM-12'), ['1.4']);
+  await rejects(put('TEAM-12', [{ add: { id: '99999' } }]), 400, /fixVersions/);
+});
+
 test('the sprint field is stored per issue and returned as stored; it can be set by sprint id', async () => {
   const { t } = epic();
   const t12 = await t.request('GET', '/rest/api/3/issue/TEAM-12', { query: { fields: 'customfield_10020' } });

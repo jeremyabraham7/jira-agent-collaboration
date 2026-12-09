@@ -200,3 +200,43 @@ test('a baseUrl in the repo config is rejected without echoing its value', () =>
   assert.throws(() => normalizeConfig({ baseUrl: 'https://evil.example.com' }),
     (e) => e instanceof ConfigError && /baseUrl/.test(e.message) && /JIRA_BASE_URL/.test(e.hint) && !/evil/.test(e.message + e.hint));
 });
+
+test('scope.label defaults to null and drift.unlistedEpics to false', () => {
+  const c = normalizeConfig(RAW);
+  assert.deepEqual(c.scope, { label: null });
+  assert.deepEqual(c.drift, { unlistedEpics: false });
+  const set = normalizeConfig({ ...RAW, scope: { label: 'team-a' }, drift: { unlistedEpics: true } });
+  assert.equal(set.scope.label, 'team-a');
+  assert.equal(set.drift.unlistedEpics, true);
+});
+
+test('scope.label must be one word that is not a kind label: a ConfigError with a hint', () => {
+  const bad = (scope, labels) => () => normalizeConfig({ ...RAW, scope, ...(labels ? { labels } : {}) });
+  for (const label of ['', 'team a', ' team-a', 'team-a\t', 7, true, ['team-a'], { name: 'x' }]) {
+    assert.throws(bad({ label }), (e) => e instanceof ConfigError && /scope\.label/.test(e.message) && Boolean(e.hint), JSON.stringify(label));
+  }
+  assert.throws(bad('team-a'), (e) => e instanceof ConfigError && /scope/.test(e.message));
+  for (const kind of ['need', 'decision', 'verify', 'later']) {
+    const label = normalizeConfig(RAW).labels[kind];
+    assert.throws(bad({ label }), (e) => e instanceof ConfigError && e.message.includes(`labels.${kind}`) && Boolean(e.hint), kind);
+  }
+  // A renamed kind label is what counts.
+  assert.throws(bad({ label: 'team-a-need' }, { need: 'team-a-need' }), (e) => e instanceof ConfigError && /labels\.need/.test(e.message));
+  assert.equal(normalizeConfig({ ...RAW, scope: { label: 'jac-need' }, labels: { need: 'team-a-need' } }).scope.label, 'jac-need');
+  assert.equal(normalizeConfig({ ...RAW, scope: { label: null } }).scope.label, null);
+});
+
+test('drift.unlistedEpics must be a boolean', () => {
+  for (const value of ['yes', 1, null, {}]) {
+    assert.throws(() => normalizeConfig({ ...RAW, drift: { unlistedEpics: value } }),
+      (e) => e instanceof ConfigError && /drift\.unlistedEpics/.test(e.message), JSON.stringify(value));
+  }
+  assert.throws(() => normalizeConfig({ ...RAW, drift: true }), (e) => e instanceof ConfigError && /drift/.test(e.message));
+});
+
+test('unknown keys inside scope and drift are a ConfigError naming the key and the valid ones', () => {
+  assert.throws(() => normalizeConfig({ ...RAW, scope: { lable: 'team-a' } }),
+    (e) => e instanceof ConfigError && /scope\.lable/.test(e.message) && /label/.test(e.message.replace('scope.lable', '')));
+  assert.throws(() => normalizeConfig({ ...RAW, drift: { unlistedEpic: true } }),
+    (e) => e instanceof ConfigError && /drift\.unlistedEpic\b/.test(e.message) && /unlistedEpics/.test(e.message));
+});

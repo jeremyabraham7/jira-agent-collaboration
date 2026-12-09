@@ -37,7 +37,7 @@ test('parseArgs treats a trailing flag as boolean and handles no command', () =>
 
 test('boolean flags never swallow the next positional', () => {
   for (const flag of ['dry-run', 'json', 'fresh', 'force', 'help', 'wont-do',
-    'include-drafts', 'write', 'allow-top-level', 'fix', 'later', 'blocks-start']) {
+    'include-drafts', 'write', 'allow-top-level', 'allow-outside', 'fix', 'later', 'blocks-start']) {
     const a = parseArgs(['done', `--${flag}`, 'TEAM-1', '--note', 'ok']);
     assert.equal(a.flags[flag], true, flag);
     assert.deepEqual(a.positionals, ['TEAM-1'], flag);

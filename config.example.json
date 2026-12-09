@@ -40,6 +40,8 @@
     "major": { "lines": 400, "files": 20, "sensitivePaths": ["migrations/"] }
   },
   "createDefaults": {},
+  "scope": { "label": null },
+  "drift": { "unlistedEpics": false },
   "tool": { "minVersion": null },
   "holidays": ["2026-12-25"],
   "decideByWeekdays": [2, 4],

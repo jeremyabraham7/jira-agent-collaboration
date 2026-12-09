@@ -118,6 +118,9 @@ Then edit `.jira-agent.json` (see `config.example.json`):
   jac reads only the Epics listed here.
 - `people`: an alias per person with their Jira `accountId`, display `name` and
   code-host `login` (`people.<alias>.login`).
+- Sharing the Jira project with other teams: see
+  [Scope: teams sharing a Jira project](#scope-teams-sharing-a-jira-project)
+  (`scope.label`, kind labels with a team prefix).
 
 Run `jac doctor` until it has no `fail` lines. Try writes with `--dry-run`
 first:
@@ -172,10 +175,79 @@ Facts live in fields, links and statuses, never in prose:
 | Whose flag it is | the issue property `jac.flag`, set when jac flags and removed when jac clears |
 | Change request | the development panel; a remote link when `codeHost.devPanel` is `false` |
 | Decided | the Done status category plus a resolution |
-| Release | fix versions |
+| Release | fix versions; `release` adds one and keeps the others |
 
 Descriptions are human prose. jac writes `--notes` into a new issue's
 description and never reads a fact back from a description or a comment.
+
+## Scope: teams sharing a Jira project
+
+Several teams can share one Jira project, each running jac on its own Epics.
+jac writes only to issues **in scope**:
+
+- on the board: an Epic listed under an initiative, an item under one, or a
+  sub-task of such an item;
+- when `scope.label` is set, an issue of the configured project (`project.key`)
+  that carries that label;
+- a sub-task whose parent is in scope by either rule.
+
+Everything else is outside, including every issue of another Jira project,
+except an item parented under a configured Epic: that one is in scope even when
+its key is in another project, as it is on the board.
+
+**The guard.** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
+`block`, `unblock` and `link` refuse an issue outside scope before any write,
+and under `--dry-run` too: `refused: TEAM-30 is outside this board's scope: it
+is not under a configured Epic (override: --allow-outside)`, exit 3, with a
+hint (list its Epic under an initiative, or add the scope label). `release`
+checks every key before writing any. `--allow-outside` lets that one command
+through, as jac behaved before the guard. A command that writes to a second
+issue checks that one too: `done` on a Verify step refuses when the item it
+hands back to is outside, even though the step itself carries the scope
+label. A sub-task whose parent jac cannot read is refused as outside. `add` and `note` take their focus
+from the board only, so they never reach outside. The top-level guard
+(`--allow-top-level`) is separate: one flag never passes the other.
+
+`done`, `decide`, `block`, `unblock` and `link` judge scope on a board read
+fresh. `assign`, `comment`, `attach` and `release` may use the board cache, up
+to `cacheMinutes` old (default 5), so an item moved under another team's Epic
+within that window is still treated as in scope; `--fresh` reads it anew.
+
+**Blockers.** `block TEAM-14 --on TEAM-80` is allowed when TEAM-80 is another
+team's issue (being blocked by another team is the normal case); only the item
+must be in scope, and the blocker must still be an issue of the project. jac
+says when the Blocks link will also appear on the other team's issue.
+
+**The Unblocked ping.** When `done` or `decide` closes an issue, each issue it
+was the last open blocker of gets `Unblocked: …` and jac's flag cleared, but
+only when that issue is in scope. For an outside issue jac posts nothing and
+leaves the flag; it prints `not pinged: TEAM-80 is outside this board's scope;
+the comment jac would have posted: <text>`, so you can post it yourself.
+`--allow-outside` pings it as before.
+
+**`scope.label`** (default `null`). Set it to a team label such as `"team-a"`
+to bring issues outside the configured Epics into scope by labeling them, and
+jac adds the label to every issue it creates (every `add` kind, plain work
+items included, and the Verify step `link` files). jac never removes or edits
+it on an existing issue; it never edits labels on an existing issue at all. It
+must be one word and differ from every kind label. **The label is a
+convenience against accidents, not a security boundary**: anyone who can edit
+an issue can add the label and put it in your scope.
+
+**Kind labels.** The kind labels can be renamed per team with `labels.need`,
+`labels.decision`, `labels.verify` and `labels.later` (say `team-a-need`), so
+two teams' needs and decisions do not read as each other's.
+
+**`drift.unlistedEpics`** (default `false`). `drift` searches the whole project
+for open Epics no initiative lists only when this is `true`. In a shared
+project those Epics are mostly other teams', so the search is off unless you
+opt in.
+
+**What other teams still see.** Scope stops jac writing to their issues; it does
+not hide yours. On your own issues they can see the labels jac sets (kind
+labels and the scope label), the Flagged field, remote links (waits and
+change requests), and `Flagged by jac: …` comments. A Blocks link from their
+issue to yours shows on their issue too.
 
 ## Code hosts
 
@@ -461,7 +533,7 @@ comments only for these, and never to record a link:
 | `@alex Verified by <name>.` / `@alex Changes requested by <name>: <what>`: the hand-back to the owner | `done` on a Verify step (or `done --changes` in status mode) |
 | `Decided by <name>: <answer>`: a decision's answer, on the closing transition | `decide` |
 | The closing note, on the closing transition | `done --note` |
-| `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker |
+| `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker (in scope only; for an outside issue the text is printed instead) |
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
 | `📎 Attached <file>: <summary>` | `attach` |
@@ -491,7 +563,7 @@ such as `1.2.0-rc1`, is a config error. `--dry-run` still prints the writes.
 | 0 | done, or nothing to do (`done` on a closed issue, a re-run that finds everything in place) |
 | 1 | an error: a usage error (a missing argument or flag), a bad config, a Jira or code-host failure, a command that stopped partway (it prints `written:` and `to finish:` lines), `doctor` with a `fail` line, `sync-reviews --apply` that could not move an item |
 | 2 | an unknown or removed command (a removed one prints what replaced it); nothing else |
-| 3 | refused by a rule (`refused: …`): a jac older than `tool.minVersion` (override `--allow-stale`), `init` over an existing config (no override), open steps on `done` (override `--force`), `block`/`unblock` on an Epic (override `--allow-top-level`) |
+| 3 | refused by a rule (`refused: …`): a jac older than `tool.minVersion` (override `--allow-stale`), `init` over an existing config (no override), open steps on `done` (override `--force`), `block`/`unblock` on an Epic (override `--allow-top-level`), an issue outside this board's scope (override `--allow-outside`) |
 
 ## Not yet verified against a live site
 
@@ -644,9 +716,12 @@ takes outside pull requests:
   token can be presented to that host. This matters when you clone a
   repository from a host you do not otherwise use as a GitHub or GitLab server.
 
-There is no guard on rewriting other people's items: jac's only ownership
-rule is the top-level one (it does not edit an Epic's fields without
-`--allow-top-level`).
+Writes to other teams' items are guarded only by scope: jac refuses an issue
+outside the configured Epics (and `scope.label`) without `--allow-outside`. It
+does not know who owns an item inside your scope, so it will still edit a
+teammate's item there, and `scope.label` is no security boundary (anyone who
+can edit an issue can add the label). The other ownership rule is the
+top-level one: jac does not edit an Epic's fields without `--allow-top-level`.
 
 ## Development
 
