@@ -420,7 +420,8 @@ Each takes `--allow-outside` except `note` (its focus comes from the board).
   `Updates (<Name>)` comment on the Epic, edited in place (Jira lets only the
   author edit a comment, so each person has one). Earlier bullets are sent back
   as stored. Without "Edit own comments" Jira answers 400; `note` then posts a
-  new comment and warns.
+  new comment and warns. Given an item or step key, `note` fails with a hint
+  naming the `jac comment <key> --text "…"` command to run instead.
 
 ### release
 `jac release <name> <key...> [--allow-outside]` adds the existing version

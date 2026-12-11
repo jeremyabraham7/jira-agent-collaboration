@@ -335,3 +335,14 @@ test('simple.js reads the board only', () => {
   }
   assert.match(src, /findBoardIssue/);
 });
+
+test('note on an item or step says note is for a focus and gives the comment command', async () => {
+  const env = epicEnv();
+  for (const key of ['TEAM-10', 'TEAM-19']) {
+    const r = await env.jac(['note', key, '--text', "it's wired"]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, new RegExp(`^error: ${key} is .*, not a focus$`, 'm'));
+    assert.match(r.stderr, new RegExp(`^hint: note is for a focus \\(an Epic\\); to comment on an item or step use jac comment ${key} --text 'it'\\\\''s wired'$`, 'm'));
+  }
+  assert.deepEqual(writes(env), []);
+});
