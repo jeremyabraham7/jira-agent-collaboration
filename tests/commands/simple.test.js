@@ -168,7 +168,7 @@ test('attach under --dry-run prints the writes and sends none', async () => {
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/attachments/);
   assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/comment/);
-  assert.match(r.stdout, /attached a\.md to TEAM-13\n$/);
+  assert.match(r.stdout, /attached a\.md to TEAM-13\ndry run: nothing was written\n$/);
   assert.deepEqual(writes(env), []);
   assert.equal(env.state.issueByKey('TEAM-13').attachments.length, 0);
 });

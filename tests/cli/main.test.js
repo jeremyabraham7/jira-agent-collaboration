@@ -67,7 +67,9 @@ test('dispatch calls a registered handler with parsed args and deps', async () =
   assert.equal(code, 0);
   assert.deepEqual(seen.args.positionals, ['X']);
   assert.equal(seen.args.flags.json, true);
-  assert.equal(seen.deps, d);
+  // The handler gets the caller's deps plus the dispatcher's dry-run counter.
+  for (const k of Object.keys(d)) assert.equal(seen.deps[k], d[k], k);
+  assert.deepEqual(seen.deps.dryRunWrites, { count: 0 });
 });
 
 test('a handler returning nothing exits 0', async () => {

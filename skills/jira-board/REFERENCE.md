@@ -8,10 +8,12 @@ not yet checked on a live site are in the `README.md`.
 
 - **Global flags:** `--json` (reads), `--fresh` (skip the board cache),
   `--dry-run` (writes: print each request's method, path and body and send
-  nothing; reads still run), `--allow-stale` (write with a jac older than
+  nothing; reads still run; the command's own summary still prints in the
+  past tense, so a dry run that held back a write ends with the line
+  `dry run: nothing was written`, on stderr under `--json`), `--allow-stale` (write with a jac older than
   `tool.minVersion`), `--allow-outside` (write to an issue outside this
   board's scope, below). Any real write clears the board cache.
-- **Scope:** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
+- **Scope:** `start`, `assign`, `comment`, `attach`, `release`, `done`, `decide`,
   `block`, `unblock` and `link` write only to an issue in scope: a configured
   Epic, an item under one or a sub-task of such an item; an issue of
   `project.key` carrying `scope.label` (when set); or a sub-task whose parent is

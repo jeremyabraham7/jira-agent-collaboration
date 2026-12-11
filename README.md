@@ -220,6 +220,11 @@ first:
 jac add TEAM-12 need "Review the checkout copy" --assignee sam --notes "Two lines on what you need." --dry-run
 ```
 
+A dry run prints each request it would send (`DRY RUN POST …`) and the
+command's usual summary, then ends with `dry run: nothing was written` (on
+stderr under `--json`, so stdout stays one JSON document). A read command
+sends no writes and prints no such line.
+
 The reference for every command, every config key, the hooks and
 troubleshooting is [`skills/jira-board/REFERENCE.md`](skills/jira-board/REFERENCE.md).
 The short rules agents follow are in

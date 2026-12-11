@@ -24,8 +24,38 @@ for (const entry of ENTRIES) {
     }
     assert.match(stdout, /DRY RUN (POST|PUT|DELETE)/);
     for (const pattern of entry.expect || []) assert.match(stdout, pattern);
+    // One closing line, printed once by the dispatcher, last.
+    assert.equal((stdout.match(/^dry run: nothing was written$/mg) || []).length, 1, stdout);
+    assert.match(stdout, /\ndry run: nothing was written\n$/);
+  });
+
+  test(`no dry-run closing line without --dry-run: ${argv.filter((a) => !a.startsWith('--')).slice(0, 3).join(' ')}`, async () => {
+    const env = epicEnv({ mutate: entry.mutate, codeHost: entry.codeHost });
+    if (entry.before) await entry.before(env);
+    const { code, stdout, stderr } = await env.jac(argv);
+    assert.equal(code, 0, stderr);
+    assert.doesNotMatch(`${stdout}${stderr}`, /dry run: nothing was written|DRY RUN/);
   });
 }
+
+test('a read command under --dry-run prints no closing line', async () => {
+  for (const argv of [['next'], ['focus', 'TEAM-1'], ['drift']]) {
+    const env = epicEnv();
+    const { code, stdout, stderr } = await env.jac([...argv, '--dry-run']);
+    assert.equal(code, 0, stderr);
+    assert.doesNotMatch(`${stdout}${stderr}`, /dry run: nothing was written/);
+  }
+});
+
+test('under --json the dry run goes to stderr and stdout stays one JSON document', async () => {
+  const entry = ENTRIES.find(({ argv }) => argv[0] === 'drift');
+  const env = epicEnv({ mutate: entry.mutate, codeHost: entry.codeHost });
+  const { code, stdout, stderr } = await env.jac([...entry.argv, '--json', '--dry-run']);
+  assert.equal(code, 0, stderr);
+  assert.doesNotThrow(() => JSON.parse(stdout), stdout);
+  assert.match(stderr, /DRY RUN DELETE/);
+  assert.match(stderr, /^dry run: nothing was written$/m);
+});
 
 test('the table covers every writing command and link form', () => {
   const REQUIRED = [
