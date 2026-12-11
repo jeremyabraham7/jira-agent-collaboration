@@ -8,10 +8,12 @@ not yet checked on a live site are in the `README.md`.
 
 - **Global flags:** `--json` (reads), `--fresh` (skip the board cache),
   `--dry-run` (writes: print each request's method, path and body and send
-  nothing; reads still run), `--allow-stale` (write with a jac older than
+  nothing; reads still run; the command's own summary still prints in the
+  past tense, so a dry run that held back a write ends with the line
+  `dry run: nothing was written`, on stderr under `--json`), `--allow-stale` (write with a jac older than
   `tool.minVersion`), `--allow-outside` (write to an issue outside this
   board's scope, below). Any real write clears the board cache.
-- **Scope:** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
+- **Scope:** `start`, `assign`, `comment`, `attach`, `release`, `done`, `decide`,
   `block`, `unblock` and `link` write only to an issue in scope: a configured
   Epic, an item under one or a sub-task of such an item; an issue of
   `project.key` carrying `scope.label` (when set); or a sub-task whose parent is
@@ -166,6 +168,8 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   it was seen only from elsewhere; `warn … could not verify (no issue in
   <stages> to sample)` when no open issue sits in a starting stage. Required: `work.submit-review`, `work.request-changes`,
   `work.close`, `step.close`, plus `work.submit-verify` in status mode.
+  `work.start` and `step.start` are optional: only `jac start` uses them, and
+  an unset one is `ok … not set (only jac start uses it; start fails until it is set)`.
 - **Resolutions:** both ids exist. Every distinct transition seen into the close
   status is checked: when its screen asks for a resolution, it must offer
   `resolutions.done` and, for work items, `resolutions.wontDo` (each a `fail`
@@ -205,6 +209,15 @@ read-only), the
 remote-link upsert (not relied on), and `tool.minVersion` against this jac (a
 `fail` when this jac is older).
 
+### agents-snippet
+`jac agents-snippet` prints a short Markdown block to paste into a
+repository's `AGENTS.md` or `CLAUDE.md`: the repository coordinates work on a
+Jira board with jac, run `jac next` at the start of a session, this skill is
+the command reference (do not copy it), put the item key in pull/merge request
+titles, and a place-holder line for the team's own rules. It is static text:
+it reads no config, sends no request and writes no file. `init` names it in its
+next steps and never writes agent instructions itself.
+
 ## Read commands
 
 ### next
@@ -227,8 +240,9 @@ out, each issue listed once in this order of precedence:
   requested reviewers of its pull/merge requests; reviewers whose state was not
   read are never named (the line says `review state unknown: <logins>`).
   Waiting is never late.
-- **Ready to pick up:** unassigned backlog work, not `later`, in an active
-  sprint (sprint mode) or under an Epic that has started (dates mode).
+- **Ready to pick up (unassigned):** unassigned backlog work, not `later`, in an active
+  sprint (sprint mode) or under an Epic that has started (dates mode). It is
+  the same list whoever `--for` names.
 - **Their open pull/merge requests**, one hint each (draft, conflict, failing
   checks, approved).
 
@@ -355,6 +369,25 @@ chose and why.
   requires a field with no value and no default (`reporter` excepted). Create
   metadata is cached per type for 24 hours.
 
+### start
+`jac start <key> [--allow-outside]` begins work on an item (`actions.work.start`)
+or a step (`actions.step.start`): run it when you begin working on one that
+is yours or unassigned. Ask before starting an item assigned to someone else.
+
+- An issue in the backlog stage, or in another developing status (a parked
+  one, say), moves to the start status. One already in the start status, or
+  past it (in review, verifying), is left alone: it prints `already started`
+  or `already past start` and exits 0 with nothing written.
+- A closed issue is refused, and so is an Epic (jac never moves one) and a
+  step whose item is closed (reopen the item first). When the workflow has no
+  transition from the current status to the start status, the error says so
+  and names `actions.<level>.start` to check.
+- An unassigned issue is also assigned to you (after the move); one assigned
+  to someone else keeps its assignee and the output says who has it. When the
+  assign fails after the move, `written:` and a `to finish:` line say what is left.
+- With the action unset it fails and points at `jac workflow discover --write`.
+- Prints comments by others since your last read first, like `done`.
+
 ### done
 `jac done <key> [--note "…"] [--changes "<what>"] [--force] [--allow-outside]` closes a work item,
 need, step or other issue in one transition carrying the resolution (when the
@@ -392,16 +425,21 @@ rule.
 Each takes `--allow-outside` except `note` (its focus comes from the board).
 
 - `jac assign <key> --to <person|me|none>`.
-- `jac comment <key> --text "…"` posts your text (markdown; `@alias` mentions
-  the person).
+- `jac comment <key> ("…" | --text "…")` posts your text (markdown; `@alias`
+  mentions the person). The text is the second argument or `--text`; both at
+  once, or an unquoted text split over several arguments, is an error.
 - `jac attach <key> <file> --summary "…"` uploads the file, then comments
   `📎 Attached <file>: <summary>`. It warns when the file is inside the git
   repository (commit it instead) or is not markdown.
-- `jac note <focus> --text "…" [--initiative <name>]` appends `- <date>: <text>` to your own
+- `jac note <focus> ("…" | --text "…") [--initiative <name>]` (the text as
+  for `comment`; with `--text`, extra arguments are an unquoted focus name and
+  are refused with a hint to quote it) appends `- <date>: <text>` to your own
   `Updates (<Name>)` comment on the Epic, edited in place (Jira lets only the
   author edit a comment, so each person has one). Earlier bullets are sent back
   as stored. Without "Edit own comments" Jira answers 400; `note` then posts a
-  new comment and warns.
+  new comment and warns. Given an item or step key, `note` fails with a hint
+  naming the `jac comment <key> --text "…"` command to run instead (the text
+  cut to its first 60 characters).
 
 ### release
 `jac release <name> <key...> [--allow-outside]` adds the existing version
@@ -563,13 +601,15 @@ date); on track.
 
 ## Nudges
 
-One stderr line, never a refusal: a comment over `nudges.commentChars` or a
-description over `nudges.descriptionChars`; the same text posted on another
-issue within `nudges.duplicateMinutes` (at least `duplicateMinChars` long); a
-need that reads like a handover (Deliver, Implement, Build, Own, Finish,
-Ship); a decision without `--with`; a need or decision that reads like a small
-call (a question or an "or"); a `--due` more than `nudges.farOutWorkingDays`
-out on an Epic in progress.
+One stderr line starting `advice:`, never a refusal: the command has already
+done its work. A comment over `nudges.commentChars` or a description over
+`nudges.descriptionChars`; the same text posted on another issue within
+`nudges.duplicateMinutes` (at least `duplicateMinChars` long); a need that
+reads like a handover (Deliver, Implement, Build, Own, Finish, Ship); a
+decision without `--with`; a need that reads like a small call (a question or
+an "or"; not checked on decisions, and off with `nudges.smallCall: false`); a
+`--due` more than `nudges.farOutWorkingDays` out on an Epic in progress. The
+README's Nudges section lists the defaults.
 
 ## Configuration (`.jira-agent.json`)
 
@@ -588,7 +628,7 @@ ids; names are for display only.
 | `types.step` | the sub-task type, for Verify steps |
 | `statuses` | `"<status id>": { name, category, stage }`; stage is `backlog`, `developing`, `in-review`, `verifying` or `done`. An unmapped status takes its category's stage. |
 | `initiatives` | `"<name>": { epics: ["TEAM-12"], branches: ["feat/checkout*"] }`; jac reads only these Epics. `*` in a branch glob matches any run of characters. |
-| `actions.work`, `actions.step` | target status ids for `start`, `submit-review`, `submit-verify` (work), `request-changes` (work), `close` |
+| `actions.work`, `actions.step` | target status ids for `start`, `submit-review`, `submit-verify` (work), `request-changes` (work), `close`. `start` is used only by `jac start` (optional; `start` fails with a hint while it is unset); `submit-review` by `link --hand-to` and `sync-reviews --apply`; `submit-verify` by `link --for verify` in status mode; `request-changes` by `done --changes`; `close` by `done` and `decide` |
 | `resolutions.done`, `resolutions.wontDo` | resolution ids sent when a close screen has the field |
 | `people` | `"<alias>": { accountId, name, login }`; `login` is the code-host login: letters, digits, `_`, `.` and `-`, not starting with `-` or `.` (anything else is a config error) |
 | `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`); rename them to a team prefix (`team-a-need`) in a shared project |
@@ -607,7 +647,7 @@ ids; names are for display only.
 | `tool.minVersion` | the oldest jac allowed to write here (dotted numbers), or `null` |
 | `holidays` | `YYYY-MM-DD` dates skipped as working days |
 | `decideByWeekdays` | weekdays for decision due dates, 0 = Sunday (`[2, 4]`) |
-| `nudges` | `commentChars` 700, `descriptionChars` 1500, `duplicateMinutes` 30, `duplicateMinChars` 80, `farOutWorkingDays` 5 |
+| `nudges` | `commentChars` 700, `descriptionChars` 1500, `duplicateMinutes` 30, `duplicateMinChars` 80, `farOutWorkingDays` 5, `smallCall` true (a boolean; false turns the small-call nudge off). Other keys are not validated: an unknown one is ignored |
 | `cacheMinutes` | board cache lifetime (5); any config edit also invalidates it |
 
 **`codeHost.host` needs your allowance.** It decides where `gh`/`glab`
@@ -652,12 +692,22 @@ detect pull/merge requests by key, never by text.
   computed like `jac next` without its detail reads:
   `jac: 1 late, 2 waiting on you, 3 yours — jac next` and, when you have open
   pull/merge requests, `open pull requests: PR #41 — re-read the task before
-  you open, mark ready or merge (jac open-loops)`. Nothing when everything is
-  zero. On GitLab the "waiting on you" count leaves out merge requests that
+  you open, mark ready or merge (jac open-loops)`. When any of those names no
+  item on the board (the Stop hook's rule: no key of an item, open or closed),
+  one more line: `not on the board: PR #41 — put <KEY> in each title, then:
+  jac link <KEY> example/app#41`, decided from the list already read (no extra
+  request). Nothing when everything is zero. On GitLab the "waiting on you" count leaves out merge requests that
   ask for your review: their reviewer states need a detail read, and a request
   whose state was not read never counts.
 - **Stop** runs after every turn, for a branch that matches an initiative's
-  `branches`. For the branch's open pull/merge requests in the current
+  `branches`. When no initiative has a branch pattern, it covers every branch
+  except the repository's default one, read locally: the branch `origin/HEAD`
+  points at; else, with exactly one remote, that remote's HEAD; else `git
+  config init.defaultBranch`; else `main` and `master`. When none of those
+  finds the real default branch, the reminder fires there too: run `git
+  remote set-head origin -a` once, or set branch patterns. A detached HEAD is
+  never covered. `doctor` prints which mode is in effect.
+  `add` and `focus` still pick an initiative by pattern only. For the branch's open pull/merge requests in the current
   repository's project, it reminds:
   1. one that names no item on the board: `jac: PR #41 isn't on the board —
      put <KEY> in its title, then: jac link <KEY> example/app#41`;
@@ -667,7 +717,7 @@ detect pull/merge requests by key, never by text.
   3. your open Verify step whose item's pull/merge request merged in the last
      14 days: `jac: TEAM-31 looks finished — jac done TEAM-31`.
 
-  A branch that matches no initiative costs no request. Each check first writes
+  A branch it does not cover costs no request. Each check first writes
   a 30-minute "checked" marker, so a hanging or failing code host costs one
   bounded attempt per 30 minutes; after a reminder, a per-day marker keeps the
   branch quiet until the next day (when that marker cannot be written, the

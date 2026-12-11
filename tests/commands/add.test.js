@@ -111,10 +111,22 @@ test('a decision without --with is nudged, and a question-shaped need is nudged 
   const env = epicEnv();
   const d = await env.jac(['add', 'TEAM-1', 'decision', 'Pick a font']);
   assert.equal(d.code, 0, d.stderr);
-  assert.match(d.stderr, /decision without --with — who is it to be decided with\?/);
+  assert.match(d.stderr, /^advice: decision without --with — who is it to be decided with\?$/m);
   const n = await env.jac(['add', 'TEAM-1', 'need', 'Red or blue?', '--assignee', 'sam']);
   assert.equal(n.code, 0, n.stderr);
-  assert.match(n.stderr, /small call/);
+  assert.match(n.stderr, /^advice: this need reads like a small call/m);
+  // A decision is a question by nature: no small-call nudge, and no nudge is a warning.
+  const q = await env.jac(['add', 'TEAM-1', 'decision', 'Red or blue?', '--with', 'sam']);
+  assert.equal(q.code, 0, q.stderr);
+  assert.doesNotMatch(q.stderr, /small call/);
+  assert.doesNotMatch(`${d.stderr}${n.stderr}`, /^warning:/m);
+});
+
+test('nudges.smallCall false silences the small-call nudge on add', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.nudges = { smallCall: false }; } });
+  const n = await env.jac(['add', 'TEAM-1', 'need', 'Red or blue?', '--assignee', 'sam']);
+  assert.equal(n.code, 0, n.stderr);
+  assert.doesNotMatch(n.stderr, /small call/);
 });
 
 test('--asked-by sets the reporter; without Modify Reporter it refuses and creates nothing', async () => {

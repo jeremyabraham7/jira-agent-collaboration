@@ -1,6 +1,6 @@
 {
   "name": "jira-agent-collaboration",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "jac: coordinate work in Jira Cloud from the command line, with a session digest and a pull/merge request reminder",
   "author": { "name": "jeremyabraham7" },
   "homepage": "https://github.com/jeremyabraham7/jira-agent-collaboration",

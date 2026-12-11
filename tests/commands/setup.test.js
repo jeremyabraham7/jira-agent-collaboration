@@ -779,3 +779,42 @@ test('doctor reads the link direction by the outward description', async () => {
   const r = await doctor(env);
   assert.ok(lineFor(r.lines, /^ok {3}Blocks link direction: TEAM-\d+ blocks TEAM-\d+ \(outward side = blocker\)/), r.stdout);
 });
+
+test('doctor says an unset start action only matters to jac start', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.actions.work.start = null; config.actions.step.start = null; } });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}action step\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
+});
+
+test('doctor says which branches the Stop reminder covers, from git alone', async () => {
+  const matching = epicEnv({ branch: 'feat/launch-form' });
+  devPanelHits(matching);
+  let r = await doctor(matching);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: feat\/launch-form matches a pattern of Launch; the Stop reminder covers only branches that match a pattern$/), r.stdout);
+  const other = epicEnv({ branch: 'feat/other' });
+  devPanelHits(other);
+  r = await doctor(other);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: feat\/other matches no pattern, so the Stop reminder is silent on it \(it covers only branches that match a pattern\)$/), r.stdout);
+  const none = epicEnv({ branch: 'feat/other', mutate: (seed, config) => { for (const i of Object.values(config.initiatives)) i.branches = []; } });
+  devPanelHits(none);
+  r = await doctor(none);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: no branch patterns configured; the Stop reminder covers every branch except the default \(main, master\)$/), r.stdout);
+  const detached = epicEnv({ branch: null });
+  devPanelHits(detached);
+  r = await doctor(detached);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: no current branch \(detached HEAD or not a git repository\); the Stop reminder covers only branches that match a pattern$/), r.stdout);
+});
+
+test('init prints a branch pattern example and the agents-snippet pointer, and writes only .jira-agent.json', async () => {
+  const env = initEnv();
+  const before = fs.readdirSync(env.cwd);
+  const r = await env.jac(['init', '--project', 'TEAM']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^ {2}2\. add initiatives to \.jira-agent\.json: \{ "<name>": \{ "epics": \["TEAM-1"\], "branches": \["feat\/launch-\*"\] \} \}$/m);
+  assert.match(r.stdout, /^ {5}branches: the git branches that work on those Epics; they pick the initiative and limit the end-of-session reminder \(none: every branch but the default\)$/m);
+  assert.match(r.stdout, /^ {2}5\. jac agents-snippet {14}a short block to paste into your AGENTS\.md or CLAUDE\.md \(init never writes it\)$/m);
+  assert.deepEqual(fs.readdirSync(env.cwd).sort(), [...before, '.jira-agent.json'].sort());
+});

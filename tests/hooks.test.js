@@ -360,3 +360,99 @@ test('when the reminded marker cannot be written, the checked marker stays, so t
     fs.writeFileSync = realWrite;
   }
 });
+
+// With no branch pattern in any initiative, the Stop hook covers every branch
+// but the repository's default one (origin/HEAD, else main and master). `git`
+// answers rev-parse with `branch` (null: fails, 'HEAD': detached), symbolic-ref
+// with `originHead` (null: fails), and the remote as epicEnv does.
+function gitExec({ branch, originHead = null, fail = false }) {
+  return (cmd, args, opts, cb) => {
+    if (fail) return cb(new Error('git: not found'));
+    if (args[0] === 'remote') return cb(null, args.length === 1 ? 'origin\n' : 'git@github.com:example/app.git\n', '');
+    if (args[0] === 'config') return cb(new Error('no init.defaultBranch'));
+    if (args[0] === 'symbolic-ref') return originHead ? cb(null, `${originHead}\n`, '') : cb(new Error('no origin/HEAD'));
+    return branch ? cb(null, `${branch}\n`, '') : cb(new Error('not a git repository'));
+  };
+}
+const noPatterns = (seed, config) => { for (const i of Object.values(config.initiatives)) i.branches = []; };
+function patternlessEnv({ branch, originHead, fail, patterns = false }) {
+  const e = hookEnv({ branch, crs: [cr({ id: 57, title: 'Checkout form', sourceBranch: branch || 'x' })], mutate: patterns ? undefined : noPatterns });
+  e.deps.exec = gitExec({ branch, originHead, fail });
+  return e;
+}
+const NOT_ON_BOARD = /^jac: PR #57 isn't on the board/;
+
+test('stop with no branch patterns covers every branch except the default one', async () => {
+  assert.match(await stop(patternlessEnv({ branch: 'feat/form', originHead: 'origin/main' }).deps), NOT_ON_BOARD);
+  assert.match(await stop(patternlessEnv({ branch: 'fix/typo' }).deps), NOT_ON_BOARD, 'no origin/HEAD: still fires off main/master');
+  const onDefault = patternlessEnv({ branch: 'main', originHead: 'origin/main' });
+  assert.equal(await stop(onDefault.deps), null);
+  assert.deepEqual(onDefault.calls, [], 'the default branch is settled locally');
+  assert.deepEqual(onDefault.hostCalls, []);
+  assert.equal(await stop(patternlessEnv({ branch: 'develop', originHead: 'origin/develop' }).deps), null);
+  for (const branch of ['main', 'master']) assert.equal(await stop(patternlessEnv({ branch }).deps), null, `${branch} without origin/HEAD`);
+  // With origin/HEAD naming develop, main is an ordinary branch.
+  assert.match(await stop(patternlessEnv({ branch: 'main', originHead: 'origin/develop' }).deps), NOT_ON_BOARD);
+});
+
+test('stop with branch patterns covers only matching branches, as before', async () => {
+  const other = patternlessEnv({ branch: 'feat/other', originHead: 'origin/main', patterns: true });
+  assert.equal(await stop(other.deps), null);
+  assert.deepEqual(other.hostCalls, []);
+  assert.match(await stop(patternlessEnv({ branch: 'feat/launch-form', originHead: 'origin/main', patterns: true }).deps), NOT_ON_BOARD);
+});
+
+test('stop with no branch patterns stays silent on a detached HEAD and when git fails', async () => {
+  for (const opts of [{ branch: 'HEAD' }, { branch: null }, { branch: 'feat/form', fail: true }]) {
+    const e = patternlessEnv(opts);
+    assert.equal(await stop(e.deps), null, JSON.stringify(opts));
+    assert.deepEqual(e.calls, []);
+  }
+});
+
+// The digest names the caller's own open pull/merge requests that name no
+// board item, from data it already has (no extra request).
+function digestEnv(titles) {
+  const { codeHost, calls } = counted(fakeHost(titles.map((title, i) => cr({ id: 60 + i, title, author: { login: 'alex-r' } }))));
+  const e = epicEnv({ codeHost });
+  return { ...e, hostCalls: calls };
+}
+
+test('session-start says when your open pull requests name no board item, with no extra request', async () => {
+  const keyed = digestEnv(['TEAM-14 Provider notes', 'TEAM-20 Vendor']);
+  assert.equal(await sessionStart(keyed.deps), [
+    'jac: 0 late, 2 waiting on you, 0 yours — jac next',
+    'open pull requests: PR #60, PR #61 — re-read the task before you open, mark ready or merge (jac open-loops)',
+  ].join('\n'));
+
+  const loose = digestEnv(['TEAM-14 Provider notes', 'Tidy the README', 'Bump deps; rm -rf $(x)']);
+  const out = await sessionStart(loose.deps);
+  assert.equal(out, [
+    'jac: 0 late, 2 waiting on you, 0 yours — jac next',
+    'open pull requests: PR #60, PR #61, PR #62 — re-read the task before you open, mark ready or merge (jac open-loops)',
+    "not on the board: PR #61, PR #62 — put <KEY> in each title, then: jac link <KEY> 'example/app#61'; jac link <KEY> 'example/app#62'",
+  ].join('\n'));
+  assert.ok(out.split('\n').length <= 3);
+  // The same requests as the digest without the line.
+  assert.equal(loose.calls.length, keyed.calls.length);
+  assert.deepEqual(loose.hostCalls.map((c) => c[0]), keyed.hostCalls.map((c) => c[0]));
+});
+
+test('stop with no branch patterns finds the default branch of a single non-origin remote, or init.defaultBranch', async () => {
+  const withGit = (branch, answers) => {
+    const e = patternlessEnv({ branch });
+    e.deps.exec = (cmd, args, opts, cb) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse --abbrev-ref HEAD') return cb(null, `${branch}\n`, '');
+      if (key === 'remote get-url origin') return cb(null, 'git@github.com:example/app.git\n', '');
+      return Object.hasOwn(answers, key) ? cb(null, `${answers[key]}\n`, '') : cb(new Error(`fatal: ${key}`));
+    };
+    return e;
+  };
+  const upstream = { remote: 'upstream', 'symbolic-ref --short refs/remotes/upstream/HEAD': 'upstream/trunk' };
+  assert.equal(await stop(withGit('trunk', upstream).deps), null);
+  assert.match(await stop(withGit('main', upstream).deps), NOT_ON_BOARD);
+  const configured = { 'config --get init.defaultBranch': 'stable' };
+  assert.equal(await stop(withGit('stable', configured).deps), null);
+  assert.match(await stop(withGit('main', configured).deps), NOT_ON_BOARD);
+});

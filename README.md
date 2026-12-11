@@ -220,10 +220,29 @@ first:
 jac add TEAM-12 need "Review the checkout copy" --assignee sam --notes "Two lines on what you need." --dry-run
 ```
 
+A dry run prints each request it would send (`DRY RUN POST …`) and the
+command's usual summary, then ends with `dry run: nothing was written` (on
+stderr under `--json`, so stdout stays one JSON document). The line also
+follows a dry run that fails after holding back a write. A read command, or a
+refusal before any write, prints no such line.
+
 The reference for every command, every config key, the hooks and
 troubleshooting is [`skills/jira-board/REFERENCE.md`](skills/jira-board/REFERENCE.md).
 The short rules agents follow are in
 [`skills/jira-board/SKILL.md`](skills/jira-board/SKILL.md).
+
+## In your repository's agent instructions
+
+`init` writes only `.jira-agent.json`; it never touches `AGENTS.md`,
+`CLAUDE.md` or `.claude/`. `jac agents-snippet` prints a short block you can
+paste into your repository's agent instructions yourself.
+
+Keep that block short. How to run each command lives in the `jira-board`
+skill, which updates with the plugin; a copy of it in a repository goes stale
+as soon as jac changes. A repository should carry only the few rules that must
+hold in every session (run `jac next` first, put the item key in pull/merge
+request titles, your team's hard rules) and a pointer to its own conventions
+document.
 
 ## What jac puts on a Jira board
 
@@ -286,7 +305,7 @@ Everything else is outside, including every issue of another Jira project,
 except an item parented under a configured Epic: that one is in scope even when
 its key is in another project, as it is on the board.
 
-**The guard.** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
+**The guard.** `start`, `assign`, `comment`, `attach`, `release`, `done`, `decide`,
 `block`, `unblock` and `link` refuse an issue outside scope before any write,
 and under `--dry-run` too: `refused: TEAM-30 is outside this board's scope: it
 is not under a configured Epic (override: --allow-outside)`, exit 3, with a
@@ -299,7 +318,7 @@ label. A sub-task whose parent jac cannot read is refused as outside. `add` and 
 from the board only, so they never reach outside. The top-level guard
 (`--allow-top-level`) is separate: one flag never passes the other.
 
-`done`, `decide`, `block`, `unblock` and `link` judge scope on a board read
+`start`, `done`, `decide`, `block`, `unblock` and `link` judge scope on a board read
 fresh. `assign`, `comment`, `attach` and `release` may use the board cache, up
 to `cacheMinutes` old (default 5), so an item moved under another team's Epic
 within that window is still treated as in scope; `--fresh` reads it anew.
@@ -529,6 +548,25 @@ stage (`backlog`, `developing`, `in-review`, `verifying`, `done`), and the
 target status id of each action (`actions.work.*`, `actions.step.*`). A status
 the config does not map takes the stage of its category.
 
+### Status moves jac makes
+
+Each action names a target status id; the command uses the transition that
+goes there. Only these commands move an issue, and never an Epic:
+
+| Action | Moves | Command |
+| --- | --- | --- |
+| `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you. Run it on your own or unassigned work; ask before starting someone else's | `start` |
+| `work.submit-review` | an item to review | `link --hand-to` (review), `sync-reviews --apply` |
+| `work.submit-verify` | an item to verifying (`verify.mode: "status"` only) | `link --for verify` |
+| `work.request-changes` | an item back to its owner | `done --changes` |
+| `work.close`, `step.close` | an item, need, step or decision to done | `done`, `decide` |
+
+`start` leaves an issue already in the start status, or past it (in review,
+verifying), alone and exits 0; it refuses a closed issue and a step whose
+item is closed. `start` is optional:
+with it unset, `jac start` fails and points at `jac workflow discover --write`,
+and `doctor` says only `jac start` uses it.
+
 ### Statuses jac maps, and unmapped ones
 
 `workflow discover --write` writes a `stage` only for:
@@ -628,7 +666,7 @@ comments only for these, and never to record a link:
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
 | `📎 Attached <file>: <summary>` | `attach` |
-| Your own text | `comment` |
+| Your own text | `comment` (`jac comment TEAM-10 "<text>"`, or `--text "<text>"`) |
 
 In every comment and description jac writes, a change-request reference in the
 host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`,
@@ -637,6 +675,53 @@ means an issue), and with no provider configured nothing links.
 
 A comment jac already posted on the item, word for word, is not posted again
 when `link` is re-run.
+
+## Nudges
+
+A nudge is one line of advice on stderr, starting `advice:`. None of them
+blocks anything: the command has already done its work and exits as it would
+without the nudge.
+
+| Nudge | When | Config (default) |
+| --- | --- | --- |
+| `long comment (<n> chars)` | `comment` or `note` text longer than the limit | `nudges.commentChars` (700) |
+| `long description (<n> chars)` | `add --notes` longer than the limit | `nudges.descriptionChars` (1500) |
+| `same text posted on <key> within the last <n> minutes` | `comment` with the same text you posted on another issue recently (a dry run does not count) | `nudges.duplicateMinutes` (30), `nudges.duplicateMinChars` (80: shorter text is not checked) |
+| `this need reads like a handover` | `add … need` whose summary starts with Deliver, Implement, Build, Own, Design and implement, Finish or Ship | none |
+| `decision without --with` | `add … decision` with nobody else in `--with` | none |
+| `this need reads like a small call` | `add … need` whose summary has a `?` or ` or ` (decisions are questions by nature and are not checked) | `nudges.smallCall` (true; false turns it off) |
+| `due <n> working days out on a focus in motion` | `add --due` further out than the limit under an Epic in progress | `nudges.farOutWorkingDays` (5) |
+
+`nudges.smallCall` must be `true` or `false`. The other `nudges` keys are
+numbers; an unknown key under `nudges` is kept and ignored.
+
+## Hooks
+
+The plugin's two hooks are bounded at 4 seconds, silent on any error, and
+print nothing with `JAC_QUIET` set. The full description is in
+[`REFERENCE.md`](skills/jira-board/REFERENCE.md#hooks-claude-code-plugin).
+
+- **SessionStart** prints a short digest: counts from `jac next`, your open
+  pull/merge requests with a pointer to re-read the task, and one line naming
+  any of them that names no board item, with the `jac link <KEY> <ref>`
+  command that fixes it (no extra request).
+- **Stop** reminds, at most once per branch per day, about the branch's open
+  pull/merge requests (one not on the board, one ready for a lane) and a
+  Verify step whose change merged. Which branches it covers:
+  - when at least one initiative lists `branches` patterns, only a branch that
+    matches one;
+  - when none does (a fresh `init` writes no patterns), every branch except the
+    repository's default one, read from git locally: the branch `origin/HEAD`
+    names; else, with exactly one remote, that remote's HEAD; else
+    `git config init.defaultBranch`; else `main` and `master`.
+
+  When none of those finds the real default branch (no remote HEAD recorded
+  and a default other than `main`/`master`), the reminder also fires there:
+  run `git remote set-head origin -a` once, or set branch patterns.
+
+  A detached HEAD is never covered. `jac doctor` prints which mode is in
+  effect. The fallback is for the Stop hook only: `add` and `focus` pick an
+  initiative from the branch by pattern alone.
 
 ## Keeping everyone's jac current: `tool.minVersion`
 

@@ -1,7 +1,7 @@
 'use strict';
 // Under --dry-run no write reaches the transport; reads (GET and the search
 // POSTs) still do. Every writing command has its entries in the table in
-// ./write-entries.js (add x3 kinds, done, decide, assign, comment, note,
+// ./write-entries.js (add x3 kinds, start, done, decide, assign, comment, note,
 // attach, release, link plain / --hand-to / --for verify / --notify / --hold,
 // block, unblock, drift --fix, sync-reviews --apply); a new writing command
 // adds its own there.
@@ -24,12 +24,42 @@ for (const entry of ENTRIES) {
     }
     assert.match(stdout, /DRY RUN (POST|PUT|DELETE)/);
     for (const pattern of entry.expect || []) assert.match(stdout, pattern);
+    // One closing line, printed once by the dispatcher, last.
+    assert.equal((stdout.match(/^dry run: nothing was written$/mg) || []).length, 1, stdout);
+    assert.match(stdout, /\ndry run: nothing was written\n$/);
+  });
+
+  test(`no dry-run closing line without --dry-run: ${argv.filter((a) => !a.startsWith('--')).slice(0, 3).join(' ')}`, async () => {
+    const env = epicEnv({ mutate: entry.mutate, codeHost: entry.codeHost });
+    if (entry.before) await entry.before(env);
+    const { code, stdout, stderr } = await env.jac(argv);
+    assert.equal(code, 0, stderr);
+    assert.doesNotMatch(`${stdout}${stderr}`, /dry run: nothing was written|DRY RUN/);
   });
 }
 
+test('a read command under --dry-run prints no closing line', async () => {
+  for (const argv of [['next'], ['focus', 'TEAM-1'], ['drift']]) {
+    const env = epicEnv();
+    const { code, stdout, stderr } = await env.jac([...argv, '--dry-run']);
+    assert.equal(code, 0, stderr);
+    assert.doesNotMatch(`${stdout}${stderr}`, /dry run: nothing was written/);
+  }
+});
+
+test('under --json the dry run goes to stderr and stdout stays one JSON document', async () => {
+  const entry = ENTRIES.find(({ argv }) => argv[0] === 'drift');
+  const env = epicEnv({ mutate: entry.mutate, codeHost: entry.codeHost });
+  const { code, stdout, stderr } = await env.jac([...entry.argv, '--json', '--dry-run']);
+  assert.equal(code, 0, stderr);
+  assert.doesNotThrow(() => JSON.parse(stdout), stdout);
+  assert.match(stderr, /DRY RUN DELETE/);
+  assert.match(stderr, /^dry run: nothing was written$/m);
+});
+
 test('the table covers every writing command and link form', () => {
   const REQUIRED = [
-    ['add', 'work'], ['add', 'need'], ['add', 'decision'], ['done'], ['decide'], ['assign'], ['comment'], ['note'],
+    ['add', 'work'], ['add', 'need'], ['add', 'decision'], ['start'], ['done'], ['decide'], ['assign'], ['comment'], ['note'],
     ['attach'], ['release'], ['link'], ['link', '--hand-to'], ['link', '--for verify'], ['link', '--notify'], ['link', '--hold'],
     ['block'], ['unblock'], ['drift', '--fix'], ['sync-reviews', '--apply'],
   ];

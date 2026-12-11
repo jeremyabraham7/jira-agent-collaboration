@@ -109,8 +109,13 @@ function epicEnv({ branch = null, remote = 'git@github.com:example/app.git', env
   const cacheDir = tmpDir('jac-cache-');
   fs.writeFileSync(path.join(cwd, '.jira-agent.json'), JSON.stringify(config));
   const io = capture();
+  // `git remote get-url origin` answers `remote`; a bare `git remote` lists
+  // origin when there is a remote; `git config` and `git symbolic-ref` (the
+  // default-branch lookups) fail; anything else answers `branch`.
   const exec = (cmd, args, opts, cb) => {
-    const answer = cmd === 'git' && args[0] === 'remote' ? remote : branch;
+    let answer = branch;
+    if (cmd === 'git' && args[0] === 'remote') answer = args.length === 1 ? (remote === null ? null : 'origin') : remote;
+    else if (cmd === 'git' && (args[0] === 'config' || args[0] === 'symbolic-ref')) answer = null;
     if (answer === null) cb(new Error('not a git repository'));
     else cb(null, `${answer}\n`, '');
   };

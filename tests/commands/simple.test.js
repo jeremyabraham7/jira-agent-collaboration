@@ -78,9 +78,9 @@ test('comment posts on an Epic or an item, and nudges long and duplicate text to
 
   const long = 'x'.repeat(750);
   const first = await env.jac(['comment', 'TEAM-10', '--text', long]);
-  assert.match(first.stderr, /long comment \(750 chars\)/);
+  assert.match(first.stderr, /^advice: long comment \(750 chars\)/m);
   const second = await env.jac(['comment', 'TEAM-11', '--text', long]);
-  assert.match(second.stderr, /same text posted on TEAM-10/);
+  assert.match(second.stderr, /^advice: same text posted on TEAM-10/m);
   assert.equal(second.stdout, 'commented TEAM-11\n');
   assert.deepEqual(writeLines(env), [
     'POST /rest/api/3/issue/TEAM-1/comment', 'POST /rest/api/3/issue/TEAM-10/comment', 'POST /rest/api/3/issue/TEAM-11/comment',
@@ -168,7 +168,7 @@ test('attach under --dry-run prints the writes and sends none', async () => {
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/attachments/);
   assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/comment/);
-  assert.match(r.stdout, /attached a\.md to TEAM-13\n$/);
+  assert.match(r.stdout, /attached a\.md to TEAM-13\ndry run: nothing was written\n$/);
   assert.deepEqual(writes(env), []);
   assert.equal(env.state.issueByKey('TEAM-13').attachments.length, 0);
 });
@@ -334,4 +334,68 @@ test('simple.js reads the board only', () => {
     assert.doesNotMatch(src, banned);
   }
   assert.match(src, /findBoardIssue/);
+});
+
+test('note on an item or step says note is for a focus and gives the comment command', async () => {
+  const env = epicEnv();
+  for (const key of ['TEAM-10', 'TEAM-19']) {
+    const r = await env.jac(['note', key, '--text', "it's wired"]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, new RegExp(`^error: ${key} is .*, not a focus$`, 'm'));
+    assert.match(r.stderr, new RegExp(`^hint: note is for a focus \\(an Epic\\); to comment on an item or step use jac comment ${key} --text 'it'\\\\''s wired'$`, 'm'));
+  }
+  assert.deepEqual(writes(env), []);
+});
+
+test('comment and note take the text as a second argument', async () => {
+  const env = epicEnv();
+  const c = await env.jac(['comment', 'TEAM-10', 'looks good']);
+  assert.equal(c.code, 0, c.stderr);
+  assert.equal(c.stdout, 'commented TEAM-10\n');
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['looks good']);
+  const n = await env.jac(['note', 'TEAM-2', 'first update']);
+  assert.equal(n.code, 0, n.stderr);
+  assert.match(commentTexts(env, 'TEAM-2').join('\n'), /- 2026-11-23: first update/);
+});
+
+test('comment and note refuse the text given twice, or split over several arguments', async () => {
+  const env = epicEnv();
+  for (const command of ['comment', 'note']) {
+    const key = command === 'comment' ? 'TEAM-10' : 'TEAM-2';
+    const both = await env.jac([command, key, 'one', '--text', 'two']);
+    assert.equal(both.code, 1);
+    // note's first argument may be words: with --text, extra arguments are an unquoted focus name.
+    assert.match(both.stderr, command === 'comment'
+      ? /^error: give the text once: as the second argument or as --text, not both$/m
+      : /^error: the focus name is more than one argument$/m);
+    const split = await env.jac([command, key, 'looks', 'good']);
+    assert.equal(split.code, 1);
+    assert.match(split.stderr, /^error: the text is more than one argument$/m);
+    assert.match(split.stderr, /^hint: quote it: jac \w+ \S+ "…"$/m);
+    const none = await env.jac([command, key]);
+    assert.equal(none.code, 1);
+    assert.match(none.stderr, new RegExp(`usage: jac ${command} <\\w+> \\("…" \\| --text "…"\\)`));
+  }
+  assert.deepEqual(writes(env), []);
+});
+
+test('note with --text and an unquoted focus name says to quote the name', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['note', 'Checkout', 'redesign', '--text', 'x']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^error: the focus name is more than one argument$/m);
+  assert.match(r.stderr, /^hint: quote it: jac note 'Checkout redesign' --text "…"$/m);
+  assert.doesNotMatch(r.stderr, /give the text once/);
+  // comment keeps the twice-given message: its key is one word.
+  const c = await env.jac(['comment', 'TEAM-10', 'one', '--text', 'two']);
+  assert.match(c.stderr, /give the text once/);
+  assert.deepEqual(writes(env), []);
+});
+
+test('the note hint for an item caps the echoed text, still shell-quoted', async () => {
+  const env = epicEnv();
+  const long = `${'a'.repeat(70)} it's done`;
+  const r = await env.jac(['note', 'TEAM-10', long]);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, new RegExp(`^hint: .*jac comment TEAM-10 --text '${'a'.repeat(60)}…'$`, 'm'));
 });

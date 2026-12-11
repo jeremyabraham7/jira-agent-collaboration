@@ -14,6 +14,9 @@ credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
 
 - Start of a session or a check-in: `jac next` first. It lists what is late,
   what waits on you, yours, what you wait on, and what is ready to pick up.
+- You begin work on your own or unassigned item or step: `jac start <key>`
+  (moves it to its start status; takes it when unassigned). Ask before
+  starting an item assigned to someone else. Already started: writes nothing.
 - You open a pull/merge request, finish a review or verification, need an
   answer, record a decision, or depend on someone: record it with the commands
   below.
@@ -149,14 +152,16 @@ command) reports open pull/merge requests against the board.
   jira-agent-collaboration@jira-agent-collaboration` in a shell (or `/plugin`
   -> Installed -> the plugin -> "Update now"), then `/reload-plugins`. Do not
   use `--allow-stale` unless they say the write is safe.
-- Nudges (one stderr line) are advice: long text, a repeated comment, a
-  decision with no `--with`, a need that reads like a handover. Heed them.
+- Nudges (one stderr line starting `advice:`) never block: long text, a
+  repeated comment, a decision with no `--with`, a need that reads like a
+  handover or a small call. Heed them.
 
 ## Daily commands
 
 | Do | Command |
 | --- | --- |
 | What next | `jac next` |
+| Begin work on an item | `jac start TEAM-14` |
 | Who answered me | `jac open-loops` |
 | One focus / all | `jac focus TEAM-12` / `jac focuses` |
 | Ask someone | `jac add TEAM-12 need "<summary>" --assignee sam --notes "..."` |

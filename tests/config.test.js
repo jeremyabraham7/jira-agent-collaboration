@@ -240,3 +240,9 @@ test('unknown keys inside scope and drift are a ConfigError naming the key and t
   assert.throws(() => normalizeConfig({ ...RAW, drift: { unlistedEpic: true } }),
     (e) => e instanceof ConfigError && /drift\.unlistedEpic\b/.test(e.message) && /unlistedEpics/.test(e.message));
 });
+
+test('nudges.smallCall defaults to true and must be a boolean', () => {
+  assert.equal(normalizeConfig(RAW).nudges.smallCall, true);
+  assert.equal(normalizeConfig({ ...RAW, nudges: { smallCall: false } }).nudges.smallCall, false);
+  assert.throws(() => normalizeConfig({ ...RAW, nudges: { smallCall: 'no' } }), /nudges\.smallCall is "no"; expected true or false/);
+});

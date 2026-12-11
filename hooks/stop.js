@@ -1,6 +1,7 @@
 'use strict';
-// Stop hook: for a branch that belongs to an initiative, remind once per branch
-// per day about the branch's open change requests (`codeHost.forBranch` in the
+// Stop hook: for a branch that belongs to an initiative (one of its branch
+// patterns matches; with no pattern configured anywhere, any branch but the
+// repository's default one), remind once per branch per day about the branch's open change requests (`codeHost.forBranch` in the
 // current repository's project):
 //
 // - one that names no item on the board (by key, in its title or branch):
@@ -24,8 +25,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { findConfigPath, loadConfig } = require('../lib/config');
-const { createContext, currentBranch, localDate } = require('../lib/cli/context');
-const { initiativeForBranch } = require('../lib/model/find');
+const { createContext, currentBranch, defaultBranches, localDate } = require('../lib/cli/context');
+const { hasBranchPatterns, stopCoversBranch } = require('../lib/model/find');
 const { boardItemKeysOf, itemKeysOf } = require('../lib/commands/crs');
 const { shellQuote } = require('../lib/commands/show');
 const { TIMEOUT_MS, sink, boundedBy, runAsScript } = require('./common');
@@ -99,9 +100,12 @@ async function compute(deps) {
     try { fs.writeFileSync(checkedFile, today); } catch { /* costs only a repeat check */ }
   };
 
-  // The config is local: an unmapped branch costs no request.
+  // The config is local: an unmapped branch costs no request. With no branch
+  // pattern configured, every branch but the default one is covered (the
+  // default branch is read from git, locally).
   const { config } = loadConfig({ cwd: deps.cwd });
-  if (!initiativeForBranch(branch, config)) return null;
+  const defaults = hasBranchPatterns(config) ? [] : await defaultBranches(deps.exec, deps.cwd);
+  if (!stopCoversBranch(branch, config, defaults)) return null;
 
   // Marked checked before any network work: a code host or Jira that hangs,
   // times out or fails (the bound cuts it off and the process exits) then

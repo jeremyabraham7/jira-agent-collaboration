@@ -73,6 +73,9 @@ const ENTRIES = [
   { argv: ['note', 'TEAM-2', '--text', 'first update'] },
   { argv: ['attach', 'TEAM-10', file, '--summary', 'what I found'] },
   { argv: ['release', '1.5', 'TEAM-10', 'TEAM-13'] },
+  // start TEAM-15 moves it and takes it (unassigned); TEAM-19 is a step.
+  { argv: ['start', 'TEAM-15'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-15\/transitions/, /DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-15\/assignee/] },
+  { argv: ['start', 'TEAM-19'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-19\/transitions/] },
   { argv: ['done', 'TEAM-12', '--note', 'merged'] },
   { argv: ['done', 'TEAM-10', '--force'] },
   // done TEAM-13 unblocks TEAM-17 (jac's flag): the ping and the flag clear stay dry too.
