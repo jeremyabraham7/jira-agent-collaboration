@@ -3,6 +3,60 @@
 Newest first. Versions follow semver; before 1.0, a change to default behavior
 is a minor bump. See "Releasing" in the README.
 
+## 0.3.0 - 2026-12-11
+
+Behavior changes to know before upgrading:
+
+- **A dry run now ends with `dry run: nothing was written`.** Every write
+  command run with `--dry-run` still prints its usual summary, then this line,
+  once, last. With `--json` it goes to stderr, as do the printed requests (so
+  `drift --fix --json --dry-run` keeps stdout to the JSON). A read command
+  under `--dry-run` prints no such line.
+- **Nudges are printed as `advice: …`** instead of `warning: …`. They still
+  never block. Scripts that matched the old `warning:` lines need updating.
+- **The small-call nudge no longer fires on decisions.** A decision is a
+  question by nature; the nudge now applies to needs only, and reads `this
+  need reads like a small call`.
+- **The Stop reminder now covers repositories with no branch patterns.** When
+  no initiative lists `branches`, the end-of-session reminder runs on every
+  branch except the repository's default one (from `origin/HEAD`, else `main`
+  and `master`). With at least one pattern, only matching branches are
+  covered, as before.
+- **`next` titles its shared section `Ready to pick up (unassigned)`.** The
+  list is the same for every `--for`.
+
+### Added
+
+- `jac start <key>`: moves an item (`actions.work.start`) or step
+  (`actions.step.start`) to its start status and assigns it to you when it is
+  unassigned. An issue already started, or further along, is left alone (exit
+  0); a closed issue and an Epic are refused. Supports `--dry-run` and
+  `--allow-outside`.
+- `jac agents-snippet`: prints a short, static block to paste into a
+  repository's `AGENTS.md` or `CLAUDE.md`. `init` mentions it and still writes
+  only `.jira-agent.json`.
+- `comment` and `note` take the text as a second argument
+  (`jac comment TEAM-10 "text"`); `--text` still works, and giving both is an
+  error.
+- `nudges.smallCall` (default `true`) turns the small-call nudge off.
+- The SessionStart digest adds one line when your open pull/merge requests
+  name no board item, with the `jac link <KEY> <ref>` command to fix it. It
+  makes no extra request.
+- `doctor` says which branches the Stop reminder covers.
+- README sections on nudges, hooks, and what to put in your repository's
+  agent instructions.
+
+### Changed
+
+- An action missing from the config (`actions.<level>.<action> is not set`)
+  now hints at `jac workflow discover --write` on every command that moves an
+  issue.
+- `doctor` says an unset `start` action matters only to `jac start`.
+- `note` given an item or step key says note is for a focus and gives the
+  `jac comment` command to run instead.
+- `init`'s next steps show a real branch pattern (`"branches": ["feat/launch-*"]`)
+  and say what branch patterns do.
+
 ## 0.2.0 - 2026-12-09
 
 Behavior changes to know before upgrading:
