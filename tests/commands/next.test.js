@@ -274,10 +274,14 @@ test('ready to pick up excludes later-labeled items', async () => {
   // backlog; TEAM-26 is a need, not work.
   assert.deepEqual(keys(j.ready), ['TEAM-23']);
   const { stdout } = await env.jac(['next', '--for', 'sam']);
-  assert.deepEqual(section(stdout, 'Ready to pick up'), ['TEAM-23 Work Saved cards — unassigned · undated']);
+  assert.deepEqual(section(stdout, 'Ready to pick up (unassigned)'), ['TEAM-23 Work Saved cards — unassigned · undated']);
 
   const unlabeled = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-15').labels = []; } });
   assert.deepEqual(keys((await nextJson(unlabeled, ['--for', 'sam'])).ready), ['TEAM-15']);
+  // The title says the list is not the person's own: the same for every --for.
+  const sam = (await unlabeled.jac(['next', '--for', 'sam'])).stdout;
+  assert.ok(sam.split('\n').includes('Ready to pick up (unassigned)'), sam);
+  assert.equal(section(sam, 'Ready to pick up'), null);
 });
 
 test('sprint mode: ready to pick up is unassigned backlog work in an active sprint', async () => {

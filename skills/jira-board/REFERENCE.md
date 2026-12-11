@@ -231,8 +231,9 @@ out, each issue listed once in this order of precedence:
   requested reviewers of its pull/merge requests; reviewers whose state was not
   read are never named (the line says `review state unknown: <logins>`).
   Waiting is never late.
-- **Ready to pick up:** unassigned backlog work, not `later`, in an active
-  sprint (sprint mode) or under an Epic that has started (dates mode).
+- **Ready to pick up (unassigned):** unassigned backlog work, not `later`, in an active
+  sprint (sprint mode) or under an Epic that has started (dates mode). It is
+  the same list whoever `--for` names.
 - **Their open pull/merge requests**, one hint each (draft, conflict, failing
   checks, approved).
 
