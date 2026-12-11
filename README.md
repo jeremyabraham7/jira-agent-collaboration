@@ -700,7 +700,9 @@ print nothing with `JAC_QUIET` set. The full description is in
 [`REFERENCE.md`](skills/jira-board/REFERENCE.md#hooks-claude-code-plugin).
 
 - **SessionStart** prints a short digest: counts from `jac next`, your open
-  pull/merge requests with a pointer to re-read the task.
+  pull/merge requests with a pointer to re-read the task, and one line naming
+  any of them that names no board item, with the `jac link <KEY> <ref>`
+  command that fixes it (no extra request).
 - **Stop** reminds, at most once per branch per day, about the branch's open
   pull/merge requests (one not on the board, one ready for a lane) and a
   Verify step whose change merged. Which branches it covers:

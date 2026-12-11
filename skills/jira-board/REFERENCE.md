@@ -685,8 +685,11 @@ detect pull/merge requests by key, never by text.
   computed like `jac next` without its detail reads:
   `jac: 1 late, 2 waiting on you, 3 yours — jac next` and, when you have open
   pull/merge requests, `open pull requests: PR #41 — re-read the task before
-  you open, mark ready or merge (jac open-loops)`. Nothing when everything is
-  zero. On GitLab the "waiting on you" count leaves out merge requests that
+  you open, mark ready or merge (jac open-loops)`. When any of those names no
+  item on the board (the Stop hook's rule: no key of an item, open or closed),
+  one more line: `not on the board: PR #41 — put <KEY> in each title, then:
+  jac link <KEY> example/app#41`, decided from the list already read (no extra
+  request). Nothing when everything is zero. On GitLab the "waiting on you" count leaves out merge requests that
   ask for your review: their reviewer states need a detail read, and a request
   whose state was not read never counts.
 - **Stop** runs after every turn, for a branch that matches an initiative's

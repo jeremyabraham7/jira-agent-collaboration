@@ -408,3 +408,31 @@ test('stop with no branch patterns stays silent on a detached HEAD and when git 
     assert.deepEqual(e.calls, []);
   }
 });
+
+// The digest names the caller's own open pull/merge requests that name no
+// board item, from data it already has (no extra request).
+function digestEnv(titles) {
+  const { codeHost, calls } = counted(fakeHost(titles.map((title, i) => cr({ id: 60 + i, title, author: { login: 'alex-r' } }))));
+  const e = epicEnv({ codeHost });
+  return { ...e, hostCalls: calls };
+}
+
+test('session-start says when your open pull requests name no board item, with no extra request', async () => {
+  const keyed = digestEnv(['TEAM-14 Provider notes', 'TEAM-20 Vendor']);
+  assert.equal(await sessionStart(keyed.deps), [
+    'jac: 0 late, 2 waiting on you, 0 yours — jac next',
+    'open pull requests: PR #60, PR #61 — re-read the task before you open, mark ready or merge (jac open-loops)',
+  ].join('\n'));
+
+  const loose = digestEnv(['TEAM-14 Provider notes', 'Tidy the README', 'Bump deps; rm -rf $(x)']);
+  const out = await sessionStart(loose.deps);
+  assert.equal(out, [
+    'jac: 0 late, 2 waiting on you, 0 yours — jac next',
+    'open pull requests: PR #60, PR #61, PR #62 — re-read the task before you open, mark ready or merge (jac open-loops)',
+    "not on the board: PR #61, PR #62 — put <KEY> in each title, then: jac link <KEY> 'example/app#61'; jac link <KEY> 'example/app#62'",
+  ].join('\n'));
+  assert.ok(out.split('\n').length <= 3);
+  // The same requests as the digest without the line.
+  assert.equal(loose.calls.length, keyed.calls.length);
+  assert.deepEqual(loose.hostCalls.map((c) => c[0]), keyed.hostCalls.map((c) => c[0]));
+});
