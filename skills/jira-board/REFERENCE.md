@@ -166,6 +166,8 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   it was seen only from elsewhere; `warn … could not verify (no issue in
   <stages> to sample)` when no open issue sits in a starting stage. Required: `work.submit-review`, `work.request-changes`,
   `work.close`, `step.close`, plus `work.submit-verify` in status mode.
+  `work.start` and `step.start` are optional: only `jac start` uses them, and
+  an unset one is `ok … not set (only jac start uses it; start fails until it is set)`.
 - **Resolutions:** both ids exist. Every distinct transition seen into the close
   status is checked: when its screen asks for a resolution, it must offer
   `resolutions.done` and, for work items, `resolutions.wontDo` (each a `fail`
@@ -354,6 +356,21 @@ chose and why.
   field it would send is not on the type's create screen, or when the type
   requires a field with no value and no default (`reporter` excepted). Create
   metadata is cached per type for 24 hours.
+
+### start
+`jac start <key> [--allow-outside]` begins work on an item (`actions.work.start`)
+or a step (`actions.step.start`): run it when you begin working on one.
+
+- An issue in the backlog stage, or in another developing status (a parked
+  one, say), moves to the start status. One already in the start status, or
+  past it (in review, verifying), is left alone: it prints `already started`
+  or `already past start` and exits 0 with nothing written.
+- A closed issue is refused, and so is an Epic (jac never moves one).
+- An unassigned issue is also assigned to you (after the move); one assigned
+  to someone else keeps its assignee and the output says who has it. When the
+  assign fails after the move, `written:` and a `to finish:` line say what is left.
+- With the action unset it fails and points at `jac workflow discover --write`.
+- Prints comments by others since your last read first, like `done`.
 
 ### done
 `jac done <key> [--note "…"] [--changes "<what>"] [--force] [--allow-outside]` closes a work item,
@@ -588,7 +605,7 @@ ids; names are for display only.
 | `types.step` | the sub-task type, for Verify steps |
 | `statuses` | `"<status id>": { name, category, stage }`; stage is `backlog`, `developing`, `in-review`, `verifying` or `done`. An unmapped status takes its category's stage. |
 | `initiatives` | `"<name>": { epics: ["TEAM-12"], branches: ["feat/checkout*"] }`; jac reads only these Epics. `*` in a branch glob matches any run of characters. |
-| `actions.work`, `actions.step` | target status ids for `start`, `submit-review`, `submit-verify` (work), `request-changes` (work), `close` |
+| `actions.work`, `actions.step` | target status ids for `start`, `submit-review`, `submit-verify` (work), `request-changes` (work), `close`. `start` is used only by `jac start` (optional; `start` fails with a hint while it is unset); `submit-review` by `link --hand-to` and `sync-reviews --apply`; `submit-verify` by `link --for verify` in status mode; `request-changes` by `done --changes`; `close` by `done` and `decide` |
 | `resolutions.done`, `resolutions.wontDo` | resolution ids sent when a close screen has the field |
 | `people` | `"<alias>": { accountId, name, login }`; `login` is the code-host login: letters, digits, `_`, `.` and `-`, not starting with `-` or `.` (anything else is a config error) |
 | `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`); rename them to a team prefix (`team-a-need`) in a shared project |

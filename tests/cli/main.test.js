@@ -316,7 +316,7 @@ for (const entry of WRITE_ENTRIES) {
 // with exit 3 and --allow-outside named, sending no write, with and without
 // --dry-run. Entries that name a focus (add, note) or none (drift, sync-reviews)
 // resolve from the board only and are covered in tests/scope.test.js.
-const NAMES_AN_ISSUE = new Set(['assign', 'comment', 'attach', 'release', 'done', 'decide', 'block', 'unblock', 'link']);
+const NAMES_AN_ISSUE = new Set(['start', 'assign', 'comment', 'attach', 'release', 'done', 'decide', 'block', 'unblock', 'link']);
 const namedKeys = (argv) => (argv[0] === 'release' ? argv.slice(2) : [argv[1]]).filter((a) => /^[A-Z]+-\d+$/.test(a));
 function epicOf(seed, key) {
   let issue = seed.issues.find((i) => i.key === key);

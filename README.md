@@ -286,7 +286,7 @@ Everything else is outside, including every issue of another Jira project,
 except an item parented under a configured Epic: that one is in scope even when
 its key is in another project, as it is on the board.
 
-**The guard.** `assign`, `comment`, `attach`, `release`, `done`, `decide`,
+**The guard.** `start`, `assign`, `comment`, `attach`, `release`, `done`, `decide`,
 `block`, `unblock` and `link` refuse an issue outside scope before any write,
 and under `--dry-run` too: `refused: TEAM-30 is outside this board's scope: it
 is not under a configured Epic (override: --allow-outside)`, exit 3, with a
@@ -299,7 +299,7 @@ label. A sub-task whose parent jac cannot read is refused as outside. `add` and 
 from the board only, so they never reach outside. The top-level guard
 (`--allow-top-level`) is separate: one flag never passes the other.
 
-`done`, `decide`, `block`, `unblock` and `link` judge scope on a board read
+`start`, `done`, `decide`, `block`, `unblock` and `link` judge scope on a board read
 fresh. `assign`, `comment`, `attach` and `release` may use the board cache, up
 to `cacheMinutes` old (default 5), so an item moved under another team's Epic
 within that window is still treated as in scope; `--fresh` reads it anew.
@@ -528,6 +528,24 @@ Statuses, types, link types and fields are matched by id, never by name.
 stage (`backlog`, `developing`, `in-review`, `verifying`, `done`), and the
 target status id of each action (`actions.work.*`, `actions.step.*`). A status
 the config does not map takes the stage of its category.
+
+### Status moves jac makes
+
+Each action names a target status id; the command uses the transition that
+goes there. Only these commands move an issue, and never an Epic:
+
+| Action | Moves | Command |
+| --- | --- | --- |
+| `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you | `start` |
+| `work.submit-review` | an item to review | `link --hand-to` (review), `sync-reviews --apply` |
+| `work.submit-verify` | an item to verifying (`verify.mode: "status"` only) | `link --for verify` |
+| `work.request-changes` | an item back to its owner | `done --changes` |
+| `work.close`, `step.close` | an item, need, step or decision to done | `done`, `decide` |
+
+`start` leaves an issue already in the start status, or past it (in review,
+verifying), alone and exits 0; it refuses a closed issue. `start` is optional:
+with it unset, `jac start` fails and points at `jac workflow discover --write`,
+and `doctor` says only `jac start` uses it.
 
 ### Statuses jac maps, and unmapped ones
 

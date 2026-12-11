@@ -14,6 +14,9 @@ credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
 
 - Start of a session or a check-in: `jac next` first. It lists what is late,
   what waits on you, yours, what you wait on, and what is ready to pick up.
+- You begin work on an item or step: `jac start <key>`. It moves it to its
+  start status and assigns it to you when nobody has it (someone else's stays
+  theirs). Already started or further along: it says so and writes nothing.
 - You open a pull/merge request, finish a review or verification, need an
   answer, record a decision, or depend on someone: record it with the commands
   below.
@@ -157,6 +160,7 @@ command) reports open pull/merge requests against the board.
 | Do | Command |
 | --- | --- |
 | What next | `jac next` |
+| Begin work on an item | `jac start TEAM-14` |
 | Who answered me | `jac open-loops` |
 | One focus / all | `jac focus TEAM-12` / `jac focuses` |
 | Ask someone | `jac add TEAM-12 need "<summary>" --assignee sam --notes "..."` |

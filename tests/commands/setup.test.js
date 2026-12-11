@@ -779,3 +779,12 @@ test('doctor reads the link direction by the outward description', async () => {
   const r = await doctor(env);
   assert.ok(lineFor(r.lines, /^ok {3}Blocks link direction: TEAM-\d+ blocks TEAM-\d+ \(outward side = blocker\)/), r.stdout);
 });
+
+test('doctor says an unset start action only matters to jac start', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.actions.work.start = null; config.actions.step.start = null; } });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}action step\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
+});

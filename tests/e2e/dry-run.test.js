@@ -1,7 +1,7 @@
 'use strict';
 // Under --dry-run no write reaches the transport; reads (GET and the search
 // POSTs) still do. Every writing command has its entries in the table in
-// ./write-entries.js (add x3 kinds, done, decide, assign, comment, note,
+// ./write-entries.js (add x3 kinds, start, done, decide, assign, comment, note,
 // attach, release, link plain / --hand-to / --for verify / --notify / --hold,
 // block, unblock, drift --fix, sync-reviews --apply); a new writing command
 // adds its own there.
@@ -29,7 +29,7 @@ for (const entry of ENTRIES) {
 
 test('the table covers every writing command and link form', () => {
   const REQUIRED = [
-    ['add', 'work'], ['add', 'need'], ['add', 'decision'], ['done'], ['decide'], ['assign'], ['comment'], ['note'],
+    ['add', 'work'], ['add', 'need'], ['add', 'decision'], ['start'], ['done'], ['decide'], ['assign'], ['comment'], ['note'],
     ['attach'], ['release'], ['link'], ['link', '--hand-to'], ['link', '--for verify'], ['link', '--notify'], ['link', '--hold'],
     ['block'], ['unblock'], ['drift', '--fix'], ['sync-reviews', '--apply'],
   ];
