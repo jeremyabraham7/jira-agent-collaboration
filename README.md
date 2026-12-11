@@ -230,6 +230,19 @@ troubleshooting is [`skills/jira-board/REFERENCE.md`](skills/jira-board/REFERENC
 The short rules agents follow are in
 [`skills/jira-board/SKILL.md`](skills/jira-board/SKILL.md).
 
+## In your repository's agent instructions
+
+`init` writes only `.jira-agent.json`; it never touches `AGENTS.md`,
+`CLAUDE.md` or `.claude/`. `jac agents-snippet` prints a short block you can
+paste into your repository's agent instructions yourself.
+
+Keep that block short. How to run each command lives in the `jira-board`
+skill, which updates with the plugin; a copy of it in a repository goes stale
+as soon as jac changes. A repository should carry only the few rules that must
+hold in every session (run `jac next` first, put the item key in pull/merge
+request titles, your team's hard rules) and a pointer to its own conventions
+document.
+
 ## What jac puts on a Jira board
 
 | jac term | Jira construct | Notes |

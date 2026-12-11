@@ -209,6 +209,15 @@ read-only), the
 remote-link upsert (not relied on), and `tool.minVersion` against this jac (a
 `fail` when this jac is older).
 
+### agents-snippet
+`jac agents-snippet` prints a short Markdown block to paste into a
+repository's `AGENTS.md` or `CLAUDE.md`: the repository coordinates work on a
+Jira board with jac, run `jac next` at the start of a session, this skill is
+the command reference (do not copy it), put the item key in pull/merge request
+titles, and a place-holder line for the team's own rules. It is static text:
+it reads no config, sends no request and writes no file. `init` names it in its
+next steps and never writes agent instructions itself.
+
 ## Read commands
 
 ### next

@@ -807,3 +807,14 @@ test('doctor says which branches the Stop reminder covers, from git alone', asyn
   r = await doctor(detached);
   assert.ok(lineFor(r.lines, /^ok {3}branches: no current branch \(detached HEAD or not a git repository\); the Stop reminder covers only branches that match a pattern$/), r.stdout);
 });
+
+test('init prints a branch pattern example and the agents-snippet pointer, and writes only .jira-agent.json', async () => {
+  const env = initEnv();
+  const before = fs.readdirSync(env.cwd);
+  const r = await env.jac(['init', '--project', 'TEAM']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^ {2}2\. add initiatives to \.jira-agent\.json: \{ "<name>": \{ "epics": \["TEAM-1"\], "branches": \["feat\/launch-\*"\] \} \}$/m);
+  assert.match(r.stdout, /^ {5}branches: the git branches that work on those Epics; they pick the initiative and limit the end-of-session reminder \(none: every branch but the default\)$/m);
+  assert.match(r.stdout, /^ {2}5\. jac agents-snippet {14}a short block to paste into your AGENTS\.md or CLAUDE\.md \(init never writes it\)$/m);
+  assert.deepEqual(fs.readdirSync(env.cwd).sort(), [...before, '.jira-agent.json'].sort());
+});
