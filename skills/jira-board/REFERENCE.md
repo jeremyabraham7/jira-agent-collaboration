@@ -371,13 +371,17 @@ chose and why.
 
 ### start
 `jac start <key> [--allow-outside]` begins work on an item (`actions.work.start`)
-or a step (`actions.step.start`): run it when you begin working on one.
+or a step (`actions.step.start`): run it when you begin working on one that
+is yours or unassigned. Ask before starting an item assigned to someone else.
 
 - An issue in the backlog stage, or in another developing status (a parked
   one, say), moves to the start status. One already in the start status, or
   past it (in review, verifying), is left alone: it prints `already started`
   or `already past start` and exits 0 with nothing written.
-- A closed issue is refused, and so is an Epic (jac never moves one).
+- A closed issue is refused, and so is an Epic (jac never moves one) and a
+  step whose item is closed (reopen the item first). When the workflow has no
+  transition from the current status to the start status, the error says so
+  and names `actions.<level>.start` to check.
 - An unassigned issue is also assigned to you (after the move); one assigned
   to someone else keeps its assignee and the output says who has it. When the
   assign fails after the move, `written:` and a `to finish:` line say what is left.
@@ -427,12 +431,15 @@ Each takes `--allow-outside` except `note` (its focus comes from the board).
 - `jac attach <key> <file> --summary "…"` uploads the file, then comments
   `📎 Attached <file>: <summary>`. It warns when the file is inside the git
   repository (commit it instead) or is not markdown.
-- `jac note <focus> ("…" | --text "…") [--initiative <name>]` (the text as for `comment`) appends `- <date>: <text>` to your own
+- `jac note <focus> ("…" | --text "…") [--initiative <name>]` (the text as
+  for `comment`; with `--text`, extra arguments are an unquoted focus name and
+  are refused with a hint to quote it) appends `- <date>: <text>` to your own
   `Updates (<Name>)` comment on the Epic, edited in place (Jira lets only the
   author edit a comment, so each person has one). Earlier bullets are sent back
   as stored. Without "Edit own comments" Jira answers 400; `note` then posts a
   new comment and warns. Given an item or step key, `note` fails with a hint
-  naming the `jac comment <key> --text "…"` command to run instead.
+  naming the `jac comment <key> --text "…"` command to run instead (the text
+  cut to its first 60 characters).
 
 ### release
 `jac release <name> <key...> [--allow-outside]` adds the existing version
@@ -694,9 +701,12 @@ detect pull/merge requests by key, never by text.
   whose state was not read never counts.
 - **Stop** runs after every turn, for a branch that matches an initiative's
   `branches`. When no initiative has a branch pattern, it covers every branch
-  except the repository's default one (the branch `origin/HEAD` points at,
-  read locally with `git symbolic-ref`; without it, `main` and `master`); a
-  detached HEAD is never covered. `doctor` prints which mode is in effect.
+  except the repository's default one, read locally: the branch `origin/HEAD`
+  points at; else, with exactly one remote, that remote's HEAD; else `git
+  config init.defaultBranch`; else `main` and `master`. When none of those
+  finds the real default branch, the reminder fires there too: run `git
+  remote set-head origin -a` once, or set branch patterns. A detached HEAD is
+  never covered. `doctor` prints which mode is in effect.
   `add` and `focus` still pick an initiative by pattern only. For the branch's open pull/merge requests in the current
   repository's project, it reminds:
   1. one that names no item on the board: `jac: PR #41 isn't on the board —

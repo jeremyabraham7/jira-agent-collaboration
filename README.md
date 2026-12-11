@@ -222,8 +222,9 @@ jac add TEAM-12 need "Review the checkout copy" --assignee sam --notes "Two line
 
 A dry run prints each request it would send (`DRY RUN POST …`) and the
 command's usual summary, then ends with `dry run: nothing was written` (on
-stderr under `--json`, so stdout stays one JSON document). A read command
-sends no writes and prints no such line.
+stderr under `--json`, so stdout stays one JSON document). The line also
+follows a dry run that fails after holding back a write. A read command, or a
+refusal before any write, prints no such line.
 
 The reference for every command, every config key, the hooks and
 troubleshooting is [`skills/jira-board/REFERENCE.md`](skills/jira-board/REFERENCE.md).
@@ -554,14 +555,15 @@ goes there. Only these commands move an issue, and never an Epic:
 
 | Action | Moves | Command |
 | --- | --- | --- |
-| `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you | `start` |
+| `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you. Run it on your own or unassigned work; ask before starting someone else's | `start` |
 | `work.submit-review` | an item to review | `link --hand-to` (review), `sync-reviews --apply` |
 | `work.submit-verify` | an item to verifying (`verify.mode: "status"` only) | `link --for verify` |
 | `work.request-changes` | an item back to its owner | `done --changes` |
 | `work.close`, `step.close` | an item, need, step or decision to done | `done`, `decide` |
 
 `start` leaves an issue already in the start status, or past it (in review,
-verifying), alone and exits 0; it refuses a closed issue. `start` is optional:
+verifying), alone and exits 0; it refuses a closed issue and a step whose
+item is closed. `start` is optional:
 with it unset, `jac start` fails and points at `jac workflow discover --write`,
 and `doctor` says only `jac start` uses it.
 
@@ -709,8 +711,13 @@ print nothing with `JAC_QUIET` set. The full description is in
   - when at least one initiative lists `branches` patterns, only a branch that
     matches one;
   - when none does (a fresh `init` writes no patterns), every branch except the
-    repository's default one: the branch `origin/HEAD` names, read from git
-    locally, else `main` and `master`.
+    repository's default one, read from git locally: the branch `origin/HEAD`
+    names; else, with exactly one remote, that remote's HEAD; else
+    `git config init.defaultBranch`; else `main` and `master`.
+
+  When none of those finds the real default branch (no remote HEAD recorded
+  and a default other than `main`/`master`), the reminder also fires there:
+  run `git remote set-head origin -a` once, or set branch patterns.
 
   A detached HEAD is never covered. `jac doctor` prints which mode is in
   effect. The fallback is for the Stop hook only: `add` and `focus` pick an

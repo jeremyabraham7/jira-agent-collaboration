@@ -368,7 +368,8 @@ test('when the reminded marker cannot be written, the checked marker stays, so t
 function gitExec({ branch, originHead = null, fail = false }) {
   return (cmd, args, opts, cb) => {
     if (fail) return cb(new Error('git: not found'));
-    if (args[0] === 'remote') return cb(null, 'git@github.com:example/app.git\n', '');
+    if (args[0] === 'remote') return cb(null, args.length === 1 ? 'origin\n' : 'git@github.com:example/app.git\n', '');
+    if (args[0] === 'config') return cb(new Error('no init.defaultBranch'));
     if (args[0] === 'symbolic-ref') return originHead ? cb(null, `${originHead}\n`, '') : cb(new Error('no origin/HEAD'));
     return branch ? cb(null, `${branch}\n`, '') : cb(new Error('not a git repository'));
   };
@@ -435,4 +436,23 @@ test('session-start says when your open pull requests name no board item, with n
   // The same requests as the digest without the line.
   assert.equal(loose.calls.length, keyed.calls.length);
   assert.deepEqual(loose.hostCalls.map((c) => c[0]), keyed.hostCalls.map((c) => c[0]));
+});
+
+test('stop with no branch patterns finds the default branch of a single non-origin remote, or init.defaultBranch', async () => {
+  const withGit = (branch, answers) => {
+    const e = patternlessEnv({ branch });
+    e.deps.exec = (cmd, args, opts, cb) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse --abbrev-ref HEAD') return cb(null, `${branch}\n`, '');
+      if (key === 'remote get-url origin') return cb(null, 'git@github.com:example/app.git\n', '');
+      return Object.hasOwn(answers, key) ? cb(null, `${answers[key]}\n`, '') : cb(new Error(`fatal: ${key}`));
+    };
+    return e;
+  };
+  const upstream = { remote: 'upstream', 'symbolic-ref --short refs/remotes/upstream/HEAD': 'upstream/trunk' };
+  assert.equal(await stop(withGit('trunk', upstream).deps), null);
+  assert.match(await stop(withGit('main', upstream).deps), NOT_ON_BOARD);
+  const configured = { 'config --get init.defaultBranch': 'stable' };
+  assert.equal(await stop(withGit('stable', configured).deps), null);
+  assert.match(await stop(withGit('main', configured).deps), NOT_ON_BOARD);
 });

@@ -355,3 +355,27 @@ for (const entry of WRITE_ENTRIES.filter((e) => NAMES_AN_ISSUE.has(e.argv[0]))) 
     });
   }
 }
+
+// A dry run that held back a write and then failed still says nothing was
+// written; one that failed before holding anything back does not.
+test('the dry-run closing line also follows a command that fails after holding back a write', async () => {
+  const { createContext } = require('../../lib/cli/context');
+  const { epicEnv: env0 } = require('../helpers');
+  const failing = (writeFirst) => async (args, d) => {
+    const ctx = await createContext(d, args.flags);
+    if (writeFirst) await ctx.jira.addComment('TEAM-10', 'held back');
+    throw new JacError('something broke');
+  };
+  for (const [writeFirst, expected] of [[true, 1], [false, 0]]) {
+    const e = env0();
+    const r = await withProbe(failing(writeFirst), () => e.jac(['__probe', '--dry-run']));
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /^error: something broke$/m);
+    assert.equal((r.stdout.match(/^dry run: nothing was written$/mg) || []).length, expected, r.stdout);
+  }
+  // A refusal before any write (TEAM-10 outside scope) prints no line.
+  const outside = env0({ mutate: (seed, config) => { config.initiatives.Launch.epics = ['TEAM-2']; } });
+  const refused = await outside.jac(['comment', 'TEAM-10', 'hi', '--dry-run']);
+  assert.equal(refused.code, 3);
+  assert.doesNotMatch(`${refused.stdout}${refused.stderr}`, /dry run: nothing was written/);
+});

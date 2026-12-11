@@ -154,3 +154,41 @@ test('createContext without an injected transport loads credentials', async () =
   delete env.deps.transport;
   await assert.rejects(createContext({ ...env.deps, home: env.cwd }, {}), /no Jira credentials/);
 });
+
+// defaultBranches reads git locally, in order: origin/HEAD; the HEAD of the
+// only remote; init.defaultBranch; then main and master. `answers` maps the
+// git argument list (joined by spaces) to stdout; anything else fails.
+function gitAnswers(answers) {
+  const seen = [];
+  const exec = (cmd, args, opts, cb) => {
+    seen.push(`${cmd} ${args.join(' ')}`);
+    const key = args.join(' ');
+    if (Object.hasOwn(answers, key)) cb(null, `${answers[key]}\n`, '');
+    else cb(new Error(`fatal: ${key}`));
+  };
+  return { exec, seen };
+}
+
+test('defaultBranches tries origin/HEAD, the only remote, init.defaultBranch, then main and master', async () => {
+  const { defaultBranches } = require('../../lib/cli/context');
+  const ORIGIN = 'symbolic-ref --short refs/remotes/origin/HEAD';
+  let g = gitAnswers({ [ORIGIN]: 'origin/trunk' });
+  assert.deepEqual(await defaultBranches(g.exec, '/repo'), ['trunk']);
+  assert.deepEqual(g.seen, [`git ${ORIGIN}`]);
+
+  g = gitAnswers({ remote: 'upstream', 'symbolic-ref --short refs/remotes/upstream/HEAD': 'upstream/develop' });
+  assert.deepEqual(await defaultBranches(g.exec, '/repo'), ['develop']);
+
+  // Two remotes, neither origin: their HEADs are not guessed between.
+  g = gitAnswers({ remote: 'a\nb', 'symbolic-ref --short refs/remotes/a/HEAD': 'a/x', 'config --get init.defaultBranch': 'stable' });
+  assert.deepEqual(await defaultBranches(g.exec, '/repo'), ['stable']);
+
+  g = gitAnswers({ remote: 'upstream', 'config --get init.defaultBranch': 'stable' });
+  assert.deepEqual(await defaultBranches(g.exec, '/repo'), ['stable']);
+
+  g = gitAnswers({});
+  assert.deepEqual(await defaultBranches(g.exec, '/repo'), ['main', 'master']);
+  assert.deepEqual(await defaultBranches(undefined, '/repo'), ['main', 'master']);
+  // An exec that throws synchronously never escapes.
+  assert.deepEqual(await defaultBranches(() => { throw new Error('boom'); }, '/repo'), ['main', 'master']);
+});

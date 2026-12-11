@@ -58,3 +58,12 @@ test('agents-snippet works with no .jira-agent.json at all', async () => {
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.stdout, EXPECTED);
 });
+
+test('agents-snippet --help offers no global flag (none of them does anything there)', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['agents-snippet', '--help']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^Usage: jac agents-snippet$/m);
+  assert.doesNotMatch(r.stdout, /--fresh|--dry-run|Global flags:/);
+  assert.match(r.stdout, /^No global flags apply\.$/m);
+});

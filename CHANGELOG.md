@@ -9,7 +9,7 @@ Behavior changes to know before upgrading:
 
 - **A dry run now ends with `dry run: nothing was written`.** Every write
   command run with `--dry-run` still prints its usual summary, then this line,
-  once, last. With `--json` it goes to stderr, as do the printed requests (so
+  once, last (also when the command fails after holding back a write). With `--json` it goes to stderr, as do the printed requests (so
   `drift --fix --json --dry-run` keeps stdout to the JSON). A read command
   under `--dry-run` prints no such line.
 - **Nudges are printed as `advice: …`** instead of `warning: …`. They still
@@ -19,8 +19,8 @@ Behavior changes to know before upgrading:
   need reads like a small call`.
 - **The Stop reminder now covers repositories with no branch patterns.** When
   no initiative lists `branches`, the end-of-session reminder runs on every
-  branch except the repository's default one (from `origin/HEAD`, else `main`
-  and `master`). With at least one pattern, only matching branches are
+  branch except the repository's default one (from `origin/HEAD`, the only
+  remote's HEAD or `init.defaultBranch`, else `main` and `master`). With at least one pattern, only matching branches are
   covered, as before.
 - **`next` titles its shared section `Ready to pick up (unassigned)`.** The
   list is the same for every `--for`.
@@ -30,7 +30,7 @@ Behavior changes to know before upgrading:
 - `jac start <key>`: moves an item (`actions.work.start`) or step
   (`actions.step.start`) to its start status and assigns it to you when it is
   unassigned. An issue already started, or further along, is left alone (exit
-  0); a closed issue and an Epic are refused. Supports `--dry-run` and
+  0); a closed issue, a step of a closed item and an Epic are refused. Supports `--dry-run` and
   `--allow-outside`.
 - `jac agents-snippet`: prints a short, static block to paste into a
   repository's `AGENTS.md` or `CLAUDE.md`. `init` mentions it and still writes

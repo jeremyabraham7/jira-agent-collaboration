@@ -115,3 +115,23 @@ test('start refuses an issue outside scope unless --allow-outside', async () => 
   assert.match(r.stderr, /--allow-outside/);
   assert.equal(writes(env).length, 0);
 });
+
+test('start refuses a sub-task whose item is closed, dry run included', async () => {
+  for (const dry of [[], ['--dry-run']]) {
+    const env = epicEnv({ mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-10').status = 'Done'; } });
+    const r = await env.jac(['start', 'TEAM-19', ...dry]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /^error: TEAM-19 is a step of TEAM-10, which is closed; reopen TEAM-10 first$/m);
+    assert.doesNotMatch(r.stdout, /DRY RUN|dry run:/);
+    assert.equal(writes(env).length, 0);
+  }
+});
+
+test('start without a path to the start status names the status and what to check', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.workflows.Bug['To Do'] = seed.workflows.Bug['To Do'].filter((t) => t.to !== 'In Progress'); } });
+  const r = await env.jac(['start', 'TEAM-15']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /"start" is not available on TEAM-15/);
+  assert.match(r.stderr, /^hint: the workflow has no transition from To Do to the start status; move TEAM-15 in Jira, or check actions\.work\.start in \.jira-agent\.json$/m);
+  assert.equal(writes(env).length, 0);
+});

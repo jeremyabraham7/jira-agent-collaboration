@@ -364,7 +364,10 @@ test('comment and note refuse the text given twice, or split over several argume
     const key = command === 'comment' ? 'TEAM-10' : 'TEAM-2';
     const both = await env.jac([command, key, 'one', '--text', 'two']);
     assert.equal(both.code, 1);
-    assert.match(both.stderr, /^error: give the text once: as the second argument or as --text, not both$/m);
+    // note's first argument may be words: with --text, extra arguments are an unquoted focus name.
+    assert.match(both.stderr, command === 'comment'
+      ? /^error: give the text once: as the second argument or as --text, not both$/m
+      : /^error: the focus name is more than one argument$/m);
     const split = await env.jac([command, key, 'looks', 'good']);
     assert.equal(split.code, 1);
     assert.match(split.stderr, /^error: the text is more than one argument$/m);
@@ -374,4 +377,25 @@ test('comment and note refuse the text given twice, or split over several argume
     assert.match(none.stderr, new RegExp(`usage: jac ${command} <\\w+> \\("…" \\| --text "…"\\)`));
   }
   assert.deepEqual(writes(env), []);
+});
+
+test('note with --text and an unquoted focus name says to quote the name', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['note', 'Checkout', 'redesign', '--text', 'x']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^error: the focus name is more than one argument$/m);
+  assert.match(r.stderr, /^hint: quote it: jac note 'Checkout redesign' --text "…"$/m);
+  assert.doesNotMatch(r.stderr, /give the text once/);
+  // comment keeps the twice-given message: its key is one word.
+  const c = await env.jac(['comment', 'TEAM-10', 'one', '--text', 'two']);
+  assert.match(c.stderr, /give the text once/);
+  assert.deepEqual(writes(env), []);
+});
+
+test('the note hint for an item caps the echoed text, still shell-quoted', async () => {
+  const env = epicEnv();
+  const long = `${'a'.repeat(70)} it's done`;
+  const r = await env.jac(['note', 'TEAM-10', long]);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, new RegExp(`^hint: .*jac comment TEAM-10 --text '${'a'.repeat(60)}…'$`, 'm'));
 });
