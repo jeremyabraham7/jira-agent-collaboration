@@ -411,12 +411,13 @@ rule.
 Each takes `--allow-outside` except `note` (its focus comes from the board).
 
 - `jac assign <key> --to <person|me|none>`.
-- `jac comment <key> --text "…"` posts your text (markdown; `@alias` mentions
-  the person).
+- `jac comment <key> ("…" | --text "…")` posts your text (markdown; `@alias`
+  mentions the person). The text is the second argument or `--text`; both at
+  once, or an unquoted text split over several arguments, is an error.
 - `jac attach <key> <file> --summary "…"` uploads the file, then comments
   `📎 Attached <file>: <summary>`. It warns when the file is inside the git
   repository (commit it instead) or is not markdown.
-- `jac note <focus> --text "…" [--initiative <name>]` appends `- <date>: <text>` to your own
+- `jac note <focus> ("…" | --text "…") [--initiative <name>]` (the text as for `comment`) appends `- <date>: <text>` to your own
   `Updates (<Name>)` comment on the Epic, edited in place (Jira lets only the
   author edit a comment, so each person has one). Earlier bullets are sent back
   as stored. Without "Edit own comments" Jira answers 400; `note` then posts a

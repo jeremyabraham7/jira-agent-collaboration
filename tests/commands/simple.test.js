@@ -346,3 +346,32 @@ test('note on an item or step says note is for a focus and gives the comment com
   }
   assert.deepEqual(writes(env), []);
 });
+
+test('comment and note take the text as a second argument', async () => {
+  const env = epicEnv();
+  const c = await env.jac(['comment', 'TEAM-10', 'looks good']);
+  assert.equal(c.code, 0, c.stderr);
+  assert.equal(c.stdout, 'commented TEAM-10\n');
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['looks good']);
+  const n = await env.jac(['note', 'TEAM-2', 'first update']);
+  assert.equal(n.code, 0, n.stderr);
+  assert.match(commentTexts(env, 'TEAM-2').join('\n'), /- 2026-11-23: first update/);
+});
+
+test('comment and note refuse the text given twice, or split over several arguments', async () => {
+  const env = epicEnv();
+  for (const command of ['comment', 'note']) {
+    const key = command === 'comment' ? 'TEAM-10' : 'TEAM-2';
+    const both = await env.jac([command, key, 'one', '--text', 'two']);
+    assert.equal(both.code, 1);
+    assert.match(both.stderr, /^error: give the text once: as the second argument or as --text, not both$/m);
+    const split = await env.jac([command, key, 'looks', 'good']);
+    assert.equal(split.code, 1);
+    assert.match(split.stderr, /^error: the text is more than one argument$/m);
+    assert.match(split.stderr, /^hint: quote it: jac \w+ \S+ "…"$/m);
+    const none = await env.jac([command, key]);
+    assert.equal(none.code, 1);
+    assert.match(none.stderr, new RegExp(`usage: jac ${command} <\\w+> \\("…" \\| --text "…"\\)`));
+  }
+  assert.deepEqual(writes(env), []);
+});

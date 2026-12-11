@@ -651,7 +651,7 @@ comments only for these, and never to record a link:
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
 | `📎 Attached <file>: <summary>` | `attach` |
-| Your own text | `comment` |
+| Your own text | `comment` (`jac comment TEAM-10 "<text>"`, or `--text "<text>"`) |
 
 In every comment and description jac writes, a change-request reference in the
 host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`,
