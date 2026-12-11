@@ -75,9 +75,10 @@ test('checkAdd: a decision without --with', () => {
   assert.deepEqual(add({ kind: 'need', summary: 'Pick a vendor', withList: [] }), []);
 });
 
-test('checkAdd: a decision or need that reads like a small call', () => {
-  assert.deepEqual(add({ kind: 'decision', summary: 'Red?', withList: ['sam'] }),
-    ['this reads like a small call — make it and note it instead of asking']);
+test('checkAdd: a need that reads like a small call; a decision is a question by nature', () => {
+  assert.deepEqual(add({ summary: 'Red?' }),
+    ['this need reads like a small call — make it and note it instead of asking']);
+  assert.deepEqual(add({ kind: 'decision', summary: 'Red or blue?', withList: ['sam'] }), []);
   assert.equal(add({ summary: 'Red or blue' }).length, 1);
   assert.deepEqual(add({ kind: 'work', summary: 'Red or blue?' }), []);
   assert.deepEqual(add({ summary: 'Order the prints' }), []); // "or" inside a word is not a choice
@@ -91,4 +92,10 @@ test('checkAdd: far out only for a focus in motion', () => {
   assert.equal(add({ inMotion: false, due: '2026-12-02' }).length, 0);
   assert.equal(add({ inMotion: true, due: null }).length, 0);
   assert.equal(add({ kind: 'work', inMotion: true, due: '2026-12-02' }).length, 1);
+});
+
+test('checkAdd: nudges.smallCall false turns the small-call check off', () => {
+  const off = { ...config, nudges: { ...config.nudges, smallCall: false } };
+  assert.deepEqual(add({ summary: 'Red or blue?', config: off }), []);
+  assert.equal(add({ summary: 'Red or blue?', config: { ...config, nudges: { ...config.nudges, smallCall: true } } }).length, 1);
 });

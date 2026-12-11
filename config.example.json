@@ -45,6 +45,6 @@
   "tool": { "minVersion": null },
   "holidays": ["2026-12-25"],
   "decideByWeekdays": [2, 4],
-  "nudges": { "commentChars": 700, "descriptionChars": 1500, "duplicateMinutes": 30, "duplicateMinChars": 80, "farOutWorkingDays": 5 },
+  "nudges": { "commentChars": 700, "descriptionChars": 1500, "duplicateMinutes": 30, "duplicateMinChars": 80, "farOutWorkingDays": 5, "smallCall": true },
   "cacheMinutes": 5
 }

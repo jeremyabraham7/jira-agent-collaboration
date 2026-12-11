@@ -152,8 +152,9 @@ command) reports open pull/merge requests against the board.
   jira-agent-collaboration@jira-agent-collaboration` in a shell (or `/plugin`
   -> Installed -> the plugin -> "Update now"), then `/reload-plugins`. Do not
   use `--allow-stale` unless they say the write is safe.
-- Nudges (one stderr line) are advice: long text, a repeated comment, a
-  decision with no `--with`, a need that reads like a handover. Heed them.
+- Nudges (one stderr line starting `advice:`) never block: long text, a
+  repeated comment, a decision with no `--with`, a need that reads like a
+  handover or a small call. Heed them.
 
 ## Daily commands
 

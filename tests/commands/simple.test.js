@@ -78,9 +78,9 @@ test('comment posts on an Epic or an item, and nudges long and duplicate text to
 
   const long = 'x'.repeat(750);
   const first = await env.jac(['comment', 'TEAM-10', '--text', long]);
-  assert.match(first.stderr, /long comment \(750 chars\)/);
+  assert.match(first.stderr, /^advice: long comment \(750 chars\)/m);
   const second = await env.jac(['comment', 'TEAM-11', '--text', long]);
-  assert.match(second.stderr, /same text posted on TEAM-10/);
+  assert.match(second.stderr, /^advice: same text posted on TEAM-10/m);
   assert.equal(second.stdout, 'commented TEAM-11\n');
   assert.deepEqual(writeLines(env), [
     'POST /rest/api/3/issue/TEAM-1/comment', 'POST /rest/api/3/issue/TEAM-10/comment', 'POST /rest/api/3/issue/TEAM-11/comment',

@@ -661,6 +661,25 @@ means an issue), and with no provider configured nothing links.
 A comment jac already posted on the item, word for word, is not posted again
 when `link` is re-run.
 
+## Nudges
+
+A nudge is one line of advice on stderr, starting `advice:`. None of them
+blocks anything: the command has already done its work and exits as it would
+without the nudge.
+
+| Nudge | When | Config (default) |
+| --- | --- | --- |
+| `long comment (<n> chars)` | `comment` or `note` text longer than the limit | `nudges.commentChars` (700) |
+| `long description (<n> chars)` | `add --notes` longer than the limit | `nudges.descriptionChars` (1500) |
+| `same text posted on <key> within the last <n> minutes` | `comment` with the same text you posted on another issue recently (a dry run does not count) | `nudges.duplicateMinutes` (30), `nudges.duplicateMinChars` (80: shorter text is not checked) |
+| `this need reads like a handover` | `add … need` whose summary starts with Deliver, Implement, Build, Own, Design and implement, Finish or Ship | none |
+| `decision without --with` | `add … decision` with nobody else in `--with` | none |
+| `this need reads like a small call` | `add … need` whose summary has a `?` or ` or ` (decisions are questions by nature and are not checked) | `nudges.smallCall` (true; false turns it off) |
+| `due <n> working days out on a focus in motion` | `add --due` further out than the limit under an Epic in progress | `nudges.farOutWorkingDays` (5) |
+
+`nudges.smallCall` must be `true` or `false`. The other `nudges` keys are
+numbers; an unknown key under `nudges` is kept and ignored.
+
 ## Keeping everyone's jac current: `tool.minVersion`
 
 `.jira-agent.json` may set `tool.minVersion` (for example `"0.2.0"`). A jac

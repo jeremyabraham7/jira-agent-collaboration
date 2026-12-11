@@ -583,13 +583,15 @@ date); on track.
 
 ## Nudges
 
-One stderr line, never a refusal: a comment over `nudges.commentChars` or a
-description over `nudges.descriptionChars`; the same text posted on another
-issue within `nudges.duplicateMinutes` (at least `duplicateMinChars` long); a
-need that reads like a handover (Deliver, Implement, Build, Own, Finish,
-Ship); a decision without `--with`; a need or decision that reads like a small
-call (a question or an "or"); a `--due` more than `nudges.farOutWorkingDays`
-out on an Epic in progress.
+One stderr line starting `advice:`, never a refusal: the command has already
+done its work. A comment over `nudges.commentChars` or a description over
+`nudges.descriptionChars`; the same text posted on another issue within
+`nudges.duplicateMinutes` (at least `duplicateMinChars` long); a need that
+reads like a handover (Deliver, Implement, Build, Own, Finish, Ship); a
+decision without `--with`; a need that reads like a small call (a question or
+an "or"; not checked on decisions, and off with `nudges.smallCall: false`); a
+`--due` more than `nudges.farOutWorkingDays` out on an Epic in progress. The
+README's Nudges section lists the defaults.
 
 ## Configuration (`.jira-agent.json`)
 
@@ -627,7 +629,7 @@ ids; names are for display only.
 | `tool.minVersion` | the oldest jac allowed to write here (dotted numbers), or `null` |
 | `holidays` | `YYYY-MM-DD` dates skipped as working days |
 | `decideByWeekdays` | weekdays for decision due dates, 0 = Sunday (`[2, 4]`) |
-| `nudges` | `commentChars` 700, `descriptionChars` 1500, `duplicateMinutes` 30, `duplicateMinChars` 80, `farOutWorkingDays` 5 |
+| `nudges` | `commentChars` 700, `descriptionChars` 1500, `duplicateMinutes` 30, `duplicateMinChars` 80, `farOutWorkingDays` 5, `smallCall` true (a boolean; false turns the small-call nudge off). Other keys are not validated: an unknown one is ignored |
 | `cacheMinutes` | board cache lifetime (5); any config edit also invalidates it |
 
 **`codeHost.host` needs your allowance.** It decides where `gh`/`glab`
