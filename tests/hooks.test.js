@@ -360,3 +360,51 @@ test('when the reminded marker cannot be written, the checked marker stays, so t
     fs.writeFileSync = realWrite;
   }
 });
+
+// With no branch pattern in any initiative, the Stop hook covers every branch
+// but the repository's default one (origin/HEAD, else main and master). `git`
+// answers rev-parse with `branch` (null: fails, 'HEAD': detached), symbolic-ref
+// with `originHead` (null: fails), and the remote as epicEnv does.
+function gitExec({ branch, originHead = null, fail = false }) {
+  return (cmd, args, opts, cb) => {
+    if (fail) return cb(new Error('git: not found'));
+    if (args[0] === 'remote') return cb(null, 'git@github.com:example/app.git\n', '');
+    if (args[0] === 'symbolic-ref') return originHead ? cb(null, `${originHead}\n`, '') : cb(new Error('no origin/HEAD'));
+    return branch ? cb(null, `${branch}\n`, '') : cb(new Error('not a git repository'));
+  };
+}
+const noPatterns = (seed, config) => { for (const i of Object.values(config.initiatives)) i.branches = []; };
+function patternlessEnv({ branch, originHead, fail, patterns = false }) {
+  const e = hookEnv({ branch, crs: [cr({ id: 57, title: 'Checkout form', sourceBranch: branch || 'x' })], mutate: patterns ? undefined : noPatterns });
+  e.deps.exec = gitExec({ branch, originHead, fail });
+  return e;
+}
+const NOT_ON_BOARD = /^jac: PR #57 isn't on the board/;
+
+test('stop with no branch patterns covers every branch except the default one', async () => {
+  assert.match(await stop(patternlessEnv({ branch: 'feat/form', originHead: 'origin/main' }).deps), NOT_ON_BOARD);
+  assert.match(await stop(patternlessEnv({ branch: 'fix/typo' }).deps), NOT_ON_BOARD, 'no origin/HEAD: still fires off main/master');
+  const onDefault = patternlessEnv({ branch: 'main', originHead: 'origin/main' });
+  assert.equal(await stop(onDefault.deps), null);
+  assert.deepEqual(onDefault.calls, [], 'the default branch is settled locally');
+  assert.deepEqual(onDefault.hostCalls, []);
+  assert.equal(await stop(patternlessEnv({ branch: 'develop', originHead: 'origin/develop' }).deps), null);
+  for (const branch of ['main', 'master']) assert.equal(await stop(patternlessEnv({ branch }).deps), null, `${branch} without origin/HEAD`);
+  // With origin/HEAD naming develop, main is an ordinary branch.
+  assert.match(await stop(patternlessEnv({ branch: 'main', originHead: 'origin/develop' }).deps), NOT_ON_BOARD);
+});
+
+test('stop with branch patterns covers only matching branches, as before', async () => {
+  const other = patternlessEnv({ branch: 'feat/other', originHead: 'origin/main', patterns: true });
+  assert.equal(await stop(other.deps), null);
+  assert.deepEqual(other.hostCalls, []);
+  assert.match(await stop(patternlessEnv({ branch: 'feat/launch-form', originHead: 'origin/main', patterns: true }).deps), NOT_ON_BOARD);
+});
+
+test('stop with no branch patterns stays silent on a detached HEAD and when git fails', async () => {
+  for (const opts of [{ branch: 'HEAD' }, { branch: null }, { branch: 'feat/form', fail: true }]) {
+    const e = patternlessEnv(opts);
+    assert.equal(await stop(e.deps), null, JSON.stringify(opts));
+    assert.deepEqual(e.calls, []);
+  }
+});

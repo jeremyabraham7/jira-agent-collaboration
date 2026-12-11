@@ -788,3 +788,22 @@ test('doctor says an unset start action only matters to jac start', async () => 
   assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
   assert.ok(lineFor(r.lines, /^ok {3}action step\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
 });
+
+test('doctor says which branches the Stop reminder covers, from git alone', async () => {
+  const matching = epicEnv({ branch: 'feat/launch-form' });
+  devPanelHits(matching);
+  let r = await doctor(matching);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: feat\/launch-form matches a pattern of Launch; the Stop reminder covers only branches that match a pattern$/), r.stdout);
+  const other = epicEnv({ branch: 'feat/other' });
+  devPanelHits(other);
+  r = await doctor(other);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: feat\/other matches no pattern, so the Stop reminder is silent on it \(it covers only branches that match a pattern\)$/), r.stdout);
+  const none = epicEnv({ branch: 'feat/other', mutate: (seed, config) => { for (const i of Object.values(config.initiatives)) i.branches = []; } });
+  devPanelHits(none);
+  r = await doctor(none);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: no branch patterns configured; the Stop reminder covers every branch except the default \(main, master\)$/), r.stdout);
+  const detached = epicEnv({ branch: null });
+  devPanelHits(detached);
+  r = await doctor(detached);
+  assert.ok(lineFor(r.lines, /^ok {3}branches: no current branch \(detached HEAD or not a git repository\); the Stop reminder covers only branches that match a pattern$/), r.stdout);
+});

@@ -681,7 +681,11 @@ detect pull/merge requests by key, never by text.
   ask for your review: their reviewer states need a detail read, and a request
   whose state was not read never counts.
 - **Stop** runs after every turn, for a branch that matches an initiative's
-  `branches`. For the branch's open pull/merge requests in the current
+  `branches`. When no initiative has a branch pattern, it covers every branch
+  except the repository's default one (the branch `origin/HEAD` points at,
+  read locally with `git symbolic-ref`; without it, `main` and `master`); a
+  detached HEAD is never covered. `doctor` prints which mode is in effect.
+  `add` and `focus` still pick an initiative by pattern only. For the branch's open pull/merge requests in the current
   repository's project, it reminds:
   1. one that names no item on the board: `jac: PR #41 isn't on the board —
      put <KEY> in its title, then: jac link <KEY> example/app#41`;
@@ -691,7 +695,7 @@ detect pull/merge requests by key, never by text.
   3. your open Verify step whose item's pull/merge request merged in the last
      14 days: `jac: TEAM-31 looks finished — jac done TEAM-31`.
 
-  A branch that matches no initiative costs no request. Each check first writes
+  A branch it does not cover costs no request. Each check first writes
   a 30-minute "checked" marker, so a hanging or failing code host costs one
   bounded attempt per 30 minutes; after a reminder, a per-day marker keeps the
   branch quiet until the next day (when that marker cannot be written, the

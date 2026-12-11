@@ -680,6 +680,27 @@ without the nudge.
 `nudges.smallCall` must be `true` or `false`. The other `nudges` keys are
 numbers; an unknown key under `nudges` is kept and ignored.
 
+## Hooks
+
+The plugin's two hooks are bounded at 4 seconds, silent on any error, and
+print nothing with `JAC_QUIET` set. The full description is in
+[`REFERENCE.md`](skills/jira-board/REFERENCE.md#hooks-claude-code-plugin).
+
+- **SessionStart** prints a short digest: counts from `jac next`, your open
+  pull/merge requests with a pointer to re-read the task.
+- **Stop** reminds, at most once per branch per day, about the branch's open
+  pull/merge requests (one not on the board, one ready for a lane) and a
+  Verify step whose change merged. Which branches it covers:
+  - when at least one initiative lists `branches` patterns, only a branch that
+    matches one;
+  - when none does (a fresh `init` writes no patterns), every branch except the
+    repository's default one: the branch `origin/HEAD` names, read from git
+    locally, else `main` and `master`.
+
+  A detached HEAD is never covered. `jac doctor` prints which mode is in
+  effect. The fallback is for the Stop hook only: `add` and `focus` pick an
+  initiative from the branch by pattern alone.
+
 ## Keeping everyone's jac current: `tool.minVersion`
 
 `.jira-agent.json` may set `tool.minVersion` (for example `"0.2.0"`). A jac
