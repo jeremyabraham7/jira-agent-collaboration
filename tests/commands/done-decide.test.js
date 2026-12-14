@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { adfToText } = require('../../lib/adf');
-const { epicEnv, writes, commentTexts, failOnce } = require('../helpers');
+const { epicEnv, writes, commentTexts, failOnce, cr, fakeHost } = require('../helpers');
 
 const issue = (seed, key) => seed.issues.find((i) => i.key === key);
 const transitionPosts = (env, key) => writes(env).filter((c) => c.path.endsWith(`/issue/${key}/transitions`));
@@ -155,7 +155,7 @@ test('done on an already closed off-board item reports its open step', async () 
   assert.equal(writes(env).length, 0);
 });
 
-test('done refuses an Epic and a decision, and --changes on anything but a Verify step', async () => {
+test('done refuses an Epic and a decision, and --changes on anything but a Verify step or an item under review', async () => {
   const env = epicEnv();
   const epic = await env.jac(['done', 'TEAM-1']);
   assert.equal(epic.code, 1);
@@ -165,7 +165,13 @@ test('done refuses an Epic and a decision, and --changes on anything but a Verif
   assert.match(decision.stderr, /TEAM-14 is a decision: use decide/);
   const changes = await env.jac(['done', 'TEAM-12', '--changes', 'rename it']);
   assert.equal(changes.code, 1);
-  assert.match(changes.stderr, /--changes is only for a Verify step/);
+  assert.match(changes.stderr, /TEAM-12 is In Progress \(stage developing\): --changes hands back an item under review/);
+  const plainStep = await env.jac(['done', 'TEAM-19', '--changes', 'rename it']);
+  assert.equal(plainStep.code, 1);
+  assert.match(plainStep.stderr, /TEAM-19 is a step: --changes hands back/);
+  const epicChanges = await env.jac(['done', 'TEAM-1', '--changes', 'rename it']);
+  assert.equal(epicChanges.code, 1);
+  assert.match(epicChanges.stderr, /TEAM-1 is an Epic/);
   const bare = await env.jac(['done', 'TEAM-18', '--changes']);
   assert.equal(bare.code, 1);
   assert.match(bare.stderr, /--changes needs the text/);
@@ -425,4 +431,108 @@ test('done, decide and steps.js read the Epic board only', () => {
       assert.doesNotMatch(src, banned, `${name} uses ${banned}`);
     }
   }
+});
+
+// ---- hand-back of an item in review (done <item> --changes) ---------------------
+// TEAM-11 is In Review (stage in-review), owned by Sam, with the open Verify step
+// TEAM-18 (Jo). request-changes goes to In Progress ("Back to work", 23).
+
+test('done <item in review> --changes moves it back with one comment mentioning the owner; the Verify step stays open', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.equal(env.state.issueByKey('TEAM-11').assignee, 'acc-sam', 'never reassigned');
+  assert.equal(categoryOf(env, 'TEAM-18'), 'new', 'the open Verify step is left alone');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+  // One request: the comment rides on the request-changes transition.
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-11/transitions']);
+  assert.equal(transitionPosts(env, 'TEAM-11')[0].body.transition.id, '23');
+  assert.match(r.stdout, /^changes requested on TEAM-11$/m);
+  assert.doesNotMatch(r.stdout, /done TEAM-11/);
+});
+
+test('done <item in review> --changes names its one open pull request, as the hand-off comment does', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-11 address autocomplete' }), cr({ id: 50, title: 'TEAM-12 tax' })]) });
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field', '--note', 'see the thread']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera on PR #41 (https://github.com/example/app/pull/41): rename the field see the thread']);
+  // `PR #41` is a link in the comment (lib/adf.js), so the text read back shows its URL.
+  const posted = transitionPosts(env, 'TEAM-11')[0].body.update.comment[0].add.body;
+  assert.match(JSON.stringify(posted), /"href":"https:\/\/github.com\/example\/app\/pull\/41"/);
+});
+
+test('done <item in review> --changes names no pull request when two are open or the code host cannot be read', async () => {
+  const two = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-11 address autocomplete' }), cr({ id: 42, title: 'TEAM-11 styles' })]) });
+  assert.equal((await two.jac(['done', 'TEAM-11', '--changes', 'rename the field'])).code, 0);
+  assert.deepEqual(commentTexts(two, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+
+  const down = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-11 address autocomplete' })], { unavailable: 'gh is not installed' }) });
+  const r = await down.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(down.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.deepEqual(commentTexts(down, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+
+  // A read that fails after available() said yes is the same: no name, no failure.
+  const flaky = fakeHost([cr({ id: 41, title: 'TEAM-11 address autocomplete' })]);
+  flaky.listOpen = async () => { throw new Error('HTTP 502'); };
+  const env = epicEnv({ codeHost: flaky });
+  const r2 = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+});
+
+test('done --changes on an item that is not under review is refused with its stage, and writes nothing', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-12', '--changes', 'rename it']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /TEAM-12 is In Progress \(stage developing\): --changes hands back an item under review/);
+  const backlog = await env.jac(['done', 'TEAM-13', '--changes', 'rename it']);
+  assert.equal(backlog.code, 1);
+  assert.match(backlog.stderr, /TEAM-13 is To Do \(stage backlog\)/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done <item in Verifying> --changes in step mode is refused: the Verify step hands back there', async () => {
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-11').status = 'Verifying'; } });
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename it']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /TEAM-11 is Verifying \(stage verifying\)/);
+  assert.match(r.stderr, /Verify step/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('done <item in review> --changes when the item already sits where request-changes goes: the comment alone', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.actions.work['request-changes'] = '10102'; } });
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-11/comment']);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
+});
+
+test('done <item in review> --changes on my own item is allowed', async () => {
+  const env = epicEnv({ mutate: (seed) => { issue(seed, 'TEAM-11').assignee = 'acc-alex'; } });
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Alex Rivera Changes requested by Alex Rivera: rename the field']);
+});
+
+test('done <item in review> --changes --dry-run sends nothing', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stdout, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+});
+
+test('done <item in review> --changes with request-changes unset gives the workflow discover hint', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { delete config.actions.work['request-changes']; } });
+  const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /actions\.work\.request-changes is not set/);
+  assert.match(r.stderr, /jac workflow discover --write/);
+  assert.equal(writes(env).length, 0);
 });
