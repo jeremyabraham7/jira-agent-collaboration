@@ -536,3 +536,21 @@ test('done <item in review> --changes with request-changes unset gives the workf
   assert.match(r.stderr, /jac workflow discover --write/);
   assert.equal(writes(env).length, 0);
 });
+
+test('a verifier with an open Verify step on the item is sent to the step, before any write (dry run too)', async () => {
+  for (const dry of [false, true]) {
+    const env = epicEnv();
+    env.state.me = 'acc-jo'; // Jo holds TEAM-18, the open Verify step on TEAM-11
+    const r = await env.jac(['done', 'TEAM-11', '--changes', 'total wrong', ...(dry ? ['--dry-run'] : [])]);
+    assert.equal(r.code, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /TEAM-11 has your open Verify step TEAM-18/);
+    assert.match(r.stderr, /jac done TEAM-18 --changes "…"/);
+    assert.doesNotMatch(r.stdout, /DRY RUN/);
+    assert.equal(writes(env).length, 0);
+    assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  }
+  // Alex, with no Verify step on the item, hands back as designed.
+  const env = epicEnv();
+  assert.equal((await env.jac(['done', 'TEAM-11', '--changes', 'total wrong'])).code, 0);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+});

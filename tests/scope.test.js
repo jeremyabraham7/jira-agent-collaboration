@@ -390,7 +390,11 @@ test('an item under a configured Epic is in scope even when its key is in anothe
 });
 
 test('done <item in review> --changes on an item outside scope is refused with zero writes; --allow-outside hands it back', async () => {
-  const outside = (seed, config) => { labeledVerifyUnderOutside('In Review')(seed, config); };
+  // TEAM-93 (its Verify step) goes to Jo: a caller holding the step is sent to it instead.
+  const outside = (seed, config) => {
+    labeledVerifyUnderOutside('In Review')(seed, config);
+    seed.issues.find((i) => i.key === 'TEAM-93').assignee = 'acc-jo';
+  };
   const env = epicEnv({ mutate: outside });
   const r = await env.jac(['done', 'TEAM-91', '--changes', 'rename it']);
   assert.equal(r.code, 3, r.stdout + r.stderr);

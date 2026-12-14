@@ -484,7 +484,8 @@ test('gitlab: reviewer states not read (the /reviewers call failed) means unread
 // TEAM-11 is In Review (Sam's), with the open Verify step TEAM-18. PR #44 names it.
 const changesBy = (...logins) => logins.map((login) => ({ login, state: 'changes_requested' }));
 const pr44Changes = (o = {}) => cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: changesBy('jo-l'), ...o });
-const handBackText = /^@Sam Okafor Changes requested by Jo Lindqvist on PR #44 \(https:\/\/github\.com\/example\/app\/pull\/44\)/;
+// The name is a link, so the text read back shows the URL once.
+const handBackText = /^@Sam Okafor Changes requested by Jo Lindqvist on PR #44 \(https:\/\/github\.com\/example\/app\/pull\/44\)$/;
 
 test('without --apply an item in review whose pull request asks for changes needs a hand-back: the done command is printed', async () => {
   const env = epicEnv({ codeHost: fakeHost([pr44Changes()]) });
@@ -532,7 +533,7 @@ test('an item moved back into review by hand while the same changes stand is not
   assert.equal(r.code, 0, r.stderr);
   assert.equal(writes(env).length, before, 'no move, no second comment');
   assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
-  assert.match(r.stdout, /^PR #44: TEAM-11 was already handed back for these changes \(the comment is on it\): not moved; for a new round run: jac done TEAM-11 --changes 'see the review by Jo Lindqvist'$/m);
+  assert.match(r.stdout, /^PR #44: TEAM-11 was already handed back for PR #44 and not handed over again since: not moved; to hand back by hand: jac done TEAM-11 --changes 'see the review by Jo Lindqvist'$/m);
   assert.match(r.stdout, /1 already handed back/);
 });
 
@@ -576,7 +577,8 @@ test('a reviewer who re-requested or approved after changes: only a standing cha
   const two = epicEnv({ codeHost: fakeHost([pr44Changes({ reviewers: [...changesBy('jo-l', 'kim-d'), { login: 'sam-o', state: 'approved' }] })]) });
   const t = await two.jac(['sync-reviews', '--apply']);
   assert.equal(t.code, 0, t.stderr);
-  assert.match(commentTexts(two, 'TEAM-11')[0], /^@Sam Okafor Changes requested by Jo Lindqvist and kim-d on PR #44 /);
+  // kim-d is not a configured person: only the team reviewer is named.
+  assert.match(commentTexts(two, 'TEAM-11')[0], /^@Sam Okafor Changes requested by Jo Lindqvist on PR #44 /);
 });
 
 test('a draft pull request never hands back, even with --include-drafts; a flagged item is reported, not moved', async () => {
@@ -650,10 +652,111 @@ test('a hand-back and a hand-off in one run: every read first; one Jira refusal 
   assert.match(r.stdout, /^written: moved TEAM-10 to In Review$/m);
   assert.match(r.stdout, /^to finish: jac sync-reviews --apply$/m);
   // Every read (comments for the duplicate check, transitions) came before the first write.
+  const isRead = (c) => c.method === 'GET' && /\/(comment|transitions|changelog)$/.test(c.path.split('?')[0]);
   const firstWrite = env.calls.findIndex((c) => c.method === 'POST' && c.path.endsWith('/transitions'));
-  assert.ok(env.calls.slice(firstWrite).every((c) => c.method === 'POST' || c.path.endsWith('/search/jql') || !/comment|transitions|changelog/.test(c.path)), 'no read after the first write');
+  const lastRead = env.calls.map(isRead).lastIndexOf(true);
+  assert.ok(firstWrite > 0 && lastRead >= 0, 'both reads and a write happened');
+  assert.ok(lastRead < firstWrite, `read at ${lastRead} after the first write at ${firstWrite}`);
   // The re-run converges.
   const again = await env.jac(['sync-reviews', '--apply']);
   assert.equal(again.code, 0, again.stderr);
   assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+});
+
+// ---- fix round 1 -----------------------------------------------------------------
+
+test('round two: after a hand-off with link, a new changes-requested review hands back again', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]) });
+  assert.equal((await env.jac(['sync-reviews', '--apply'])).code, 0);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  // The author re-requests jo-l and hands over again with link.
+  env.deps.codeHost = fakeHost([pr44Changes({ reviewers: requested('jo-l') })]);
+  assert.equal((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo'])).code, 0);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
+  // jo-l asks for changes again.
+  env.deps.codeHost = fakeHost([pr44Changes()]);
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  const texts = commentTexts(env, 'TEAM-11');
+  assert.equal(texts.length, 3);
+  assert.match(texts[2], handBackText);
+  assert.match(r.stdout, /1 moved back/);
+});
+
+test('drag-back: another lead running --apply does not post a second hand-back', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]) });
+  assert.equal((await env.jac(['sync-reviews', '--apply'])).code, 0);
+  env.state.issueByKey('TEAM-11').status = 'In Review';
+  env.state.me = 'acc-sam'; // a different person runs it now
+  const before = writes(env).length;
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, before);
+  assert.match(r.stdout, /1 already handed back/);
+});
+
+test('the hand-back is matched by the change request URL, not its display name', async () => {
+  // A hand-back posted from a checkout whose home is example/web names PR example/app#44.
+  const seeded = (seed) => {
+    issue(seed, 'TEAM-11').comments = [{ author: 'acc-jo', body: '@sam Changes requested by Jo Lindqvist on PR example/app#44 (https://github.com/example/app/pull/44)', created: '2026-11-22T10:00:00.000Z' }];
+  };
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: seeded });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stdout, /1 already handed back/);
+
+  // From a checkout whose home project is example/web, a hand-back naming PR #44 still matches.
+  const web = epicEnv({
+    remote: 'git@github.com:example/web.git',
+    codeHost: fakeHost([pr44Changes()], { project: 'example/web' }),
+    mutate: (seed, config) => {
+      config.codeHost.projects = ['example/app', 'example/web'];
+      issue(seed, 'TEAM-11').comments = [{ author: 'acc-jo', body: '@sam Changes requested by Jo Lindqvist on PR #44 (https://github.com/example/app/pull/44)', created: '2026-11-22T10:00:00.000Z' }];
+    },
+  });
+  const w = await web.jac(['sync-reviews', '--apply']);
+  assert.equal(w.code, 0, w.stderr);
+  assert.equal(writes(web).length, 0);
+  assert.match(w.stdout, /PR example\/app#44: TEAM-11 was already handed back/);
+
+  // Another pull request's URL (pull/4 is a prefix of pull/44) does not count.
+  const other = epicEnv({
+    codeHost: fakeHost([pr44Changes()]),
+    mutate: (seed) => { issue(seed, 'TEAM-11').comments = [{ author: 'acc-jo', body: 'Changes requested by Jo Lindqvist on PR #4 (https://github.com/example/app/pull/4)', created: '2026-11-22T10:00:00.000Z' }]; },
+  });
+  assert.equal((await other.jac(['sync-reviews', '--apply'])).code, 0);
+  assert.equal(statusOf(other, 'TEAM-11'), 'In Progress');
+});
+
+test('changes requested only by a login not in people is reported with the done command, never moved', async () => {
+  const bot = epicEnv({ codeHost: fakeHost([pr44Changes({ reviewers: changesBy('lint-bot') })]) });
+  const r = await bot.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(bot).length, 0);
+  assert.equal(statusOf(bot, 'TEAM-11'), 'In Review');
+  assert.match(r.stdout, /^PR #44 needs a hand-back: TEAM-11 is In Review and lint-bot \(not in people\) requested changes; not moved automatically \(only a configured person's review hands back\); run: jac done TEAM-11 --changes 'see the review by lint-bot'$/m);
+  assert.match(r.stdout, /1 to hand back by hand/);
+
+  // A configured reviewer still pending and a bot asking for changes: not moved.
+  const pending = epicEnv({ codeHost: fakeHost([pr44Changes({ reviewers: [...requested('jo-l'), ...changesBy('lint-bot')] })]) });
+  const p = await pending.jac(['sync-reviews', '--apply']);
+  assert.equal(p.code, 0, p.stderr);
+  assert.equal(writes(pending).length, 0);
+
+  // A configured reviewer asking for changes while another configured one approved: moved.
+  const team = epicEnv({ codeHost: fakeHost([pr44Changes({ reviewers: [...changesBy('jo-l'), { login: 'alex-r', state: 'approved' }] })]) });
+  const t = await team.jac(['sync-reviews', '--apply']);
+  assert.equal(t.code, 0, t.stderr);
+  assert.equal(statusOf(team, 'TEAM-11'), 'In Progress');
+});
+
+test('an unassigned item is handed back with no mention, and the output says so', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: (seed) => { delete issue(seed, 'TEAM-11').assignee; } });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), ['Changes requested by Jo Lindqvist on PR #44 (https://github.com/example/app/pull/44)']);
+  assert.match(r.stdout, /^PR #44: moved TEAM-11 back to In Progress; Jo Lindqvist requested changes \(no owner to mention\)$/m);
 });

@@ -544,3 +544,10 @@ test('a re-requested or approved review, a draft, or an item still in review is 
   const r = await inReview.jac(['next', '--for', 'sam']);
   assert.doesNotMatch(r.stdout, /changes requested/);
 });
+
+test('next labels a login not in people, and joins reviewer names with "and"', async () => {
+  const env = handedBack([{ login: 'jo-l', state: 'changes_requested' }, { login: 'lint-bot', state: 'changes_requested' }]);
+  const r = await env.jac(['next', '--for', 'sam']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /· changes requested on PR #44 by Jo Lindqvist and lint-bot \(not in people\)$/m);
+});
