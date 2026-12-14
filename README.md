@@ -520,6 +520,28 @@ Three lanes for a change that is ready:
 
 When unsure between hold and notify: notify.
 
+### Review hand-off and hand-back
+
+The hand-off: `jac link <item> --hand-to sam` moves the item to review (owner
+still assignee) with one comment, `@sam please review PR #41: <title> (<url>)`.
+What happens after the review:
+
+| Outcome | What jac writes to Jira |
+| --- | --- |
+| Approved | Nothing. The owner merges, then runs `jac done <item>`. |
+| Changes requested | The item moves back with `request-changes` and one comment mentioning the owner: `Changes requested by <reviewer> on PR #41 (<url>)` from `sync-reviews --apply`, or `Changes requested by <you> on PR #41: <what>` from `jac done <item> --changes "<what>"` run by the reviewer. |
+| Merged | Nothing from the review; the owner runs `jac done <item>`. |
+
+jac never reassigns the item and never copies the review into Jira. The status
+says who acts next (in review: the reviewer; back in progress: the owner), and
+the pull/merge request is the record of what was said: a second copy in Jira
+would drift from it and notify everyone on the issue twice. The hand-back
+comment is only a pointer. The owner sees the item under "Waiting on you" in
+`jac next`, with who asked for changes. Once they push fixes and re-request the
+review, `jac link <item> --hand-to <reviewer>` hands it over again
+(`sync-reviews` prints that command; it never moves a handed-back item into
+review by itself).
+
 ## Epics: jac never moves one
 
 jac never changes an Epic's status. `drift` reports an Epic whose status
@@ -558,7 +580,7 @@ goes there. Only these commands move an issue, and never an Epic:
 | `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you. Run it on your own or unassigned work; ask before starting someone else's | `start` |
 | `work.submit-review` | an item to review | `link --hand-to` (review), `sync-reviews --apply` |
 | `work.submit-verify` | an item to verifying (`verify.mode: "status"` only) | `link --for verify` |
-| `work.request-changes` | an item back to its owner | `done --changes` |
+| `work.request-changes` | an item back to its owner, from review or verifying (never reassigned) | `done --changes` (on a Verify step, an item in review, or an item in verifying in status mode), `sync-reviews --apply` (an item in review whose pull/merge request asks for changes) |
 | `work.close`, `step.close` | an item, need, step or decision to done | `done`, `decide` |
 
 `start` leaves an issue already in the start status, or past it (in review,
@@ -586,7 +608,10 @@ listed as `unmapped`. Unmapped means:
   category: `new` reads as backlog, In Progress as developing, Done as done.
 - `sync-reviews --apply` never moves an item out of an unmapped status. It moves
   an item into review only from a status mapped `backlog` or `developing`, so
-  a hold status such as "Parked" is left alone.
+  a hold status such as "Parked" is left alone, and hands one back only from a
+  status mapped `in-review`. `done <item> --changes` likewise counts an item as
+  under review only in a status mapped `in-review` (or `verifying`, in status
+  mode).
 - `sync-reviews --apply`'s hand-back check (an item a verifier sent back is not
   moved into review again) counts a move only from a status with an explicit
   `in-review` or `verifying` stage, to a status that is not in-review,
@@ -660,6 +685,8 @@ comments only for these, and never to record a link:
 | `Flagged by jac: <reason>`: the flag reason | `block`, `link --hold` |
 | `Self-reviewed PR #41: <why>` / `PR #41 reviewed with <how>.`: a review outcome | `link --self-review`, `link --reviewed` |
 | `@alex Verified by <name>.` / `@alex Changes requested by <name>: <what>`: the hand-back to the owner | `done` on a Verify step (or `done --changes` in status mode) |
+| `@alex Changes requested by <name> on PR #41: <what>`: the code-review hand-back, on the move back | `done <item in review> --changes` (the pull/merge request named when the item has exactly one open one) |
+| `@alex Changes requested by <reviewer> on PR #41 (<url>)`: the same hand-back, from the code host's review state, on the move back | `sync-reviews --apply` (its one comment; a hand-off it applies writes none) |
 | `Decided by <name>: <answer>`: a decision's answer, on the closing transition | `decide` |
 | The closing note, on the closing transition | `done --note` |
 | `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker (in scope only; for an outside issue the text is printed instead) |
@@ -674,7 +701,8 @@ host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`
 means an issue), and with no provider configured nothing links.
 
 A comment jac already posted on the item, word for word, is not posted again
-when `link` is re-run.
+when `link` is re-run. `sync-reviews --apply` does not hand an item back again
+when you already posted the same hand-back comment on it.
 
 ## Nudges
 
@@ -829,6 +857,16 @@ The implementation adds these assumptions, each made in one place:
   `drift` read recently merged pull requests this way).
 - GitHub keeps a team review request in `reviewRequests` after one team member
   reviews, and `latestReviews` does not hide a re-request.
+- GitHub's `reviewRequests` lists only pending requests: a submitted review
+  removes the reviewer's request and a re-request adds it back. So a login in
+  both `reviewRequests` and `latestReviews` reads as `requested` (re-requested
+  after its latest review), not as that review's state. `latestReviews` holds
+  each reviewer's latest review, so a later approval by a reviewer who asked
+  for changes reads as `approved`. `sync-reviews` hands an item back, and
+  `next` shows it under "Waiting on you", from these states.
+- GitLab sets a reviewer's `/reviewers` state back to `unreviewed` when review
+  is re-requested (jac reads it as `requested`), and `requested_changes`
+  stays until then or until that reviewer approves.
 
 **GitLab REST**
 
