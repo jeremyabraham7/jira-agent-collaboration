@@ -529,7 +529,7 @@ What happens after the review:
 | Outcome | What jac writes to Jira |
 | --- | --- |
 | Approved | Nothing. The owner merges, then runs `jac done <item>`. |
-| Changes requested | The item moves back with `request-changes` and one comment mentioning the owner: `Changes requested by <reviewer> on PR #41 (<url>)` from `sync-reviews --apply`, or `Changes requested by <you> on PR #41: <what>` from `jac done <item> --changes "<what>"` run by the reviewer. |
+| Changes requested | The item moves back with `request-changes` and one comment mentioning the owner: `Changes requested by <reviewer> on PR #41 (<url>)` from `sync-reviews --apply` (only when the reviewer is a configured person in `people`; a bot or anyone else is reported with the command to run), or `Changes requested by <you> on PR #41: <what>` from `jac done <item> --changes "<what>"` run by the reviewer. |
 | Merged | Nothing from the review; the owner runs `jac done <item>`. |
 
 jac never reassigns the item and never copies the review into Jira. The status
@@ -540,7 +540,12 @@ comment is only a pointer. The owner sees the item under "Waiting on you" in
 `jac next`, with who asked for changes. Once they push fixes and re-request the
 review, `jac link <item> --hand-to <reviewer>` hands it over again
 (`sync-reviews` prints that command; it never moves a handed-back item into
-review by itself).
+review by itself). If the reviewer asks for changes again, the next
+`sync-reviews --apply` hands it back again: a pull/merge request counts as
+already handed back only while its last hand-back comment is newer than its
+last `please review` hand-off comment, matched by its URL. An item dragged back
+into review by hand, with no new hand-off, is therefore not handed back twice,
+whoever runs `sync-reviews`.
 
 ## Epics: jac never moves one
 
@@ -701,8 +706,9 @@ host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`
 means an issue), and with no provider configured nothing links.
 
 A comment jac already posted on the item, word for word, is not posted again
-when `link` is re-run. `sync-reviews --apply` does not hand an item back again
-when you already posted the same hand-back comment on it.
+when `link` is re-run. `sync-reviews --apply` does not hand a pull/merge
+request back again until a newer hand-off comment for it exists (see "Review
+hand-off and hand-back").
 
 ## Nudges
 

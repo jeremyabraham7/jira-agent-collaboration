@@ -233,8 +233,11 @@ out, each issue listed once in this order of precedence:
   open pull/merge request asks changes on (a reviewer's latest state is
   changes requested, so the review came back to them), with
   `changes requested on PR #44 by <reviewer>` and, in `--json`,
-  `changesRequested: [{ name, url, by }]` (a blocked or flagged one stays in
-  Waiting on others); open pull/merge requests requesting their
+  `changesRequested: [{ name, url, by }]`, a login not in `people` shown as
+  `<login> (not in people)` (a blocked or flagged one stays in Waiting on
+  others). Known gaps: Verify-step hand-backs are not listed here; on GitLab
+  the start-of-session digest does not show hand-backs, and an owner who is not
+  the merge request's author does not see one; open pull/merge requests requesting their
   review that name an open item on the board. A request counts only when the
   reviewers' states were read: on GitLab `next` reads them in detail, and one
   still unread is left out.
@@ -417,7 +420,9 @@ screen has the field) and the note as its comment.
   named when the item has exactly one open one that jac can read; when there
   are several, or the code host cannot be read, the comment leaves it out
   rather than failing. The item is not closed or reassigned, and its open
-  Verify steps stay open. An item already in the `request-changes` target
+  Verify steps stay open. When you hold an open Verify step on the item,
+  `--changes` on the item is refused (nothing written, dry runs too) with
+  `jac done <step> --changes "…"`: your step hands back and closes. An item already in the `request-changes` target
   status gets the comment alone. Handing back your own item is allowed.
   Use it as a reviewer who requested changes on the pull/merge request, when
   the team does not run `sync-reviews --apply`; write one line in Jira and keep
@@ -549,13 +554,22 @@ review with `work.submit-review`, writing nothing else (no comment, no step,
 never the code host), and each needs-hand-back item back with
 `work.request-changes`. A hand-back is the one write with a comment: the
 transition carries `@<owner> Changes requested by <reviewer> on PR #41 (<url>)`
-(every pull/merge request asking changes on the item, in one comment). It is a
-pointer: the review stays on the pull/merge request, and nobody is reassigned.
-A hand-back is not made for a flagged item (reported), nor when you already
-posted that same comment on the item (`already handed back`: the item went back
-to review without the review being re-requested; for a new round, run the
-printed `jac done … --changes`). A handed-back item is no longer in review, so
-a second run writes nothing; once the author re-requests review, the
+(every pull/merge request asking changes on the item, in one comment; the
+name links to the URL). It is a pointer: the review stays on the pull/merge
+request, and nobody is reassigned. Only changes requested by a configured
+person (`people.<alias>.login`) hand back automatically, even while another
+configured reviewer approved. Changes requested only by a login not in
+`people` (a bot, a drive-by reviewer) are reported as `to hand back by hand`,
+with the `jac done … --changes` command, and never moved. A hand-back is also
+not made for a flagged item (reported), nor for a pull/merge request already
+handed back and not handed over since (`already handed back`): a comment on the
+item containing `Changes requested by` and the pull/merge request's URL is
+newer than every comment containing ` please review ` and that URL (the
+`link --hand-to` hand-off). Comments match by URL, whoever posted them and
+whatever name they use. So an item dragged back into review by hand stays put,
+and a second round (re-requested, handed over again with `jac link … --hand-to`,
+changes requested again) hands back again. A handed-back item is no longer in
+review, so a second run writes nothing; once the author re-requests review, the
 `jac link … --hand-to` it prints hands it over again. Hand-offs never move:
 
 - an item handed back earlier: its Jira status history shows a move from a

@@ -12,10 +12,15 @@ Behavior changes to know before upgrading:
   that item) has a reviewer whose latest state is changes requested moves with
   `actions.work.request-changes`, and the transition carries one comment
   mentioning the owner: `Changes requested by <reviewer> on PR #41 (<url>)`.
-  Until now `--apply` only moved items into review and never commented. A
-  flagged item is reported, not moved, and an item that already has that same
-  comment from you is not handed back again. Without `--apply` these show as
-  `needs a hand-back` with the `jac done … --changes` command to run.
+  Until now `--apply` only moved items into review and never commented. Only
+  changes requested by a configured person (`people`) hand back automatically;
+  changes requested only by anyone else (a bot, say) are reported with the
+  command to run. A flagged item is reported, not moved. A pull/merge request
+  whose last hand-back comment is newer than its last `please review` hand-off
+  comment (matched by URL, whoever posted) is not handed back again, so an item
+  dragged back to review by hand is left alone while a second review round,
+  handed over again with `jac link`, hands back again. Without `--apply` these
+  show as `needs a hand-back` with the `jac done … --changes` command to run.
 - **A GitHub reviewer who was re-requested reads as `requested`.** A login in
   both `reviewRequests` and `latestReviews` used to take its review's state; a
   pending request is newer than any review, so it now wins. `next`, `focus`,
@@ -37,6 +42,8 @@ Behavior changes to know before upgrading:
   pull/merge request named when the item has exactly one open one jac can
   read). The item is not closed or reassigned, and its open Verify steps stay
   open. An item already in the request-changes status gets the comment alone.
+  A caller holding an open Verify step on the item is refused and pointed at
+  `jac done <step> --changes`.
 - `sync-reviews` reports and (with `--apply`) makes the code-review hand-back
   described above. On GitLab the merge requests of items in review are read in
   detail; one whose reviewer states could not be read never hands back.
