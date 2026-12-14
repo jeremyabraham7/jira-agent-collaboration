@@ -503,3 +503,44 @@ test('crForItem and itemKeysOf match change requests to board items', async () =
   assert.deepEqual(crForItem([a, b, c], 'team-11').map((x) => x.id), [1, 2]);
   assert.deepEqual(crForItem([a, b], 'TEAM-12'), []);
 });
+
+// ---- after a hand-back --------------------------------------------------------
+// TEAM-11 (Sam's) was handed back to In Progress; PR #44 (by sam-o) names it and
+// jo-l's latest review asks for changes.
+const handedBack = (reviewers = [{ login: 'jo-l', state: 'changes_requested' }], o = {}, hostOptions = {}) => epicEnv({
+  codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', author: { login: 'sam-o' }, reviewers, ...o })], hostOptions),
+  mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-11').status = 'In Progress'; },
+});
+
+test('the owner sees an item whose review asks for changes under waiting on you, with who asked', async () => {
+  const env = handedBack();
+  const r = await env.jac(['next', '--for', 'sam']);
+  assert.equal(r.code, 0, r.stderr);
+  const waiting = r.stdout.split('\n\n').find((b) => b.startsWith('Waiting on you'));
+  assert.ok(waiting, r.stdout);
+  assert.match(waiting, /^ {2}TEAM-11 Work Address autocomplete — Sam Okafor · undated · changes requested on PR #44 by Jo Lindqvist$/m);
+  assert.doesNotMatch(r.stdout.split('\n\n').find((b) => b.startsWith('Yours')) || '', /TEAM-11/);
+
+  const json = JSON.parse((await env.jac(['next', '--for', 'sam', '--json'])).stdout);
+  const entry = json.waitingOnYou.find((v) => v.key === 'TEAM-11');
+  assert.deepEqual(entry.changesRequested, [{ name: 'PR #44', url: 'https://github.com/example/app/pull/44', by: ['Jo Lindqvist'] }]);
+});
+
+test('a re-requested or approved review, a draft, or an item still in review is not a hand-back for next', async () => {
+  for (const env of [
+    handedBack([{ login: 'jo-l', state: 'requested' }]),
+    handedBack([{ login: 'jo-l', state: 'approved' }]),
+    // GitLab states never read (the /reviewers call failed): not guessed.
+    handedBack(undefined, {}, { reviewerStatesRead: false }),
+    handedBack(undefined, { draft: true }),
+  ]) {
+    const r = await env.jac(['next', '--for', 'sam']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /changes requested/);
+    assert.match(r.stdout.split('\n\n').find((b) => b.startsWith('Yours')), /TEAM-11/);
+  }
+  // Still In Review: it waits on the reviewer (sync-reviews or done --changes hands it back).
+  const inReview = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'changes_requested' }] })]) });
+  const r = await inReview.jac(['next', '--for', 'sam']);
+  assert.doesNotMatch(r.stdout, /changes requested/);
+});
