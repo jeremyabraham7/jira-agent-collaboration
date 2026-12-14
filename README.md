@@ -972,6 +972,17 @@ takes outside pull requests:
   comment you posted. This matters when outside contributors can open pull or
   merge requests on your repository.
 
+- **The automatic review hand-back reads its own comments to avoid repeating
+  itself.** `sync-reviews --apply` treats an item as already handed back when
+  its last "Changes requested by" comment for that pull/merge request is newer
+  than the last "please review" comment for it. If someone deletes or edits
+  the hand-back comment, the item can be handed back once more; if someone
+  deletes or edits the hand-off comment, a later hand-back can be missed, and
+  the reviewer runs `jac done <item> --changes` by hand. A person's own
+  comment that contains "please review" and the pull/merge request's URL has
+  the same effect as a hand-off. Each such case costs at most one extra move
+  and comment, never one per run.
+
 - **The origin remote's host is trusted as the code host.** When a repository's
   `.jira-agent.json` sets `codeHost.provider` and the origin remote points at a
   host other than github.com or gitlab.com, jac runs `gh` or `glab` against
