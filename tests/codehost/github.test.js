@@ -174,23 +174,35 @@ test('state maps OPEN, MERGED and CLOSED; approval is null without a review deci
   assert.equal((await detailOf({ reviewDecision: 'CHANGES_REQUESTED' })).approval.approved, false);
 });
 
-test('reviewers: one entry per login, a newer review replaces a request', async () => {
+test('reviewers: one entry per login; a review replaces nothing a pending request says', async () => {
+  // gh's reviewRequests holds only pending requests: submitting a review removes
+  // the reviewer's request, and re-requesting adds it back. So a login in both
+  // lists was asked again after its latest review: the request is the newer fact.
   const cr = await detailOf({
-    reviewRequests: [{ login: 'alex-r' }, { login: 'jo-k' }, { slug: 'platform' }, { name: 'Design' }],
+    reviewRequests: [{ login: 'alex-r' }, { slug: 'platform' }, { name: 'Design' }],
     latestReviews: [
       { author: { login: 'jo-k' }, state: 'CHANGES_REQUESTED' },
       { author: { login: 'sam-o' }, state: 'COMMENTED' },
-      { author: { login: 'alex-r' }, state: 'APPROVED' },
+      { author: { login: 'alex-r' }, state: 'CHANGES_REQUESTED' },
+      { author: { login: 'lee-v' }, state: 'APPROVED' },
       { author: null, state: 'APPROVED' },
     ],
   });
   assert.deepEqual(cr.reviewers, [
-    { login: 'alex-r', state: 'approved' },
-    { login: 'jo-k', state: 'changes_requested' },
+    { login: 'alex-r', state: 'requested' },
     { login: 'platform', state: 'requested' },
     { login: 'Design', state: 'requested' },
+    { login: 'jo-k', state: 'changes_requested' },
     { login: 'sam-o', state: 'reviewed' },
+    { login: 'lee-v', state: 'approved' },
   ]);
+});
+
+test('reviewers: the recorded-shape fixture of a re-requested review reads as requested', async () => {
+  const recorded = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'gh-pr-view-rerequested.json'), 'utf8'));
+  const host = createGithubHost({ exec: async (cmd, args) => (args[0] === 'auth' ? '' : recorded.stdout), projectKey: 'TEAM' });
+  const cr = await host.get('example/app', 43, { detail: true });
+  assert.deepEqual(cr.reviewers, [{ login: 'jo-k', state: 'requested' }, { login: 'lee-v', state: 'changes_requested' }]);
 });
 
 test('a missing gh is "not installed"; any other auth failure is "not authenticated"; a timeout is "timed out"', async () => {
