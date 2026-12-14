@@ -388,3 +388,20 @@ test('an item under a configured Epic is in scope even when its key is in anothe
   assert.equal((await scopeOf(ctx, { key: 'OPS-7', parentKey: 'TEAM-1', isSubtask: false, labels: [] })).inScope, true);
   assert.equal((await scopeOf(ctx, { key: 'OPS-8', parentKey: 'OPS-1', isSubtask: false, labels: [] })).inScope, false);
 });
+
+test('done <item in review> --changes on an item outside scope is refused with zero writes; --allow-outside hands it back', async () => {
+  // TEAM-93 (its Verify step) goes to Jo: a caller holding the step is sent to it instead.
+  const outside = (seed, config) => {
+    labeledVerifyUnderOutside('In Review')(seed, config);
+    seed.issues.find((i) => i.key === 'TEAM-93').assignee = 'acc-jo';
+  };
+  const env = epicEnv({ mutate: outside });
+  const r = await env.jac(['done', 'TEAM-91', '--changes', 'rename it']);
+  assert.equal(r.code, 3, r.stdout + r.stderr);
+  assert.match(r.stderr, /^refused: TEAM-91 is outside this board's scope/m);
+  assert.equal(writes(env).length, 0);
+  const allowed = epicEnv({ mutate: outside });
+  const a = await allowed.jac(['done', 'TEAM-91', '--changes', 'rename it', '--allow-outside']);
+  assert.equal(a.code, 0, a.stderr);
+  assert.equal(allowed.state.issueByKey('TEAM-91').status, 'In Progress');
+});

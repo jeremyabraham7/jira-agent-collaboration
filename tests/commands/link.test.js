@@ -369,11 +369,11 @@ test('end to end in status mode: link, verify, changes requested, relink, approv
   assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
 });
 
-test('done --changes in status mode is refused for an item that is not in Verifying, and writes nothing', async () => {
+test('done --changes in status mode is refused for an item that is not in review or Verifying, and writes nothing', async () => {
   const env = githubEnv({ mutate: statusMode });
   const r = await env.jac(['done', 'TEAM-10', '--changes', 'rename it']);
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /--changes is only for a Verify step/);
+  assert.match(r.stderr, /TEAM-10 is In Progress \(stage developing\): --changes hands back an item under review or verifying/);
   assert.equal(writes(env).length, 0);
 });
 

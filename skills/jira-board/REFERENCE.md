@@ -229,7 +229,15 @@ out, each issue listed once in this order of precedence:
   mode.
 - **Waiting on you:** Verify steps, needs and decisions assigned to them; items
   in review or verifying whose reviewer field names them, when no open Verify
-  step names someone (status mode); open pull/merge requests requesting their
+  step names someone (status mode); their items in a developing status that an
+  open pull/merge request asks changes on (a reviewer's latest state is
+  changes requested, so the review came back to them), with
+  `changes requested on PR #44 by <reviewer>` and, in `--json`,
+  `changesRequested: [{ name, url, by }]`, a login not in `people` shown as
+  `<login> (not in people)` (a blocked or flagged one stays in Waiting on
+  others). Known gaps: Verify-step hand-backs are not listed here; on GitLab
+  the start-of-session digest does not show hand-backs, and an owner who is not
+  the merge request's author does not see one; open pull/merge requests requesting their
   review that name an open item on the board. A request counts only when the
   reviewers' states were read: on GitLab `next` reads them in detail, and one
   still unread is left out.
@@ -404,6 +412,24 @@ screen has the field) and the note as its comment.
   comment is posted.
 - In `verify.mode: "status"`, `done <item> --changes "<what>"` on an item in a
   verifying status moves it back with the same comment.
+- **Code-review hand-back:** `done <item> --changes "<what>"` on an item in
+  review (a status `statuses` maps to the `in-review` stage; an unmapped status
+  never is) moves it back with `request-changes`, and the transition carries
+  one comment mentioning the owner (the assignee):
+  `Changes requested by <you> on PR #41: <what>`. The pull/merge request is
+  named when the item has exactly one open one that jac can read; when there
+  are several, or the code host cannot be read, the comment leaves it out
+  rather than failing. The item is not closed or reassigned, and its open
+  Verify steps stay open. When you hold an open Verify step on the item,
+  `--changes` on the item is refused (nothing written, dry runs too) with
+  `jac done <step> --changes "…"`: your step hands back and closes. An item already in the `request-changes` target
+  status gets the comment alone. Handing back your own item is allowed.
+  Use it as a reviewer who requested changes on the pull/merge request, when
+  the team does not run `sync-reviews --apply`; write one line in Jira and keep
+  the review itself on the pull/merge request.
+- `--changes` on anything else is refused with the issue's status and stage. In
+  `verify.mode: "subtask"` an item in a verifying status is refused too: its
+  Verify step hands back.
 - An Epic is refused (jac never moves one); a decision goes to `decide`.
 - Prints comments by others since your last read first. Closing an issue that
   was the last open blocker of others pings each (`Unblocked: …`) and clears
@@ -510,15 +536,41 @@ branch:
 
 - names no item: the `jac link` to run once the key is in the title;
 - names two or more items: reported, nothing placed;
-- its one item is closed: skipped; already in review or verifying: in step;
+- its one item is closed: skipped; already in review or verifying: in step
+  (an approved pull/merge request with its item in review is in step: approval
+  writes nothing);
+- its one item is in review, the pull/merge request is open and not a draft
+  (not even with `--include-drafts`), and at least one reviewer's latest state
+  is changes requested (a re-request or a later approval by that reviewer
+  supersedes it): needs a hand-back, with the `jac done <item> --changes …` to
+  run;
 - its one item is in backlog or developing and a reviewer is requested: needs a
   hand-off, with the `jac link … --hand-to` to run;
 - its one item is in backlog or developing and nobody is requested (an approval
   or a changes-requested review is an outcome, not a request): left as is.
 
-`--apply` only places an item named by exactly one key into review: it moves
-each needs-hand-off item with `work.submit-review`, and writes nothing else
-(no comment, no step, never the code host). It never moves:
+`--apply` moves an item named by exactly one key: each needs-hand-off item into
+review with `work.submit-review`, writing nothing else (no comment, no step,
+never the code host), and each needs-hand-back item back with
+`work.request-changes`. A hand-back is the one write with a comment: the
+transition carries `@<owner> Changes requested by <reviewer> on PR #41 (<url>)`
+(every pull/merge request asking changes on the item, in one comment; the
+name links to the URL). It is a pointer: the review stays on the pull/merge
+request, and nobody is reassigned. Only changes requested by a configured
+person (`people.<alias>.login`) hand back automatically, even while another
+configured reviewer approved. Changes requested only by a login not in
+`people` (a bot, a drive-by reviewer) are reported as `to hand back by hand`,
+with the `jac done … --changes` command, and never moved. A hand-back is also
+not made for a flagged item (reported), nor for a pull/merge request already
+handed back and not handed over since (`already handed back`): a comment on the
+item containing `Changes requested by` and the pull/merge request's URL is
+newer than every comment containing ` please review ` and that URL (the
+`link --hand-to` hand-off). Comments match by URL, whoever posted them and
+whatever name they use. So an item dragged back into review by hand stays put,
+and a second round (re-requested, handed over again with `jac link … --hand-to`,
+changes requested again) hands back again. A handed-back item is no longer in
+review, so a second run writes nothing; once the author re-requests review, the
+`jac link … --hand-to` it prints hands it over again. Hand-offs never move:
 
 - an item handed back earlier: its Jira status history shows a move from a
   status mapped `in-review` or `verifying` to one that is not in-review,
@@ -534,7 +586,9 @@ each needs-hand-off item with `work.submit-review`, and writes nothing else
 - a merge request whose reviewer states could not be read (GitLab): skipped
   with a warning;
 - a merge request the GitLab detail read shows merged, closed or a draft (a
-  draft only without `--include-drafts`): skipped and said.
+  draft only without `--include-drafts`): skipped and said. On GitLab the
+  merge requests of items in review are read in detail too; one whose
+  reviewer states could not be read never hands back.
 
 It reads the board fresh and does every read before the first write; an item
 Jira will not move is reported, the others still move, and the exit code is 1.

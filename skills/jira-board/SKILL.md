@@ -20,8 +20,8 @@ credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
 - You open a pull/merge request, finish a review or verification, need an
   answer, record a decision, or depend on someone: record it with the commands
   below.
-- "What is waiting on sam?": `jac next --for sam`.
-- Not for planning: people create Epics in Jira.
+- "What is waiting on sam?": `jac next --for sam`. Not for planning: people
+  create Epics in Jira.
 
 ## The board
 
@@ -67,14 +67,12 @@ Never create an item just to say something happened.
 - **Re-read the task** when a pull/merge request is opened, marked ready or
   merged: the issue, its comments since your last read, the Epic. `link`,
   `done` and `decide` print comments by others since your last word.
-- **Check who owns a branch before fixing on it.** If someone else is on it,
-  hand them the change instead.
+- **Check who owns a branch before fixing on it**; hand an owner the change.
 - **"Waiting on X" is only true while X's item or step is open.**
 - **An answered review is closed in the same session**, after any follow-up
   item is created and seen in `jac next`.
 - **What is opening comes before polish** (`jac opening`).
-- **Follow-ups on active work are dated now**: the next working day or two,
-  not pushed out.
+- **Follow-ups on active work are dated now**: the next working day or two.
 
 ## Pull/merge requests
 
@@ -96,6 +94,9 @@ The owner keeps the item; nobody is reassigned out of their own work.
    `--reviewed <how>`.
 4. The verifier finishes with `jac done <verify step>` (or `--changes "<what>"`
    to send the item back). The owner merges, then `jac done TEAM-14`.
+5. A reviewer who requested changes runs `jac done TEAM-14 --changes "<line>"`
+   (unless the team runs `sync-reviews --apply`): one pointer comment, the
+   review stays on the pull/merge request. Approval writes nothing.
 
 The ref defaults to the current branch's one open pull/merge request; give
 `#41`, `!12`, `example/app#41` or a URL otherwise. `jac sync-reviews` (a lead's
@@ -139,9 +140,8 @@ command) reports open pull/merge requests against the board.
 - Be concise: summary first, two lines on what it is and what is needed.
 - Dates: `add` picks them and prints why. Pass `--due` (`YYYY-MM-DD`, `soon`,
   `next-decide-by`) only when you know better.
-- A need is a bounded ask of one person, not a handover of your work.
-- Dry-run first: every write takes `--dry-run`, which prints the requests and
-  sends nothing. `jac <command> --help` prints usage and runs nothing.
+- Dry-run first: `--dry-run` prints a write's requests and sends nothing;
+  `jac <command> --help` prints usage and runs nothing.
 - A command that stops partway prints `written:` and `to finish:` lines. Run
   the `to finish:` lines; do not re-run an `add` (it would create the issue
   twice).

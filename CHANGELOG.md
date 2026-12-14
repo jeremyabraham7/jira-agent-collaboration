@@ -3,6 +3,60 @@
 Newest first. Versions follow semver; before 1.0, a change to default behavior
 is a minor bump. See "Releasing" in the README.
 
+## 0.4.0 - 2026-12-14
+
+Behavior changes to know before upgrading:
+
+- **`sync-reviews --apply` can now move an item back and post one comment.**
+  An item in review whose pull/merge request (open, not a draft, naming only
+  that item) has a reviewer whose latest state is changes requested moves with
+  `actions.work.request-changes`, and the transition carries one comment
+  mentioning the owner: `Changes requested by <reviewer> on PR #41 (<url>)`.
+  Until now `--apply` only moved items into review and never commented. Only
+  changes requested by a configured person (`people`) hand back automatically;
+  changes requested only by anyone else (a bot, say) are reported with the
+  command to run. A flagged item is reported, not moved. A pull/merge request
+  whose last hand-back comment is newer than its last `please review` hand-off
+  comment (matched by URL, whoever posted) is not handed back again, so an item
+  dragged back to review by hand is left alone while a second review round,
+  handed over again with `jac link`, hands back again. Without `--apply` these
+  show as `needs a hand-back` with the `jac done … --changes` command to run.
+- **A GitHub reviewer who was re-requested reads as `requested`.** A login in
+  both `reviewRequests` and `latestReviews` used to take its review's state; a
+  pending request is newer than any review, so it now wins. `next`, `focus`,
+  `opening` and `sync-reviews` see a re-requested reviewer as asked again.
+- **`next` lists an item of yours under "Waiting on you"** when it is in a
+  developing status and an open pull/merge request naming it has changes
+  requested, with `changes requested on PR #44 by <reviewer>` (and
+  `changesRequested` in `--json`). It used to sit in "Yours".
+- **`done --changes` refusals name the status and stage** (`TEAM-12 is In
+  Progress (stage developing): --changes hands back an item under review…`)
+  instead of `--changes is only for a Verify step`.
+
+### Added
+
+- `jac done <item> --changes "<what>"` on an item in review (a status mapped
+  to the `in-review` stage) hands it back: it moves with
+  `actions.work.request-changes` and the transition carries one comment
+  mentioning the owner, `Changes requested by <you> on PR #41: <what>` (the
+  pull/merge request named when the item has exactly one open one jac can
+  read). The item is not closed or reassigned, and its open Verify steps stay
+  open. An item already in the request-changes status gets the comment alone.
+  A caller holding an open Verify step on the item is refused and pointed at
+  `jac done <step> --changes`.
+- `sync-reviews` reports and (with `--apply`) makes the code-review hand-back
+  described above. On GitLab the merge requests of items in review are read in
+  detail; one whose reviewer states could not be read never hands back.
+- README: "Review hand-off and hand-back", what each review outcome writes
+  (approved: nothing; changes requested: a status move and one pointer
+  comment; merged: the owner runs `done`).
+
+### Changed
+
+- The status-moves and comments tables in the README, the `done`, `next` and
+  `sync-reviews` sections of REFERENCE.md, the skill's pull/merge request steps
+  and `jac done --help` cover the hand-back.
+
 ## 0.3.0 - 2026-12-11
 
 Behavior changes to know before upgrading:

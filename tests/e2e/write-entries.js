@@ -59,6 +59,8 @@ const orphan17 = (seed) => {
 };
 // sync-reviews --apply: PR #41 asks jo-l for a review while TEAM-10 is In Progress.
 const pr41Requested = () => fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }] })]);
+// sync-reviews --apply hand-back: PR #44 asks for changes while TEAM-11 is In Review.
+const pr44Changes = () => fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'changes_requested' }] })]);
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -102,6 +104,9 @@ const ENTRIES = [
     expect: [/DRY RUN DELETE \/rest\/api\/3\/issue\/TEAM-10\/remotelink\//, PROPERTY_DELETE('TEAM-10'), PROPERTY_DELETE('TEAM-17')],
   },
   { argv: ['sync-reviews', '--apply'], codeHost: pr41Requested(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
+  // Hand-backs of an item in review: by hand (naming its one PR), and by sync-reviews.
+  { argv: ['done', 'TEAM-11', '--changes', 'rename the field'], codeHost: pr44(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/] },
+  { argv: ['sync-reviews', '--apply'], codeHost: pr44Changes(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/, /Changes requested by Jo Lindqvist on /] },
   { argv: ['done', 'TEAM-11', '--changes', 'the total is wrong'], mutate: (seed, config) => { statusMode(seed, config); seed.issues.find((i) => i.key === 'TEAM-11').status = 'Verifying'; } },
 ];
 
