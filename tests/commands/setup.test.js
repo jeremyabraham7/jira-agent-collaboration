@@ -818,3 +818,21 @@ test('init prints a branch pattern example and the agents-snippet pointer, and w
   assert.match(r.stdout, /^ {2}5\. jac agents-snippet {14}a short block to paste into your AGENTS\.md or CLAUDE\.md \(init never writes it\)$/m);
   assert.deepEqual(fs.readdirSync(env.cwd).sort(), [...before, '.jira-agent.json'].sort());
 });
+
+test('doctor says, as one ok line, when Done is reached only through review and needs and decisions go through it', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      for (const type of ['Story', 'Task', 'Bug']) {
+        const flow = seed.workflows[type];
+        for (const from of ['To Do', 'In Progress', 'Parked']) flow[from] = flow[from].filter((t) => t.to !== 'Done');
+      }
+    },
+  });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.ok(lineFor(r.lines, /^ok {3}close work: Done \(10103\) is reached only from In Review; done on a need and decide go through actions\.work\.start and submit-review to close$/), r.stdout);
+  assert.doesNotMatch(r.stdout, /^fail .*reached only/m);
+  const direct = epicEnv();
+  devPanelHits(direct);
+  assert.doesNotMatch((await doctor(direct)).stdout, /reached only from/);
+});

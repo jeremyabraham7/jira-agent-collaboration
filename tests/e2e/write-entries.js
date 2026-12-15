@@ -28,6 +28,11 @@ const jacFlag17 = (seed) => {
 };
 const PROPERTY_PUT = /DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\/properties\/jac\.flag/;
 const PROPERTY_DELETE = (key) => new RegExp(`DRY RUN DELETE /rest/api/3/issue/${key}/properties/jac\\.flag`);
+// Tasks reach Done only from In Review (done on a need, decide go round).
+const reviewOnlyTasks = (seed) => {
+  const flow = seed.workflows.Task;
+  for (const from of ['To Do', 'In Progress', 'Parked']) flow[from] = flow[from].filter((t) => t.to !== 'Done');
+};
 // block on a change request reads it from the code host; unblock --from #57 needs a recorded wait.
 const pr57 = () => fakeHost([cr({ id: 57, title: 'API change' })]);
 const waitingOn57 = (seed) => {
@@ -89,6 +94,10 @@ const ENTRIES = [
   { argv: ['done', 'TEAM-18', '--changes', 'rename the field'] },
   { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Use the hosted checkout'] },
   { argv: ['decide', 'TEAM-20', '--by', 'alex', '--answer', 'Not needed', '--wont-do'] },
+  // A workflow that reaches Done only from In Review: done on a need and
+  // decide show the first move only (the next depend on the workflow).
+  { argv: ['done', 'TEAM-13', '--note', 'sent'], mutate: reviewOnlyTasks, expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/transitions/, /the moves after that depend on the workflow/], reject: [/"id": "31"/] },
+  { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Hosted', '--wont-do'], mutate: reviewOnlyTasks, expect: [/the moves after that depend on the workflow/], reject: [/Decided by/] },
   { argv: ['block', 'TEAM-10', '--on', 'TEAM-13'], expect: [PROPERTY_PUT] },
   { argv: ['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', 'needs the API change'], codeHost: pr57(), expect: [PROPERTY_PUT] },
   { argv: ['unblock', 'TEAM-17', '--from', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
