@@ -785,7 +785,7 @@ test('doctor says an unset start action only matters to jac start', async () => 
   devPanelHits(env);
   const r = await doctor(env);
   assert.equal(r.code, 0, r.stdout);
-  assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(jac start uses it, and done and decide on a way round to the close; start fails until it is set\)$/), r.stdout);
   assert.ok(lineFor(r.lines, /^ok {3}action step\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
 });
 

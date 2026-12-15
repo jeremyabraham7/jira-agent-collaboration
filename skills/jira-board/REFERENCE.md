@@ -168,8 +168,12 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   it was seen only from elsewhere; `warn … could not verify (no issue in
   <stages> to sample)` when no open issue sits in a starting stage. Required: `work.submit-review`, `work.request-changes`,
   `work.close`, `step.close`, plus `work.submit-verify` in status mode.
-  `work.start` and `step.start` are optional: only `jac start` uses them, and
-  an unset one is `ok … not set (only jac start uses it; start fails until it is set)`.
+  `work.start` and `step.start` are optional: `jac start` uses them (and
+  `done`/`decide` use `work.start` on a way round to the close); an unset one
+  is `ok … not set (…; start fails until it is set)`. When the sampled
+  transitions reach `work.close` only from review, one more `ok` line says so:
+  `close work: Done (10103) is reached only from In Review; done on a need and
+  decide go through actions.work.start and submit-review to close`.
 - **Resolutions:** both ids exist. Every distinct transition seen into the close
   status is checked: when its screen asks for a resolution, it must offer
   `resolutions.done` and, for work items, `resolutions.wontDo` (each a `fail`
@@ -488,6 +492,36 @@ screen has the field) and the note as its comment.
   `verify.mode: "subtask"` an item in a verifying status is refused too: its
   Verify step hands back.
 - An Epic is refused (jac never moves one); a decision goes to `decide`.
+- **A need whose workflow closes only from review** (Done reachable only from
+  In Review, as in many code workflows): when `close` is available, one
+  request as above. When it is not available from the current status, jac
+  goes round through the configured actions only: after each status it tries
+  `close`, then `actions.work.submit-review`, then `actions.work.start`, never
+  one action twice (To Do → In Progress → In Review → Done). The note and the
+  resolution ride only on the final close; the moves before it carry nothing
+  (no comment, no reassignment), and the Unblocked ping and the Epic
+  suggestion come once, after the close. The output names the path: `done
+  TEAM-13 (by way of In Progress, In Review)`. Jira lists only the
+  transitions out of the current status, so the moves after the first cannot
+  be resolved before the first write: a deliberate exception to "every
+  transition is resolved before the first write". The first move is resolved
+  first; with no path, nothing is written and the error gives the status, the
+  transitions available and what to fix. Transitions are read again after
+  each move; a run that stops partway prints `written:` and `to finish: jac
+  done TEAM-13 …` (the same command, which carries on from where the issue
+  is). Only "not available from here" goes round: an unset action, a
+  resolution jac cannot send, a validator or a permission refusal fail as
+  before. Under `--dry-run` only the first move prints, with `TEAM-13 cannot
+  close from To Do: first to In Progress; the moves after that depend on the
+  workflow`. Jira automations or notifications on entering review can fire on
+  the brief pass; a direct transition to Done in the workflow avoids the extra
+  moves. While a stopped run leaves a need in review, `next` and `focus`
+  show it `waiting: in review`; `sync-reviews` and the Stop hook go by
+  pull/merge requests and ignore it.
+- **A work item that cannot close from its status** is refused as before,
+  never passed through review, with the hint `the workflow has no transition
+  from <status> to Done; hand it to review with jac link <item> --hand-to
+  <person>, or move it in Jira`.
 - Prints comments by others since your last read first. Closing an issue that
   was the last open blocker of others pings each (`Unblocked: …`) and clears
   jac's flag on them. A blocked issue outside scope gets neither: one line,
@@ -502,7 +536,11 @@ only. It closes the decision with `resolutions.done` (`resolutions.wontDo` with
 `--wont-do`) and the comment `Decided by <name>: <answer>` in one transition.
 An already closed decision prints "already decided". Decisions are human:
 `--by` names the person who decided. The Unblocked ping follows `done`'s scope
-rule.
+rule. A decision whose workflow closes only from review goes round as a need
+does under `done` (same order of actions, same partial-run and dry-run
+output): `Decided by …` and the resolution (`--wont-do` included) ride only on
+the final close, so nothing says decided before it is closed, and the output is
+`decided TEAM-14 (Won't Do; by way of In Progress, In Review)`.
 
 ### assign / comment / attach / note
 Each takes `--allow-outside` except `note` (its focus comes from the board).

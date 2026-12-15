@@ -37,6 +37,22 @@ Behavior changes to know before upgrading:
   among the latest hand-offs of the same kind (plain or part) for that pull/merge
   request: re-running hand-offs to two reviewers posts nothing, and after a
   `--part` hand-off of the same request a plain one posts again.
+- **`done` on a need and `decide` go round through review when the workflow
+  closes only from there.** Where Done is reachable only from In Review, they
+  used to fail with `"close" is not available`, and a person moved the issue
+  by hand. Now, when the close is not available from the current status, jac
+  moves through the configured actions (after each status: close, then
+  `work.submit-review`, then `work.start`, each once), with the note or
+  `Decided by …` and the resolution on the final close only, and prints the
+  path (`done TEAM-13 (by way of In Progress, In Review)`). A direct close is
+  one request as before. The moves after the first cannot be resolved before
+  the first write (Jira shows only the transitions from the current status);
+  a run that stops partway prints `written:` and a `to finish:` line that is
+  the same command. Jira automations or notifications on entering review can
+  fire on the pass; a direct transition to Done in the workflow avoids it. A
+  work item that cannot close from its status is refused as before, now with
+  a hint to hand it to review with `jac link` or move it in Jira. `doctor`
+  adds one `ok` line when the close is reachable only from review.
 - **Comment text is never cut without saying so.** The "Comments since your
   last read" list (`link`, `done`, `decide`, `start`) prints each comment in
   full with its line breaks, later lines indented under the comment's first
@@ -93,6 +109,9 @@ Behavior changes to know before upgrading:
   the README ("Reading comments"), the skill (read cut text with
   `jac comments`), `jac --help` and `jac comments --help`.
 - The `note` hint that echoes your text never splits an emoji when it cuts.
+- REFERENCE.md (`done`, `decide`, `doctor`), the README's status moves,
+  `jac --help` for `done` and `decide`, and the dry-run table (a need and a
+  decision under a workflow that closes only from review) cover the way round.
 - REFERENCE.md (`link`, `start`, `sync-reviews`, the Stop hook), the skill's
   pull/merge request steps, `jac link --help` and `jac start --help` cover both
   flags. The dry-run table has entries for `link --part` and `start --resume`.

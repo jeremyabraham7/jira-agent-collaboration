@@ -634,12 +634,22 @@ goes there. Only these commands move an issue, and never an Epic:
 | `work.request-changes` | an item back to its owner, from review or verifying (never reassigned) | `done --changes` (on a Verify step, an item in review, or an item in verifying in status mode), `sync-reviews --apply` (an item in review whose pull/merge request asks for changes) |
 | `work.close`, `step.close` | an item, need, step or decision to done | `done`, `decide` |
 
+When the workflow reaches Done only from In Review, `done` on a need and
+`decide` go round through `work.start` and `work.submit-review` (only these
+configured actions, each once), with the note or `Decided by …` and the
+resolution on the final close only; the output names the path (`done TEAM-13
+(by way of In Progress, In Review)`). Jira automations or notifications on
+entering review can fire on that pass; a direct transition to Done in the
+workflow avoids the extra moves. A work item is never passed through review
+this way: it is refused with a hint to hand it to review with `jac link`.
+
 `start` leaves an issue already in the start status, or past it (in review,
 verifying), alone and exits 0 (for an item in review it names
 `jac start <item> --resume`); it refuses a closed issue and a step whose
 item is closed. `start` is optional:
 with it unset, `jac start` fails and points at `jac workflow discover --write`,
-and `doctor` says only `jac start` uses it.
+and `doctor` says what uses it (`done` and `decide` go round through
+`work.start` when the close is reachable only from review).
 
 ### Statuses jac maps, and unmapped ones
 
