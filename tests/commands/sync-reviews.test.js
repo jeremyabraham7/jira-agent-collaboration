@@ -950,14 +950,22 @@ test('hand-back comments in every format jac wrote since 0.2.0 still count as ha
   }
 });
 
-test('"Changes requested by" quoted inside a remark is not a hand-back: the item is handed back', async () => {
+test('a hand-back is recognized whatever comes before "Changes requested by" on its first line, unless a link does', async () => {
   const handOff44 = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 address autocomplete (${URL44})`];
+  // Accepting too much costs no move (the printed command), never a repeated one.
   const remark = ['acc-sam', `Heads up: Changes requested by Jo Lindqvist on PR #44 (${URL44}) is what the bot will say`];
   const env = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: seedComments('TEAM-11', handOff44, remark) });
   const r = await env.jac(['sync-reviews', '--apply']);
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
-  assert.match(r.stdout, /1 moved back/);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
+  assert.match(r.stdout, /1 already handed back/);
+  // A link before the phrase (a hand-off whose title carries it) is not a hand-back.
+  const titled = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 Changes requested by Jo on PR #44 (${URL44}) (${URL44})`];
+  const env2 = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: seedComments('TEAM-11', titled) });
+  const r2 = await env2.jac(['sync-reviews', '--apply']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(statusOf(env2, 'TEAM-11'), 'In Progress');
+  assert.match(r2.stdout, /1 moved back/);
 });
 
 test('two parts on one item are counted in the plural', async () => {
@@ -966,4 +974,38 @@ test('two parts on one item are counted in the plural', async () => {
   assert.equal((await env.jac(['link', 'TEAM-10', '42', '--hand-to', 'jo', '--part'])).code, 0);
   const r = await env.jac(['sync-reviews']);
   assert.match(r.stdout, /^checked 2 pull requests: 2 parts under review$/m);
+});
+
+// ---- fix round 2: hand-backs independent of names; hand-offs need `): ` -------
+
+test('a hand-back to an owner not in people who was renamed or reassigned since, or by a reviewer whose name has a ";", is not repeated', async () => {
+  const handOff44 = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 address autocomplete (${URL44})`];
+  const backs = [
+    // Pat's display name was "Pat Q" then; Pat is the owner now as "Pat Quinn".
+    [`Pat Q Changes requested by Jo Lindqvist on PR #44 (${URL44})`, (seed) => { issue(seed, 'TEAM-11').assignee = 'acc-pat'; }],
+    // Kim owned it then (not in people); Sam owns it now.
+    [`Kim Doe Changes requested by Jo Lindqvist on PR #44 (${URL44})`, () => {}],
+    // A reviewer whose display name has a semicolon, two requests in one comment.
+    [`@Sam Okafor Changes requested by Jo; QA on PR #45 (${URL45}); Lee; Ops on PR #44 (${URL44})`, () => {}],
+  ];
+  for (const [back, extra] of backs) {
+    const env = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: (seed) => { seedComments('TEAM-11', handOff44, ['acc-jo', back])(seed); extra(seed); } });
+    const r = await env.jac(['sync-reviews', '--apply']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(writes(env).length, 0, back);
+    assert.match(r.stdout, /1 already handed back/, back);
+  }
+});
+
+test('a hand-off needs "): " right after its URL: a remark or an unlinked label with a title\'s own link does not override a part', async () => {
+  const sneaky = [
+    ['acc-alex', `Alex Rivera please review PR #41 (${URL41}) again, thanks`],
+    ['acc-sam', `@Jo Lindqvist please review PR other/x#7: (${URL41}): x (https://example.com/x/7)`],
+  ];
+  for (const remark of sneaky) {
+    const env = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', partOn41, remark) });
+    const r = await env.jac(['sync-reviews', '--apply']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(statusOf(env, 'TEAM-10'), 'In Progress', remark[1]);
+  }
 });

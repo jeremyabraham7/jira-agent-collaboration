@@ -548,7 +548,8 @@ test('an item of yours still in review whose open request asks for changes is wa
   assert.equal(r.code, 0, r.stderr);
   const blocks = r.stdout.split('\n\n');
   const waitingOnYou = blocks.find((b) => b.startsWith('Waiting on you')) || '';
-  assert.match(waitingOnYou, /^ {2}TEAM-11 .*· changes requested on PR #44 by Jo Lindqvist$/m, r.stdout);
+  // Led by the requested changes; not also "waiting on" the reviewer who asked (Jo, its Verify step's assignee).
+  assert.match(waitingOnYou, /^ {2}TEAM-11 Work Address autocomplete — Sam Okafor · changes requested on PR #44 by Jo Lindqvist$/m, r.stdout);
   assert.doesNotMatch(blocks.find((b) => b.startsWith('Waiting on others')) || '', /TEAM-11/);
 
   const asked = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'requested' }] })]) });

@@ -935,3 +935,35 @@ test('in review: plain, then part, then plain posts again; an immediate re-run o
   assert.equal(commentTexts(env, 'TEAM-11').length, 3);
   assert.equal(transitions(env).length, 0, 'in review all along: no move');
 });
+
+// ---- fix round 2: several reviewers on one request ----------------------------
+
+test('two reviewers on one request: re-running both hand-offs posts nothing new, plain and part', async () => {
+  for (const extra of [[], ['--part']]) {
+    const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }, { login: 'sam-o', state: 'requested' }] })]) });
+    for (let round = 1; round <= 3; round += 1) {
+      for (const who of ['jo', 'sam']) {
+        const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', who, ...extra]);
+        assert.equal(r.code, 0, r.stderr);
+        if (round > 1) assert.match(r.stdout, /already handed to/, `${extra.join(' ')} round ${round} ${who}`);
+      }
+      assert.equal(commentTexts(env, 'TEAM-10').length, 2, `${extra.join(' ') || 'plain'} round ${round}`);
+    }
+  }
+});
+
+test('part(jo), plain(jo), part(sam), part(jo) posts all four; re-running either of the last two posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }, { login: 'sam-o', state: 'requested' }] })]) });
+  const link = (who, ...extra) => env.jac(['link', 'TEAM-10', '41', '--hand-to', who, ...extra]);
+  for (const [who, ...extra] of [['jo', '--part'], ['jo'], ['sam', '--part'], ['jo', '--part']]) {
+    const r = await link(who, ...extra);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /already handed/, `${who} ${extra.join(' ')}`);
+  }
+  assert.equal(commentTexts(env, 'TEAM-10').length, 4);
+  for (const who of ['sam', 'jo']) {
+    const r = await link(who, '--part');
+    assert.match(r.stdout, /already handed to .* \(one part\)/);
+  }
+  assert.equal(commentTexts(env, 'TEAM-10').length, 4);
+});
