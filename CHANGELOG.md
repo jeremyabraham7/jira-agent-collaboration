@@ -14,6 +14,25 @@ Behavior changes to know before upgrading:
   changes are requested) back out of it; another request on the same item can
   still move it. An item whose comments cannot be read is skipped with a
   warning and counted `not read`, where it used to be moved.
+- **`sync-reviews` recognizes jac's review comments by their shape at the
+  start of a comment**, not by words found anywhere in it. A hand-off is an
+  optional addressee, then `please review PR #41 (<url>)`; a hand-back is an
+  optional addressee, then `Changes requested by <names> on PR #41 (<url>)`,
+  with more `; <names> on PR #45 (<url>)` segments allowed. The change request
+  is the one whose URL is that first link. Every hand-off and hand-back jac has
+  written since 0.2.0 and 0.4.0 still matches. A `--notify` note, another
+  request's title or a person's remark that merely contains `please review`
+  or `Changes requested by` and the URL no longer counts: such a remark no
+  longer stops a hand-back, and no longer turns a part into an ordinary
+  hand-off.
+- **`jac next` lists an item of yours that is still in review under "Waiting on
+  you"** when an open pull/merge request naming it has changes requested (with
+  `changes requested on PR #44 by <reviewer>`). It used to sit under "Waiting
+  on others". No new request is made.
+- **`link --hand-to` on an item already in review goes by the latest
+  hand-off.** The comment is skipped only when the latest hand-off comment for
+  that pull/merge request is yours and the same text; after a `--part`
+  hand-off of the same request, a plain one posts again.
 - **`jac start` on an item in review names `jac start <item> --resume`.** It
   still writes nothing and exits 0.
 - **`jac start` refuses extra positional arguments** (`jac start TEAM-1
@@ -28,7 +47,12 @@ Behavior changes to know before upgrading:
   move whatever the item's status. The output says the status was left alone,
   and from the backlog gives the `jac start` command. A re-run posts nothing; a
   later plain `--hand-to` of the same request is not taken for a repeat and
-  moves the item. Refused before any read without `--hand-to`, with
+  moves the item, and a `--part` after a plain hand-off posts again (the
+  latest hand-off decides). `sync-reviews` reports the request as a part under
+  review (`2 parts under review` in the summary) and never moves the item for
+  it; when the part has changes requested while the item is in review, it says
+  who asked and that the item stays in review (`part with changes
+  requested`). Refused before any read without `--hand-to`, with
   `--for verify` or `--for ux-check`, and with `--self-review` or `--reviewed`.
 - `jac start <item> --resume`: moves a work item in review back to the start
   status (`actions.work.start`), with no comment, so its owner can go on after
@@ -36,7 +60,8 @@ Behavior changes to know before upgrading:
   `start`. Refused on steps, Epics, closed issues and any stage but in-review;
   an item already in the start status is `already started`. Open pull/merge
   requests naming the item are one warning; a code host that cannot be read
-  never blocks the move. `sync-reviews --apply` does not push a resumed item
+  (or a project of several that cannot) is said in a warning and never blocks
+  the move. `sync-reviews --apply` does not push a resumed item
   straight back (its status history shows it left review).
 - README: "Items with several pull/merge requests", the part comment in the
   comments table, and the Stop hook's blind spot for parts under known

@@ -229,9 +229,11 @@ out, each issue listed once in this order of precedence:
   mode.
 - **Waiting on you:** Verify steps, needs and decisions assigned to them; items
   in review or verifying whose reviewer field names them, when no open Verify
-  step names someone (status mode); their items in a developing status that an
-  open pull/merge request asks changes on (a reviewer's latest state is
-  changes requested, so the review came back to them), with
+  step names someone (status mode); their items in a developing status, or
+  still in review, that an open pull/merge request asks changes on (a
+  reviewer's latest state is changes requested: the review came back to them,
+  or a part handed over with `link --part` asks for changes while another
+  request keeps the item in review), with
   `changes requested on PR #44 by <reviewer>` and, in `--json`,
   `changesRequested: [{ name, url, by }]`, a login not in `people` shown as
   `<login> (not in people)` (a blocked or flagged one stays in Waiting on
@@ -550,7 +552,11 @@ the new form.
   if its title has the item's key, and to check the title. `--hand-to` still
   hands off. With no provider configured, `link` refuses.
 - A comment you already posted on the item, word for word, is not posted
-  again, so re-running a `link` that stopped partway finishes it.
+  again, so re-running a `link` that stopped partway finishes it. A code-review
+  hand-off with no move due (`--part`, or an item already in review) is
+  skipped only when the latest hand-off comment for that pull/merge request is
+  yours and says the same thing: plain, then `--part`, then plain posts each
+  time, so the latest one says whether the request is a part.
 - Prints comments by others since your last read (or since the
   `Task read through:` time in the pull/merge request body, when later).
 
@@ -574,16 +580,30 @@ branch:
   hand-off, with the `jac link … --hand-to` to run;
 - its one item is in backlog or developing and nobody is requested (an approval
   or a changes-requested review is an outcome, not a request): left as is;
-- a part under review: the latest comment on the item containing
-  ` please review ` and the pull/merge request's URL (whoever posted it) ends
-  with `link --part`'s `One part of the item: its status stays as it is.`
-  Reported as `one part of <item> under review`; `--apply` never moves the item
-  for it, neither into review nor (when changes are requested) back. A later
-  plain hand-off comment for the same URL supersedes it. Decided per pull/merge
-  request: another one naming the same item with a review requested still
-  moves it. The comments are read once per item that may still move (shared
-  with the hand-back check below), before any write; when they cannot be read
-  the item is skipped with a warning (`not read`).
+- a part under review: the latest hand-off comment for the pull/merge request
+  on the item (see below; whoever posted it) ends with `link --part`'s `One
+  part of the item: its status stays as it is.` Reported as `one part of
+  <item> under review`; `--apply` never moves the item for it. When the item
+  is in review (moved by another request) and the part has changes requested,
+  the line is `<reviewer> requested changes on one part of <item> (handed over
+  with --part); <item> stays in review: the owner works on PR #41 without
+  moving it`, counted as `part with changes requested`, never a hand-back, by
+  a configured person or not. A later plain hand-off comment for the same URL
+  supersedes a part. Decided per pull/merge request: another one naming the
+  same item with a review requested still moves it. The comments are read once
+  per item that may still move (shared with the hand-back check below), before
+  any write; when they cannot be read the item is skipped with a warning (`not
+  read`).
+
+Hand-off and hand-back comments are recognized by their shape at the start of
+the comment as it reads back: an optional addressee (a mention, or the name
+or alias of a configured person, or the item's assignee's display name), then
+`please review PR #41 (<url>)` (a hand-off), or `Changes requested by <names>
+on PR #41 (<url>)` with optionally `; <names> on PR #45 (<url>)` after it (a
+hand-back, as `sync-reviews` and `done --changes` write it). The pull/merge
+request is the one whose URL is that first link (each segment's, for a
+hand-back). A `--notify` note, another request's title, or a remark that only
+contains these words elsewhere is neither.
 
 `--apply` moves an item named by exactly one key: each needs-hand-off item into
 review with `work.submit-review`, writing nothing else (no comment, no step,
@@ -599,10 +619,9 @@ configured reviewer approved. Changes requested only by a login not in
 with the `jac done … --changes` command, and never moved. A hand-back is also
 not made for a flagged item (reported), nor for a pull/merge request already
 handed back and not handed over since (`already handed back`): a comment on the
-item containing `Changes requested by` and the pull/merge request's URL is
-newer than every comment containing ` please review ` and that URL (the
-`link --hand-to` hand-off). Comments match by URL, whoever posted them and
-whatever name they use. So an item dragged back into review by hand stays put,
+item handing it back (by the shape above) is newer than every hand-off of it
+(the `link --hand-to` comment, plain or part). Comments match by URL, whoever
+posted them and whatever name they use. So an item dragged back into review by hand stays put,
 and a second round (re-requested, handed over again with `jac link … --hand-to`,
 changes requested again) hands back again. A handed-back item is no longer in
 review, so a second run writes nothing; once the author re-requests review, the

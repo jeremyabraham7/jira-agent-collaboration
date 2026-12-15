@@ -557,15 +557,24 @@ review. For the others, hand them over as a part:
 jac link TEAM-12 41 --hand-to sam --part
 ```
 
+Do it before a lead next runs `sync-reviews --apply`: a review requested only on
+the code host looks the same as an ordinary one there, and `--apply` would move
+the item to review.
+
 It runs the same checks, records the same link and posts the same hand-off
 comment, ending with `One part of the item: its status stays as it is.`, but
 never moves the item, whatever its status. The output says the status was left
 alone (and, for an item still in the backlog, gives the `jac start` command).
 `sync-reviews` reports such a request as `one part of TEAM-12 under review` and
-`--apply` never moves the item for it, into review or back out. It goes by the
-latest hand-off comment for that pull/merge request (matched by URL, whoever
-posted it): a later plain `jac link TEAM-12 41 --hand-to sam` makes it an
-ordinary hand-off again, and moves the item. Another request on the same item,
+`--apply` never moves the item for it, into review or back out. When a reviewer
+asks for changes on a part while the item is in review (moved there by another
+request), `sync-reviews` prints its own line naming who asked and saying the
+item stays in review, and `jac next` lists the item under "Waiting on you" for
+its owner. It goes by the latest hand-off comment for that pull/merge request
+(matched by URL, whoever posted it): a later plain `jac link TEAM-12 41
+--hand-to sam` makes it an ordinary hand-off again, and moves the item; a
+`--part` hand-off after a plain one makes it a part again. A re-run of the same
+`link` posts nothing. Another request on the same item,
 with a review requested, still moves it as usual. `--part` goes only with
 `--hand-to` for a code review (not `--for verify`/`ux-check`, `--self-review`
 or `--reviewed`).
@@ -576,10 +585,11 @@ start status with no comment (and is taken when unassigned, as `start` does).
 jac warns when open pull/merge requests still name the item, but moves it
 anyway; a code host it cannot read never stops the move. `--resume` is only for
 a work item in review: plain `jac start` on an item in review still changes
-nothing and names the `--resume` command. A resumed item is not pushed straight
-back by `sync-reviews --apply` (its status history shows it left review, the
-same rule as for a hand-back); `jac link TEAM-12 <ref> --hand-to sam` with the
-request that finishes it moves it to review again. Do not use
+nothing and names the `--resume` command. After `--resume`, `sync-reviews
+--apply` never places the item in review again by itself, whatever is
+requested on the code host (its status history shows it left review, the same
+rule as for a hand-back): hand over the request that finishes it with
+`jac link TEAM-12 <ref> --hand-to sam`, which moves it to review. Do not use
 `jac done TEAM-12 --changes` for this: that posts a "Changes requested by"
 comment nobody made.
 
@@ -744,7 +754,8 @@ host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`
 means an issue), and with no provider configured nothing links.
 
 A comment jac already posted on the item, word for word, is not posted again
-when `link` is re-run. `sync-reviews --apply` does not hand a pull/merge
+when `link` is re-run (for a code-review hand-off with no move due, only when
+the latest hand-off of that pull/merge request is yours and the same). `sync-reviews --apply` does not hand a pull/merge
 request back again until a newer hand-off comment for it exists (see "Review
 hand-off and hand-back").
 
@@ -1010,19 +1021,25 @@ takes outside pull requests:
   comment you posted. This matters when outside contributors can open pull or
   merge requests on your repository.
 
-- **The automatic review hand-back reads its own comments to avoid repeating
-  itself.** `sync-reviews --apply` treats an item as already handed back when
-  its last "Changes requested by" comment for that pull/merge request is newer
-  than the last "please review" comment for it. If someone deletes or edits
-  the hand-back comment, the item can be handed back once more; if someone
-  deletes or edits the hand-off comment, a later hand-back can be missed, and
-  the reviewer runs `jac done <item> --changes` by hand. A person's own
-  comment that contains "please review" and the pull/merge request's URL has
-  the same effect as a hand-off. Each such case costs at most one extra move
-  and comment, never one per run. A part (`link --part`) is read the same way:
-  deleting or editing its comment lets `--apply` move the item for that request
-  again, and a person's own "please review" comment with the URL after it makes
-  it an ordinary hand-off again.
+- **The automatic review hand-back, and parts, are read from comments.**
+  `sync-reviews` recognizes jac's own review comments by their shape at the
+  start of a comment: an optional addressee (a mention, or the name of a
+  configured person or of the item's assignee), then `please review PR #41
+  (<url>)` for a hand-off (a part ends with `One part of the item: its status
+  stays as it is.`), or `Changes requested by <names> on PR #41 (<url>)`, with
+  more `; <names> on PR #45 (<url>)` after it, for a hand-back. The pull/merge
+  request is matched by that first URL, whoever posted the comment. A `--notify`
+  note, another request's title or a remark that only contains the words is not
+  a hand-off or a hand-back. An item counts as already handed back while its
+  latest hand-back for that pull/merge request is newer than its latest
+  hand-off (plain or part); the latest hand-off says whether it is a part. If
+  someone deletes or edits one of these comments, the item can be handed back
+  once more, a hand-back can be missed (the reviewer then runs `jac done <item>
+  --changes`), or a part can be moved for once by `--apply`. A person's own
+  comment written in exactly that shape counts as jac's. An owner who is not in
+  `people` and has since been renamed or reassigned no longer matches a plain
+  name addressee, so a hand-back to them may repeat once. Each such case costs
+  at most one extra move and comment, never one per run.
 - **The Stop hook does not know about parts.** It reads no Jira comment (it is
   bounded at 4 seconds), so for a branch whose pull/merge request was handed
   over with `--part` and whose item is still in progress, it still suggests a
