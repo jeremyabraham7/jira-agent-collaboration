@@ -3,6 +3,51 @@
 Newest first. Versions follow semver; before 1.0, a change to default behavior
 is a minor bump. See "Releasing" in the README.
 
+## 0.5.0 - 2026-12-15
+
+Behavior changes to know before upgrading:
+
+- **`sync-reviews` now reads the comments of each item it may move into
+  review**, not only of items it may hand back, and reports a pull/merge
+  request handed over with `link --part` as `one part of <item> under review`.
+  `--apply` never moves an item for such a request, into review or (when
+  changes are requested) back out of it; another request on the same item can
+  still move it. An item whose comments cannot be read is skipped with a
+  warning and counted `not read`, where it used to be moved.
+- **`jac start` on an item in review names `jac start <item> --resume`.** It
+  still writes nothing and exits 0.
+- **`jac start` refuses extra positional arguments** (`jac start TEAM-1
+  TEAM-2`) with its usage line instead of ignoring them.
+
+### Added
+
+- `jac link <item> [<ref>] --hand-to <person> --part`: a code-review hand-off
+  for one of several pull/merge requests on an item, one that does not finish
+  it. The same checks, record and hand-off comment as `--hand-to`, the comment
+  ending with `One part of the item: its status stays as it is.`, and no status
+  move whatever the item's status. The output says the status was left alone,
+  and from the backlog gives the `jac start` command. A re-run posts nothing; a
+  later plain `--hand-to` of the same request is not taken for a repeat and
+  moves the item. Refused before any read without `--hand-to`, with
+  `--for verify` or `--for ux-check`, and with `--self-review` or `--reviewed`.
+- `jac start <item> --resume`: moves a work item in review back to the start
+  status (`actions.work.start`), with no comment, so its owner can go on after
+  an earlier request that moved it to review merged. Assignee and scope as for
+  `start`. Refused on steps, Epics, closed issues and any stage but in-review;
+  an item already in the start status is `already started`. Open pull/merge
+  requests naming the item are one warning; a code host that cannot be read
+  never blocks the move. `sync-reviews --apply` does not push a resumed item
+  straight back (its status history shows it left review).
+- README: "Items with several pull/merge requests", the part comment in the
+  comments table, and the Stop hook's blind spot for parts under known
+  limitations.
+
+### Changed
+
+- REFERENCE.md (`link`, `start`, `sync-reviews`, the Stop hook), the skill's
+  pull/merge request steps, `jac link --help` and `jac start --help` cover both
+  flags. The dry-run table has entries for `link --part` and `start --resume`.
+
 ## 0.4.0 - 2026-12-14
 
 Behavior changes to know before upgrading:

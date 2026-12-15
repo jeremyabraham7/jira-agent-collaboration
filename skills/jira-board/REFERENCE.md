@@ -804,7 +804,9 @@ detect pull/merge requests by key, never by text.
      put <KEY> in its title, then: jac link <KEY> example/app#41`;
   2. one, not a draft, whose item is still developing: `jac: PR #41 is open for
      TEAM-14 — pick a lane: jac link TEAM-14 example/app#41 --hand-to <person>
-     | --notify <person> --note "..." | --hold "..."`;
+     | --notify <person> --note "..." | --hold "..."`. It reads no Jira
+     comment, so it cannot tell a request already handed over with
+     `link --part` (its item stays developing) and still reminds about it;
   3. your open Verify step whose item's pull/merge request merged in the last
      14 days: `jac: TEAM-31 looks finished — jac done TEAM-31`.
 
