@@ -168,8 +168,16 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   it was seen only from elsewhere; `warn … could not verify (no issue in
   <stages> to sample)` when no open issue sits in a starting stage. Required: `work.submit-review`, `work.request-changes`,
   `work.close`, `step.close`, plus `work.submit-verify` in status mode.
-  `work.start` and `step.start` are optional: only `jac start` uses them, and
-  an unset one is `ok … not set (only jac start uses it; start fails until it is set)`.
+  `work.start` and `step.start` are optional: `jac start` uses them (and
+  `done`/`decide` use `work.start` on a way round to the close); an unset one
+  is `ok … not set (…; start fails until it is set)`. When the sampled
+  transitions reach `work.close` only from review, one more `ok` line says so:
+  `close work: Done (10103) is reached only from In Review; done on a need and
+  decide go through actions.work.start and submit-review to close`. The line
+  can be missing even on such a workflow: doctor samples one open issue per
+  status, so it needs an open issue in a backlog or developing status, a
+  sampled transition into the close status, and transitions that could be
+  read; a close that a condition hides from you is not listed either.
 - **Resolutions:** both ids exist. Every distinct transition seen into the close
   status is checked: when its screen asks for a resolution, it must offer
   `resolutions.done` and, for work items, `resolutions.wontDo` (each a `fail`
@@ -229,9 +237,11 @@ out, each issue listed once in this order of precedence:
   mode.
 - **Waiting on you:** Verify steps, needs and decisions assigned to them; items
   in review or verifying whose reviewer field names them, when no open Verify
-  step names someone (status mode); their items in a developing status that an
-  open pull/merge request asks changes on (a reviewer's latest state is
-  changes requested, so the review came back to them), with
+  step names someone (status mode); their items in a developing status, or
+  still in review, that an open pull/merge request asks changes on (a
+  reviewer's latest state is changes requested: the review came back to them,
+  or a part handed over with `link --part` asks for changes while another
+  request keeps the item in review), with
   `changes requested on PR #44 by <reviewer>` and, in `--json`,
   `changesRequested: [{ name, url, by }]`, a login not in `people` shown as
   `<login> (not in people)` (a blocked or flagged one stays in Waiting on
@@ -266,17 +276,65 @@ caller. `--json` keys: `for`, `today`, `late`, `waitingOnYou`, `yours`,
 `jac open-loops [--for <person|me>] [--days 7] [--json]` lists comments by
 others since the person's last comment, on the open board issues (Epics, items
 and steps) they are assigned to, reported or watch. Where they never
-commented, the last `--days` days. Oldest first: `TEAM-14 2026-11-21 10:00 UTC
-Sam Roe: <first 200 characters>`.
+commented, the last `--days` days. Oldest first, one line each: `TEAM-14
+2026-11-21 10:00 UTC Sam Roe: <text>`, the text on one line and cut at 200
+characters with `… (200 of 1,340 characters)` (see "How comment text is
+shown" under `comments`); after the list, when anything was cut, one line:
+`Cut short above. Read in full: jac comments TEAM-14; jac comments TEAM-15`.
+`--json` gives each comment's full text, line breaks kept: an array of `key`,
+`summary`, `kind`, `time`, `author`, `text`.
+
+### comments
+`jac comments <key> [--last <n>] [--json]`: an issue's comments in full,
+oldest first: an Epic, an item, a step, or any other issue Jira lets you see
+(scope guards writes, and this never writes, so it reads outside the
+configured Epics too). It reads only the comments: no board, no code host.
+The first line is `TEAM-14: 3 comments`, then per comment `2026-11-21 10:00
+UTC Sam Roe: <first line>` with its later lines indented two spaces. No
+length cap. `--last <n>` (a positive whole number) keeps the newest `n`,
+the first line saying `TEAM-14: 12 comments, the newest 3 shown (9 earlier
+left out; drop --last to see them)`. No comments: `TEAM-14 has no comments.`
+An unknown key fails with Jira's message, exit 1. `--json` prints
+`{ key, total, omitted, comments }`, each comment as read (`id`, `authorId`,
+`authorName`, `author`, `created`, `text`, `body` as Jira's document), never
+cut.
+
+**How comment text is shown.** Comments are other people's text, so text
+output drops ANSI escape sequences, control characters and bidi override
+and isolate controls (newlines and tabs stay; a carriage return, NEL, U+2028
+and U+2029 become newlines; joiners and LRM/RLM stay); `--json` keeps the text as read
+(JSON escapes control characters). Where several comments share a screen:
+
+- `focus` and `open-loops`: one line each, cut at 200 characters (counted by
+  character, never splitting one) with `… (200 of 1,340 characters)`; a
+  comment of exactly 200 has no marker. One line after the list names the
+  `jac comments <key>` to run.
+- The re-read printed by `link`, `done`, `decide` and `start` ("Comments since
+  your last read:"): each comment in full, line breaks kept, its later lines
+  indented four spaces under `  TEAM-14 <time> <author>: <first line>`, so a
+  comment line never stands at column zero beside jac's own lines (the
+  `Task read through:` footer, `advice:`). One comment stops at 4000
+  characters with `… (4,000 of 9,876 characters; read the rest: jac comments
+  TEAM-14)`. All comments together stop at 20,000 characters: the newest are
+  kept whole (the newest always shows), and one line first says how many
+  older ones were left out and the `jac comments <key>` commands to read them.
+  When the block is pasted into a pull/merge request body, `link` reads the
+  cutoff back only from a `Task read through:` line at column zero (CRLF and
+  trailing spaces allowed), ignores a time later than now, and takes the
+  latest; a forged line inside a comment is indented and never counts.
+- The SessionStart hook prints no comment text.
 
 ### focus / focuses
 `jac focus <focus> [--initiative <name>] [--json]`: the Epic's status, start
 and due date; its open items grouped as Decisions, Needs, Work (by stage: in
 review, verifying, developing, backlog) and Other, each with its open steps
 and its standing; closed items counted per group; the Epic's links; the
-`Updates (<Name>)` lines; the last 5 other comments; and the pull/merge
+`Updates (<Name>)` lines; the last 5 other comments (both one line each, cut
+at 200 characters with a marker and followed by `Cut short above. Read in
+full: jac comments <focus key>` when any was cut); and the pull/merge
 requests naming its issues. `--json` keys: `focus`, `items`, `updates`,
-`comments`, `changeRequests`, `codeHostUnavailable`.
+`comments`, `changeRequests`, `codeHostUnavailable`; its comment text is
+never cut.
 
 `jac focuses [--initiative <name>] [--json]`: one line per Epic: stage, open
 items, late, waiting, start and due date.
@@ -378,14 +436,28 @@ chose and why.
   metadata is cached per type for 24 hours.
 
 ### start
-`jac start <key> [--allow-outside]` begins work on an item (`actions.work.start`)
+`jac start <key> [--resume] [--allow-outside]` begins work on an item (`actions.work.start`)
 or a step (`actions.step.start`): run it when you begin working on one that
 is yours or unassigned. Ask before starting an item assigned to someone else.
 
 - An issue in the backlog stage, or in another developing status (a parked
   one, say), moves to the start status. One already in the start status, or
   past it (in review, verifying), is left alone: it prints `already started`
-  or `already past start` and exits 0 with nothing written.
+  or `already past start` and exits 0 with nothing written. For a work item in
+  review it also prints `jac start <item> --resume`.
+- **`--resume`:** a work item in the in-review stage moves back to the start
+  status (`actions.work.start`), with no comment: for an item with several
+  pull/merge requests, after an earlier one that moved it to review merged.
+  Assignee and scope as for a plain start. An item already in the start status
+  is `already started`. Refused, writing nothing, on a step and on an item in
+  any other stage (backlog, another developing status, verifying, done; the
+  hint gives a plain `jac start` for a backlog or developing item); a closed
+  issue and an Epic are refused as above. When open pull/merge requests name
+  the item, one warning names them and the item still moves; a code host that
+  cannot be read is said in a warning and never blocks the move. Works with
+  `--dry-run` (and `--json`, which sends the printed writes to stderr). A
+  resumed item is not moved back to review by `sync-reviews --apply` (its
+  status history shows it left review); `link --hand-to` does that.
 - A closed issue is refused, and so is an Epic (jac never moves one) and a
   step whose item is closed (reopen the item first). When the workflow has no
   transition from the current status to the start status, the error says so
@@ -431,6 +503,57 @@ screen has the field) and the note as its comment.
   `verify.mode: "subtask"` an item in a verifying status is refused too: its
   Verify step hands back.
 - An Epic is refused (jac never moves one); a decision goes to `decide`.
+- **A need whose workflow closes only from review** (Done reachable only from
+  In Review, as in many code workflows): when `close` is available, one
+  request as above, with no extra read. When it is not available from the
+  current status, jac goes round through the configured actions only: after
+  each status it tries `close`, then `actions.work.submit-review`, then
+  `actions.work.start`, each at most once (To Do → In Progress → In Review →
+  Done). It never takes a move to the current status or to a status already
+  passed through, and never `start` once the issue is in review or verifying,
+  so the way round never goes backwards or loops.
+  - **Before any write** it refuses, with nothing written: a close that a
+    workflow condition hides from you (read with Jira's
+    `includeUnavailableTransitions`; it fails as before, with a hint about the
+    condition); a close whose resolution (`resolutions.done`, or
+    `resolutions.wontDo` for `decide --wont-do`) is not configured (hint: `jac
+    workflow discover --write`); no first move (the error gives the status, the
+    transitions available and what to fix); and an issue named by an open,
+    non-draft pull/merge request (`TEAM-13 is named by the open PR #44`, hint
+    `jac link TEAM-13 --hand-to <person>`: once it is in review the close is
+    direct). A code host that cannot be read, or none configured, is one
+    warning and the way round goes ahead.
+  - **Later moves** cannot be resolved before the first write (Jira lists only
+    the transitions out of the current status): a deliberate exception to
+    "every transition is resolved before the first write". After each move jac
+    reads the status back from Jira and the transitions again, and a later move
+    can still be refused partway (a validator, a required field), explained as
+    any Jira refusal. A stop after a write prints `written:` (with any steps
+    `--force` closed), `TEAM-13 is now <status, as Jira has it>` and `to
+    finish:` with the same command (keeping `--force`, `--allow-stale` and
+    `--allow-outside`), which carries on from where the issue is. A dead end
+    (no configured move leads on) prints no re-run: `TEAM-13 is now Parked: no
+    configured move leads on to Done; move it to Done in Jira, then post the
+    note: jac comment TEAM-13 --text …`, exit 1. An issue found closed on the
+    way (by someone else, or a close that timed out but went through) prints
+    `TEAM-13 is already closed (Done)` and exits 0, adding `the note was not
+    posted: jac comment …` when the note is not on the issue.
+  - The note and the resolution ride only on the final close; the moves before
+    it carry nothing (no comment, no reassignment), and the Unblocked ping and
+    the Epic suggestion come once, after the close. The output names the
+    statuses passed through: `done TEAM-13 (by way of In Progress, In
+    Review)`. Under `--dry-run` only the first move prints (after the steps
+    `--force` would close), with `TEAM-13 cannot close from To Do: first to In
+    Progress; the moves after that depend on the workflow`.
+  - Jira automations or notifications on entering review can fire on the
+    brief pass; a direct transition to Done in the workflow avoids the extra
+    moves. While a stopped run leaves a need in review, `next` and `focus`
+    show it `waiting: in review`; `sync-reviews` and the Stop hook go by
+    pull/merge requests and ignore it.
+- **A work item that cannot close from its status** is refused as before,
+  never passed through review, with the hint `the workflow has no transition
+  from <status> to Done; hand it to review with jac link <item> --hand-to
+  <person>, or move it in Jira`.
 - Prints comments by others since your last read first. Closing an issue that
   was the last open blocker of others pings each (`Unblocked: …`) and clears
   jac's flag on them. A blocked issue outside scope gets neither: one line,
@@ -445,7 +568,12 @@ only. It closes the decision with `resolutions.done` (`resolutions.wontDo` with
 `--wont-do`) and the comment `Decided by <name>: <answer>` in one transition.
 An already closed decision prints "already decided". Decisions are human:
 `--by` names the person who decided. The Unblocked ping follows `done`'s scope
-rule.
+rule. A decision whose workflow closes only from review goes round as a need
+does under `done` (same checks before any write, same moves, same partial-run,
+dead-end and dry-run output; found closed, it prints `TEAM-14 already
+decided (…)` and, when the answer is missing, the `jac comment` to post it): `Decided by …` and the resolution (`--wont-do` included) ride only on
+the final close, so nothing says decided before it is closed, and the output is
+`decided TEAM-14 (Won't Do; by way of In Progress, In Review)`.
 
 ### assign / comment / attach / note
 Each takes `--allow-outside` except `note` (its focus comes from the board).
@@ -476,7 +604,7 @@ are refused, and every key (kind and scope: one refusal names every outside
 key) and the version are checked before the first write.
 
 ### link
-`jac link <item> [<ref>] [--hand-to <person> [--for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <code-host project>] [--allow-outside]`
+`jac link <item> [<ref>] [--hand-to <person> [--part | --for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <code-host project>] [--allow-outside]`
 
 Attaches a pull/merge request to a work item and sets up its hand-off. The ref
 defaults to the current branch's one open pull/merge request (`--project`
@@ -500,6 +628,18 @@ the new form.
   --add-reviewer samr`, `glab mr update 12 --repo group/sub/app --reviewer
   +samr`; every value in it is shell-quoted). Printing the command needs
   `people.sam.login`; without it jac says to request the review by hand.
+- **One part of the item** (`--hand-to <person> --part`): for an item with
+  several pull/merge requests, one that does not finish it. The same checks,
+  record and hand-off comment, which ends `One part of the item: its status
+  stays as it is.`, and no transition, whatever the item's status (no review
+  transition is needed). The output says `<item> stays <status>: one part of
+  the item, so its status was left alone`, and from the backlog gives the
+  `jac start` command. `sync-reviews` then reports that pull/merge request as a
+  part under review and never moves the item for it. A re-run posts nothing
+  (`already handed to <person> (one part)`); a later plain `--hand-to` of the
+  same request posts the plain comment and moves the item. Refused before any
+  read without `--hand-to`, with `--for verify` or `--for ux-check`, with
+  `--self-review` or `--reviewed`, and with a value (`--part=…`).
 - **Verify or UX check** (`--for verify`, `--for ux-check`): a Verify step
   under the item (`Verify: <summary>` or `UX check: <summary>`), assigned to
   the verifier, labeled `labels.verify`, due the next working day, its
@@ -524,9 +664,16 @@ the new form.
   if its title has the item's key, and to check the title. `--hand-to` still
   hands off. With no provider configured, `link` refuses.
 - A comment you already posted on the item, word for word, is not posted
-  again, so re-running a `link` that stopped partway finishes it.
+  again, so re-running a `link` that stopped partway finishes it. A code-review
+  hand-off with no move due (`--part`, or an item already in review) is
+  skipped when you already posted the same text in the latest run of hand-offs
+  of that kind for that pull/merge request (its hand-off comments from the
+  newest back to the newest of the other kind). So re-running the hand-offs to
+  two reviewers posts nothing, while plain, then `--part`, then plain posts
+  each time, and the latest one says whether the request is a part.
 - Prints comments by others since your last read (or since the
-  `Task read through:` time in the pull/merge request body, when later).
+  `Task read through:` time in the pull/merge request body, when later: a
+  column-zero line, not in the future, the latest of several).
 
 ### sync-reviews
 `jac sync-reviews [--apply] [--include-drafts]` is a lead's command, not a
@@ -547,7 +694,34 @@ branch:
 - its one item is in backlog or developing and a reviewer is requested: needs a
   hand-off, with the `jac link … --hand-to` to run;
 - its one item is in backlog or developing and nobody is requested (an approval
-  or a changes-requested review is an outcome, not a request): left as is.
+  or a changes-requested review is an outcome, not a request): left as is;
+- a part under review: the latest hand-off comment for the pull/merge request
+  on the item (see below; whoever posted it) ends with `link --part`'s `One
+  part of the item: its status stays as it is.` Reported as `one part of
+  <item> under review`; `--apply` never moves the item for it. When the item
+  is in review (moved by another request) and the part has changes requested,
+  the line is `<reviewer> requested changes on one part of <item> (handed over
+  with --part); <item> stays in review: the owner works on PR #41 without
+  moving it`, counted as `part with changes requested`, never a hand-back, by
+  a configured person or not. A later plain hand-off comment for the same URL
+  supersedes a part. Decided per pull/merge request: another one naming the
+  same item with a review requested still moves it. The comments are read once
+  per item that may still move (shared with the hand-back check below), before
+  any write; when they cannot be read the item is skipped with a warning (`not
+  read`).
+
+Hand-off and hand-back comments are read by their shape, as the comment reads
+back. A hand-off starts the comment: an optional addressee (a mention, or the
+name or alias of a configured person, or the item's assignee's display name),
+then `please review PR #41 (<url>): ` (the form of every hand-off since 0.2.0,
+plain or part); the pull/merge request is the one whose URL is that first
+link. A `--notify` note, another request's title, or a remark such as
+`please review PR #41 again` is not a hand-off. A hand-back is a comment whose
+first line has `Changes requested by ` with no link before it, whatever the
+addressee (renamed or reassigned since, or none) and whatever the reviewers'
+names; every pull/merge request named after it on that line counts. That
+reads a quoted `Changes requested by … PR #41 (<url>)` as a hand-back too,
+which only means no move (the printed command), never a repeated one.
 
 `--apply` moves an item named by exactly one key: each needs-hand-off item into
 review with `work.submit-review`, writing nothing else (no comment, no step,
@@ -563,10 +737,9 @@ configured reviewer approved. Changes requested only by a login not in
 with the `jac done … --changes` command, and never moved. A hand-back is also
 not made for a flagged item (reported), nor for a pull/merge request already
 handed back and not handed over since (`already handed back`): a comment on the
-item containing `Changes requested by` and the pull/merge request's URL is
-newer than every comment containing ` please review ` and that URL (the
-`link --hand-to` hand-off). Comments match by URL, whoever posted them and
-whatever name they use. So an item dragged back into review by hand stays put,
+item handing it back (by the shape above) is newer than every hand-off of it
+(the `link --hand-to` comment, plain or part). Comments match by URL, whoever
+posted them and whatever name they use. So an item dragged back into review by hand stays put,
 and a second round (re-requested, handed over again with `jac link … --hand-to`,
 changes requested again) hands back again. A handed-back item is no longer in
 review, so a second run writes nothing; once the author re-requests review, the
@@ -579,7 +752,8 @@ review, so a second run writes nothing; once the author re-requests review, the
   `indeterminate` counts, `done` does not), and a status the config does not
   list counts. So a reopened item (In Review, Done, then In Progress) is placed
   again. A handed-back item is left for its owner, with the link command to
-  hand it over again;
+  hand it over again. An item moved back with `start --resume` leaves the same
+  trace and is reported the same way;
 - an item in a status the config does not map to backlog or developing (a
   custom "On Hold", say): reported by name;
 - a flagged item;
@@ -767,7 +941,9 @@ detect pull/merge requests by key, never by text.
      put <KEY> in its title, then: jac link <KEY> example/app#41`;
   2. one, not a draft, whose item is still developing: `jac: PR #41 is open for
      TEAM-14 — pick a lane: jac link TEAM-14 example/app#41 --hand-to <person>
-     | --notify <person> --note "..." | --hold "..."`;
+     | --notify <person> --note "..." | --hold "..."`. It reads no Jira
+     comment, so it cannot tell a request already handed over with
+     `link --part` (its item stays developing) and still reminds about it;
   3. your open Verify step whose item's pull/merge request merged in the last
      14 days: `jac: TEAM-31 looks finished — jac done TEAM-31`.
 

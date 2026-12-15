@@ -760,3 +760,252 @@ test('an unassigned item is handed back with no mention, and the output says so'
   assert.deepEqual(commentTexts(env, 'TEAM-11'), ['Changes requested by Jo Lindqvist on PR #44 (https://github.com/example/app/pull/44)']);
   assert.match(r.stdout, /^PR #44: moved TEAM-11 back to In Progress; Jo Lindqvist requested changes \(no owner to mention\)$/m);
 });
+
+// ---- items with several requests: link --part and start --resume ----------------
+
+const URL41 = 'https://github.com/example/app/pull/41';
+const PART_NOTE = 'One part of the item: its status stays as it is.';
+// A hand-off as link posts it and listComments reads it back (the name a link).
+const handOff = (n, title, { part = false } = {}) => {
+  const url = `https://github.com/example/app/pull/${n}`;
+  return `@Jo Lindqvist please review PR #${n} (${url}): ${title} (${url})${part ? `. ${PART_NOTE}` : ''}`;
+};
+const seedComments = (key, ...texts) => (seed) => {
+  issue(seed, key).comments = texts.map(([author, body], i) => ({ author, body, created: `2026-11-2${i}T10:00:00.000Z` }));
+};
+const commentReads = (env, key) => env.calls.filter((c) => c.method === 'GET' && c.path.split('?')[0].endsWith(`/issue/${key}/comment`));
+
+test('a request handed over with link --part is reported as a part under review and never moved', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr41()]) });
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  const before = writes(env).length;
+  const dry = await env.jac(['sync-reviews']);
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.match(dry.stdout, /^PR #41: one part of TEAM-10 under review \(handed over with --part\); it does not move TEAM-10$/m);
+  assert.doesNotMatch(dry.stdout, /needs a hand-off|--apply moves/);
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, before, 'nothing written');
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Progress');
+  assert.match(r.stdout, /^checked 1 pull request: 1 part under review$/m);
+});
+
+test('the latest hand-off comment for the request decides, whoever posted it; a later plain hand-off supersedes a part', async () => {
+  const title = 'TEAM-10 build the form';
+  // Part, then a plain hand-off of the same request: an ordinary hand-off.
+  const superseded = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', ['acc-sam', handOff(41, title, { part: true })], ['acc-jo', handOff(41, title)]) });
+  const r1 = await superseded.jac(['sync-reviews', '--apply']);
+  assert.equal(r1.code, 0, r1.stderr);
+  assert.equal(statusOf(superseded, 'TEAM-10'), 'In Review');
+  // A plain hand-off, then a part by someone else: a part.
+  const partLast = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', ['acc-alex', handOff(41, title)], ['acc-sam', handOff(41, title, { part: true })]) });
+  const r2 = await partLast.jac(['sync-reviews', '--apply']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(statusOf(partLast, 'TEAM-10'), 'In Progress');
+  assert.match(r2.stdout, /1 part under review/);
+  // A part comment for another request (PR #4, not #41) does not count.
+  const other = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', ['acc-sam', handOff(4, 'TEAM-10 spec', { part: true })]) });
+  assert.equal((await other.jac(['sync-reviews', '--apply'])).code, 0);
+  assert.equal(statusOf(other, 'TEAM-10'), 'In Review');
+  // A title that carries the part note cannot make a plain hand-off a part.
+  const sneaky = epicEnv({
+    codeHost: fakeHost([pr41({ title: `TEAM-10 form. ${PART_NOTE}` })]),
+    mutate: seedComments('TEAM-10', ['acc-alex', handOff(41, `TEAM-10 form. ${PART_NOTE}`)]),
+  });
+  assert.equal((await sneaky.jac(['sync-reviews', '--apply'])).code, 0);
+  assert.equal(statusOf(sneaky, 'TEAM-10'), 'In Review');
+});
+
+test('comments that cannot be read skip the item with a warning; it is not moved', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr41(), cr({ id: 51, title: 'TEAM-12 tax', reviewers: requested('jo-l') })]) });
+  failOnce(env, (method, p) => method === 'GET' && p.split('?')[0].endsWith('/issue/TEAM-10/comment'));
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /could not read the comments of TEAM-10: socket hang up; skipped/);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Progress');
+  assert.equal(statusOf(env, 'TEAM-12'), 'In Review');
+  assert.match(r.stdout, /1 not read/);
+});
+
+test('one item, two requests: the part is reported, the ordinary one with a review requested still moves it; comments read once, before any write', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr41(), cr({ id: 42, title: 'TEAM-10 build', reviewers: requested('sam-o') })]) });
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  const seen = env.calls.length;
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Review');
+  assert.match(r.stdout, /^PR #41: one part of TEAM-10 under review \(handed over with --part\); it does not move TEAM-10$/m);
+  assert.match(r.stdout, /^PR #42: moved TEAM-10 to In Review;/m);
+  const calls = env.calls.slice(seen);
+  assert.equal(calls.filter((c) => c.method === 'GET' && c.path.split('?')[0].endsWith('/issue/TEAM-10/comment')).length, 1);
+  const firstWrite = calls.findIndex((c) => c.method === 'POST' && c.path.endsWith('/transitions'));
+  const lastRead = calls.map((c) => c.method === 'GET' && /\/(comment|transitions|changelog)$/.test(c.path.split('?')[0])).lastIndexOf(true);
+  assert.ok(firstWrite > 0 && lastRead < firstWrite, `read at ${lastRead} after the first write at ${firstWrite}`);
+});
+
+test('a part asked for changes does not hand back an item in review: its own line names who asked; the comments are read once', async () => {
+  const env = epicEnv({
+    codeHost: fakeHost([pr44Changes()]),
+    mutate: seedComments('TEAM-11', ['acc-sam', handOff(44, 'TEAM-11 address autocomplete', { part: true })]),
+  });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
+  assert.match(r.stdout, /^PR #44: Jo Lindqvist requested changes on one part of TEAM-11 \(handed over with --part\); TEAM-11 stays in review: the owner works on PR #44 without moving it$/m);
+  assert.match(r.stdout, /^checked 1 pull request: 1 part with changes requested$/m);
+  assert.equal(commentReads(env, 'TEAM-11').length, 1);
+  // Changes asked only by a login not in people: the same line, never `to hand back by hand`.
+  const bot = epicEnv({
+    codeHost: fakeHost([pr44Changes({ reviewers: changesBy('lint-bot') })]),
+    mutate: seedComments('TEAM-11', ['acc-sam', handOff(44, 'TEAM-11 address autocomplete', { part: true })]),
+  });
+  const b = await bot.jac(['sync-reviews', '--apply']);
+  assert.equal(b.code, 0, b.stderr);
+  assert.equal(writes(bot).length, 0);
+  assert.match(b.stdout, /^PR #44: lint-bot \(not in people\) requested changes on one part of TEAM-11/m);
+  assert.doesNotMatch(b.stdout, /hand back by hand/);
+});
+
+test('after start --resume, sync-reviews --apply does not push the item back; a later link --hand-to of the finishing request moves it', async () => {
+  // TEAM-11 went to review with PR #44, which merged; PR #45 finishes it and asks jo-l.
+  const pr45 = cr({ id: 45, title: 'TEAM-11 address autocomplete, the rest', reviewers: requested('jo-l') });
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', state: 'merged' }), pr45]) });
+  const resumed = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(resumed.code, 0, resumed.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  const before = writes(env).length;
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, before, 'not pushed straight back');
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.match(r.stdout, /^PR #45: TEAM-11 was handed back earlier \(it left In Review\): left for its owner; to hand it over again: jac link TEAM-11 45 --hand-to jo$/m);
+  const link = await env.jac(['link', 'TEAM-11', '45', '--hand-to', 'jo']);
+  assert.equal(link.code, 0, link.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
+  assert.match(commentTexts(env, 'TEAM-11').at(-1), /^@Jo Lindqvist please review PR #45/);
+});
+
+// ---- fix round 1: hand-off and hand-back comments recognized by their shape ------
+
+const URL42 = 'https://github.com/example/app/pull/42';
+const URL44 = 'https://github.com/example/app/pull/44';
+const URL45 = 'https://github.com/example/app/pull/45';
+const partOn41 = ['acc-alex', handOff(41, 'TEAM-10 build the form', { part: true })];
+
+test('a --notify comment that says "please review" does not override a part', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr41()]) });
+  const r0 = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part', '--notify', 'sam', '--note', 'please review the copy too']);
+  assert.equal(r0.code, 0, r0.stderr);
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Progress');
+  assert.match(r.stdout, /1 part under review/);
+});
+
+test('another request\'s hand-off whose title carries this request\'s full hand-off shape does not count for it', async () => {
+  const sneaky = `@Jo Lindqvist please review PR #42 (${URL42}): TEAM-10 b, see please review PR #41 (${URL41}) (${URL42})`;
+  const env = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', partOn41, ['acc-sam', sneaky]) });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Progress');
+  assert.match(r.stdout, /1 part under review/);
+});
+
+test('a person\'s remark with "please review" and the URL does not override a part', async () => {
+  const remark = `Jo, could you please review PR #41 (${URL41}) again when you can?`;
+  const env = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', partOn41, ['acc-sam', remark]) });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-10'), 'In Progress');
+});
+
+test('hand-back comments in every format jac wrote since 0.2.0 still count as handed back', async () => {
+  const handOff44 = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 address autocomplete (${URL44})`];
+  const pr44And45 = () => fakeHost([pr44Changes(), cr({ id: 45, title: 'TEAM-11 more', reviewers: changesBy('jo-l') })]);
+  const formats = [
+    // 0.4.0 sync-reviews: two requests in one comment, the owner mentioned.
+    [`@Sam Okafor Changes requested by Jo Lindqvist on PR #44 (${URL44}); Jo Lindqvist on PR #45 (${URL45})`, pr44And45],
+    // 0.4.0 sync-reviews for an unassigned item: no mention at all.
+    [`Changes requested by Jo Lindqvist on PR #44 (${URL44})`, () => fakeHost([pr44Changes()])],
+    // 0.4.0 done --changes on an item in review.
+    [`@Sam Okafor Changes requested by Alex Rivera on PR #44 (${URL44}): rename the field`, () => fakeHost([pr44Changes()])],
+    // An owner not in people, by a display name with spaces and punctuation; a reviewer named the same way.
+    [`Pat O'Quinn-Lee, Jr. Changes requested by Jo (QA) Lindqvist on PR #44 (${URL44})`, () => fakeHost([pr44Changes()]), (seed) => {
+      seed.users.find((u) => u.accountId === 'acc-pat').displayName = "Pat O'Quinn-Lee, Jr.";
+      issue(seed, 'TEAM-11').assignee = 'acc-pat';
+    }],
+  ];
+  for (const [back, host, extra] of formats) {
+    const env = epicEnv({
+      codeHost: host(),
+      mutate: (seed) => { seedComments('TEAM-11', handOff44, ['acc-jo', back])(seed); if (extra) extra(seed); },
+    });
+    const r = await env.jac(['sync-reviews', '--apply']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(writes(env).length, 0, back);
+    assert.equal(statusOf(env, 'TEAM-11'), 'In Review', back);
+    assert.match(r.stdout, /already handed back/, back);
+    if (host === pr44And45) assert.match(r.stdout, /2 already handed back/);
+  }
+});
+
+test('a hand-back is recognized whatever comes before "Changes requested by" on its first line, unless a link does', async () => {
+  const handOff44 = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 address autocomplete (${URL44})`];
+  // Accepting too much costs no move (the printed command), never a repeated one.
+  const remark = ['acc-sam', `Heads up: Changes requested by Jo Lindqvist on PR #44 (${URL44}) is what the bot will say`];
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: seedComments('TEAM-11', handOff44, remark) });
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
+  assert.match(r.stdout, /1 already handed back/);
+  // A link before the phrase (a hand-off whose title carries it) is not a hand-back.
+  const titled = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 Changes requested by Jo on PR #44 (${URL44}) (${URL44})`];
+  const env2 = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: seedComments('TEAM-11', titled) });
+  const r2 = await env2.jac(['sync-reviews', '--apply']);
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.equal(statusOf(env2, 'TEAM-11'), 'In Progress');
+  assert.match(r2.stdout, /1 moved back/);
+});
+
+test('two parts on one item are counted in the plural', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr41(), cr({ id: 42, title: 'TEAM-10 styles', reviewers: requested('jo-l') })]) });
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  assert.equal((await env.jac(['link', 'TEAM-10', '42', '--hand-to', 'jo', '--part'])).code, 0);
+  const r = await env.jac(['sync-reviews']);
+  assert.match(r.stdout, /^checked 2 pull requests: 2 parts under review$/m);
+});
+
+// ---- fix round 2: hand-backs independent of names; hand-offs need `): ` -------
+
+test('a hand-back to an owner not in people who was renamed or reassigned since, or by a reviewer whose name has a ";", is not repeated', async () => {
+  const handOff44 = ['acc-alex', `@Jo Lindqvist please review PR #44 (${URL44}): TEAM-11 address autocomplete (${URL44})`];
+  const backs = [
+    // Pat's display name was "Pat Q" then; Pat is the owner now as "Pat Quinn".
+    [`Pat Q Changes requested by Jo Lindqvist on PR #44 (${URL44})`, (seed) => { issue(seed, 'TEAM-11').assignee = 'acc-pat'; }],
+    // Kim owned it then (not in people); Sam owns it now.
+    [`Kim Doe Changes requested by Jo Lindqvist on PR #44 (${URL44})`, () => {}],
+    // A reviewer whose display name has a semicolon, two requests in one comment.
+    [`@Sam Okafor Changes requested by Jo; QA on PR #45 (${URL45}); Lee; Ops on PR #44 (${URL44})`, () => {}],
+  ];
+  for (const [back, extra] of backs) {
+    const env = epicEnv({ codeHost: fakeHost([pr44Changes()]), mutate: (seed) => { seedComments('TEAM-11', handOff44, ['acc-jo', back])(seed); extra(seed); } });
+    const r = await env.jac(['sync-reviews', '--apply']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(writes(env).length, 0, back);
+    assert.match(r.stdout, /1 already handed back/, back);
+  }
+});
+
+test('a hand-off needs "): " right after its URL: a remark or an unlinked label with a title\'s own link does not override a part', async () => {
+  const sneaky = [
+    ['acc-alex', `Alex Rivera please review PR #41 (${URL41}) again, thanks`],
+    ['acc-sam', `@Jo Lindqvist please review PR other/x#7: (${URL41}): x (https://example.com/x/7)`],
+  ];
+  for (const remark of sneaky) {
+    const env = epicEnv({ codeHost: fakeHost([pr41()]), mutate: seedComments('TEAM-10', partOn41, remark) });
+    const r = await env.jac(['sync-reviews', '--apply']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(statusOf(env, 'TEAM-10'), 'In Progress', remark[1]);
+  }
+});

@@ -158,9 +158,38 @@ test('focus prints the Epic links, updates and recent comments', async () => {
     '',
     'Recent comments',
     '  2026-11-21 Pat Quinn: The vendor sent a quote.',
-    `  2026-11-22 Sam Okafor: ${'x'.repeat(200)}`,
+    `  2026-11-22 Sam Okafor: ${'x'.repeat(200)}… (200 of 300 characters)`,
+    'Cut short above. Read in full: jac comments TEAM-2',
     '',
   ].join('\n'));
+});
+
+test('focus marks a cut Updates line, keeps a 200-character one whole, and never cuts --json', async () => {
+  const long = `${'u'.repeat(250)}`;
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-2').comments = [
+        { author: 'acc-alex', body: `Updates (Alex Rivera)\n- 2026-11-20: ${long}`, created: '2026-11-22T09:00:00.000Z' },
+        { author: 'acc-pat', body: `${'p'.repeat(200)}`, created: '2026-11-21T09:00:00.000Z' },
+        { author: 'acc-sam', body: 'Fine \u001b[2Jnow\u0007', created: '2026-11-21T10:00:00.000Z' },
+      ];
+    },
+  });
+  const { stdout } = await env.jac(['focus', 'TEAM-2']);
+  assert.ok(stdout.includes(`  2026-11-20 Alex Rivera: ${'u'.repeat(200)}… (200 of 250 characters)\n`), stdout);
+  assert.ok(stdout.includes(`  2026-11-21 Pat Quinn: ${'p'.repeat(200)}\n`), stdout);
+  assert.ok(stdout.includes('  2026-11-21 Sam Okafor: Fine now\n'), stdout);
+  assert.equal(stdout.split('\n').filter((l) => l.startsWith('Cut short above.')).length, 1);
+  const data = JSON.parse((await env.jac(['focus', 'TEAM-2', '--json'])).stdout);
+  assert.equal(data.updates[0].text, long);
+  assert.equal(data.comments[0].text, 'p'.repeat(200));
+});
+
+test('focus prints no read-in-full line when nothing was cut', async () => {
+  const env = epicEnv({
+    mutate: (seed) => { issue(seed, 'TEAM-2').comments = [{ author: 'acc-pat', body: 'Short.', created: '2026-11-21T09:00:00.000Z' }]; },
+  });
+  assert.doesNotMatch((await env.jac(['focus', 'TEAM-2'])).stdout, /Cut short|jac comments/);
 });
 
 test('focus lists change requests on the focus and waits on their requested reviewers', async () => {

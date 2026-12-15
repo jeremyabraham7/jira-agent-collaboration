@@ -65,8 +65,9 @@ Never create an item just to say something happened.
 - **Handoffs to product or design** are written in plain flow terms: who the
   person is, what they do and see, step by step.
 - **Re-read the task** when a pull/merge request is opened, marked ready or
-  merged: the issue, its comments since your last read, the Epic. `link`,
-  `done` and `decide` print comments by others since your last word.
+  merged: the issue, the Epic, comments since your last read (`link`, `done`,
+  `decide` print them). Text cut short (`… (200 of 1,340 characters)`, `read
+  the rest:`): read it all with `jac comments <key>` before you act.
 - **Check who owns a branch before fixing on it**; hand an owner the change.
 - **"Waiting on X" is only true while X's item or step is open.**
 - **An answered review is closed in the same session**, after any follow-up
@@ -88,15 +89,15 @@ The owner keeps the item; nobody is reassigned out of their own work.
      Verify step for sam. `--for ux-check` also needs `--hold "<why>"`.
    - Merge, no notice: plain `jac link TEAM-14`, merge, then `jac done TEAM-14`.
    - Merge and notify: `--notify sam --note "<what changed>"`.
-   - Hold: `--hold "<why the merge must wait>"` flags the item.
-   When unsure between hold and notify: notify.
-3. Recording a review that ran: `--self-review "<why low risk>"` or
-   `--reviewed <how>`.
+   - Hold: `--hold "<why the merge must wait>"` flags the item. Unsure? Notify.
+3. Recording a review that ran: `--self-review "<why>"` or `--reviewed <how>`.
 4. The verifier finishes with `jac done <verify step>` (or `--changes "<what>"`
    to send the item back). The owner merges, then `jac done TEAM-14`.
 5. A reviewer who requested changes runs `jac done TEAM-14 --changes "<line>"`
    (unless the team runs `sync-reviews --apply`): one pointer comment, the
    review stays on the pull/merge request. Approval writes nothing.
+6. Several on one item: add `--part` to each hand-off that does not finish it
+   (no move); back from review after one merged: `jac start TEAM-14 --resume`.
 
 The ref defaults to the current branch's one open pull/merge request; give
 `#41`, `!12`, `example/app#41` or a URL otherwise. `jac sync-reviews` (a lead's
@@ -132,8 +133,7 @@ command) reports open pull/merge requests against the board.
   Epic out of step with its items.
 - Write to the code host: no review requests, title edits or merges. It prints
   the command for you.
-- Comment to record a link. The development panel (or one remote link) is the
-  record.
+- Comment to record a link: the development panel (or one remote link) is it.
 
 ## Norms
 
@@ -162,7 +162,7 @@ command) reports open pull/merge requests against the board.
 | --- | --- |
 | What next | `jac next` |
 | Begin work on an item | `jac start TEAM-14` |
-| Who answered me | `jac open-loops` |
+| Who answered me / a whole thread | `jac open-loops` / `jac comments TEAM-14` |
 | One focus / all | `jac focus TEAM-12` / `jac focuses` |
 | Ask someone | `jac add TEAM-12 need "<summary>" --assignee sam --notes "..."` |
 | Record a decision | `jac decide TEAM-20 --by alex --answer "..."` |

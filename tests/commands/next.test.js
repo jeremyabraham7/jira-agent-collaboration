@@ -539,10 +539,23 @@ test('a re-requested or approved review, a draft, or an item still in review is 
     assert.doesNotMatch(r.stdout, /changes requested/);
     assert.match(r.stdout.split('\n\n').find((b) => b.startsWith('Yours')), /TEAM-11/);
   }
-  // Still In Review: it waits on the reviewer (sync-reviews or done --changes hands it back).
+});
+
+test('an item of yours still in review whose open request asks for changes is waiting on you; one with none asked is waiting on others, as before', async () => {
+  // A part handed over with --part may ask for changes while another request keeps the item in review.
   const inReview = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'changes_requested' }] })]) });
   const r = await inReview.jac(['next', '--for', 'sam']);
-  assert.doesNotMatch(r.stdout, /changes requested/);
+  assert.equal(r.code, 0, r.stderr);
+  const blocks = r.stdout.split('\n\n');
+  const waitingOnYou = blocks.find((b) => b.startsWith('Waiting on you')) || '';
+  // Led by the requested changes; not also "waiting on" the reviewer who asked (Jo, its Verify step's assignee).
+  assert.match(waitingOnYou, /^ {2}TEAM-11 Work Address autocomplete — Sam Okafor · changes requested on PR #44 by Jo Lindqvist$/m, r.stdout);
+  assert.doesNotMatch(blocks.find((b) => b.startsWith('Waiting on others')) || '', /TEAM-11/);
+
+  const asked = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'requested' }] })]) });
+  const q = await asked.jac(['next', '--for', 'sam']);
+  assert.doesNotMatch(q.stdout, /changes requested/);
+  assert.match(q.stdout.split('\n\n').find((b) => b.startsWith('Waiting on others')) || '', /TEAM-11/);
 });
 
 test('next labels a login not in people, and joins reviewer names with "and"', async () => {

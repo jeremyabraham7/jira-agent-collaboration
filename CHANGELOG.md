@@ -3,6 +3,132 @@
 Newest first. Versions follow semver; before 1.0, a change to default behavior
 is a minor bump. See "Releasing" in the README.
 
+## 0.5.0 - 2026-12-15
+
+Behavior changes to know before upgrading:
+
+- **`sync-reviews` now reads the comments of each item it may move into
+  review**, not only of items it may hand back, and reports a pull/merge
+  request handed over with `link --part` as `one part of <item> under review`.
+  `--apply` never moves an item for such a request, into review or (when
+  changes are requested) back out of it; another request on the same item can
+  still move it. An item whose comments cannot be read is skipped with a
+  warning and counted `not read`, where it used to be moved.
+- **`sync-reviews` recognizes a hand-off by its shape at the start of a
+  comment**, not by words found anywhere in it: an optional addressee, then
+  `please review PR #41 (<url>): `, the change request being the one whose URL
+  is that first link. Every hand-off jac has written since 0.2.0 matches. A
+  `--notify` note, another request's title or a person's remark that merely
+  contains `please review` and the URL no longer turns a part into an
+  ordinary hand-off.
+- **A hand-back is recognized without names.** Any comment whose first line has
+  `Changes requested by` with no link before it counts as a hand-back of every
+  pull/merge request named after it on that line, whatever the addressee
+  (an owner renamed or reassigned since) or the reviewers' names (`;`
+  included). Every hand-back written since 0.4.0 matches. A remark quoting
+  such a line also counts: the item is not moved and the command is printed.
+- **`jac next` lists an item of yours that is still in review under "Waiting on
+  you"** when an open pull/merge request naming it has changes requested,
+  leading with `changes requested on PR #44 by <reviewer>` and not also saying
+  it waits on that reviewer. It used to sit under "Waiting on others". No new
+  request is made.
+- **`link --hand-to` on an item already in review goes by the latest run of
+  hand-offs.** The comment is skipped when you already posted the same text
+  among the latest hand-offs of the same kind (plain or part) for that pull/merge
+  request: re-running hand-offs to two reviewers posts nothing, and after a
+  `--part` hand-off of the same request a plain one posts again.
+- **`done` on a need and `decide` go round through review when the workflow
+  closes only from there.** Where Done is reachable only from In Review, they
+  used to fail with `"close" is not available`, and a person moved the issue
+  by hand. Now, when the close is not available from the current status, jac
+  moves through the configured actions (after each status: close, then
+  `work.submit-review`, then `work.start`, each once), with the note or
+  `Decided by …` and the resolution on the final close only, and prints the
+  path (`done TEAM-13 (by way of In Progress, In Review)`). A direct close is
+  one request as before. The way round never moves to the current status or
+  one already passed, and never back to the start status from review. Before
+  any write it refuses a close hidden by a workflow condition, a resolution
+  not configured, and an issue named by an open pull/merge request (hand it
+  over with `jac link --hand-to`). The moves after the first cannot be
+  resolved before the first write (Jira shows only the transitions from the
+  current status) and can still be refused partway: a run that stops prints
+  `written:`, the status as Jira has it, and a `to finish:` line that is the
+  same command; a dead end says to move it in Jira instead; an issue found
+  closed meanwhile is reported closed, exit 0. Jira automations or notifications on entering review can
+  fire on the pass; a direct transition to Done in the workflow avoids it. A
+  work item that cannot close from its status is refused as before, now with
+  a hint to hand it to review with `jac link` or move it in Jira. `doctor`
+  adds one `ok` line when the close is reachable only from review.
+- **Comment text is never cut without saying so.** The "Comments since your
+  last read" list (`link`, `done`, `decide`, `start`) prints each comment in
+  full with its line breaks, later lines indented under the comment's first
+  line, up to 4000 characters, then `… (4,000 of 9,876 characters; read the
+  rest: jac comments TEAM-12)`. All comments together stop at 20,000
+  characters, the newest kept, with one line naming how many older ones were
+  left out and the `jac comments` to read them. It used to flatten each comment to one line
+  and cut it at 200 characters with no sign. `focus` and `open-loops` still
+  print one line per comment, but a cut ends `… (200 of 1,340 characters)`
+  and one line after the list names the `jac comments <key>` to run.
+- **`open-loops --json` gives each comment's full text**, line breaks kept,
+  where it gave the first 200 characters on one line.
+- **Text output drops ANSI escape sequences, control characters and bidi
+  override controls from comments** (newlines and tabs stay; NEL, U+2028 and
+  U+2029 become newlines); `--json` keeps the text as read.
+- **`link` reads the `Task read through:` cutoff only from a line at column
+  zero** of the pull/merge request body, ignores a time later than now, and
+  takes the latest of several. A comment quoted in the re-read can no longer
+  move it.
+- **`jac start` on an item in review names `jac start <item> --resume`.** It
+  still writes nothing and exits 0.
+- **`jac start` refuses extra positional arguments** (`jac start TEAM-1
+  TEAM-2`) with its usage line instead of ignoring them.
+
+### Added
+
+- `jac comments <key> [--last <n>] [--json]`: an issue's comments in full,
+  oldest first, read-only, for any issue Jira shows you (Epic, item, step, or
+  outside the configured Epics), with no code host needed. `--last <n>` keeps
+  the newest `n` and says how many were left out.
+- `jac link <item> [<ref>] --hand-to <person> --part`: a code-review hand-off
+  for one of several pull/merge requests on an item, one that does not finish
+  it. The same checks, record and hand-off comment as `--hand-to`, the comment
+  ending with `One part of the item: its status stays as it is.`, and no status
+  move whatever the item's status. The output says the status was left alone,
+  and from the backlog gives the `jac start` command. A re-run posts nothing; a
+  later plain `--hand-to` of the same request is not taken for a repeat and
+  moves the item, and a `--part` after a plain hand-off posts again (the
+  latest hand-off decides). `sync-reviews` reports the request as a part under
+  review (`2 parts under review` in the summary) and never moves the item for
+  it; when the part has changes requested while the item is in review, it says
+  who asked and that the item stays in review (`part with changes
+  requested`). Refused before any read without `--hand-to`, with
+  `--for verify` or `--for ux-check`, and with `--self-review` or `--reviewed`.
+- `jac start <item> --resume`: moves a work item in review back to the start
+  status (`actions.work.start`), with no comment, so its owner can go on after
+  an earlier request that moved it to review merged. Assignee and scope as for
+  `start`. Refused on steps, Epics, closed issues and any stage but in-review;
+  an item already in the start status is `already started`. Open pull/merge
+  requests naming the item are one warning; a code host that cannot be read
+  (or a project of several that cannot) is said in a warning and never blocks
+  the move. `sync-reviews --apply` does not push a resumed item
+  straight back (its status history shows it left review).
+- README: "Items with several pull/merge requests", the part comment in the
+  comments table, and the Stop hook's blind spot for parts under known
+  limitations.
+
+### Changed
+
+- REFERENCE.md (`comments`, `open-loops`, `focus`, how comment text is shown),
+  the README ("Reading comments"), the skill (read cut text with
+  `jac comments`), `jac --help` and `jac comments --help`.
+- The `note` hint that echoes your text never splits an emoji when it cuts.
+- REFERENCE.md (`done`, `decide`, `doctor`), the README's status moves,
+  `jac --help` for `done` and `decide`, and the dry-run table (a need and a
+  decision under a workflow that closes only from review) cover the way round.
+- REFERENCE.md (`link`, `start`, `sync-reviews`, the Stop hook), the skill's
+  pull/merge request steps, `jac link --help` and `jac start --help` cover both
+  flags. The dry-run table has entries for `link --part` and `start --resume`.
+
 ## 0.4.0 - 2026-12-14
 
 Behavior changes to know before upgrading:

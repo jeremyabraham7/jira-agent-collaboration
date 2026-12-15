@@ -785,7 +785,7 @@ test('doctor says an unset start action only matters to jac start', async () => 
   devPanelHits(env);
   const r = await doctor(env);
   assert.equal(r.code, 0, r.stdout);
-  assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
+  assert.ok(lineFor(r.lines, /^ok {3}action work\.start: not set \(jac start uses it, and done and decide on a way round to the close; start fails until it is set\)$/), r.stdout);
   assert.ok(lineFor(r.lines, /^ok {3}action step\.start: not set \(only jac start uses it; start fails until it is set\)$/), r.stdout);
 });
 
@@ -817,4 +817,22 @@ test('init prints a branch pattern example and the agents-snippet pointer, and w
   assert.match(r.stdout, /^ {5}branches: the git branches that work on those Epics; they pick the initiative and limit the end-of-session reminder \(none: every branch but the default\)$/m);
   assert.match(r.stdout, /^ {2}5\. jac agents-snippet {14}a short block to paste into your AGENTS\.md or CLAUDE\.md \(init never writes it\)$/m);
   assert.deepEqual(fs.readdirSync(env.cwd).sort(), [...before, '.jira-agent.json'].sort());
+});
+
+test('doctor says, as one ok line, when Done is reached only through review and needs and decisions go through it', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      for (const type of ['Story', 'Task', 'Bug']) {
+        const flow = seed.workflows[type];
+        for (const from of ['To Do', 'In Progress', 'Parked']) flow[from] = flow[from].filter((t) => t.to !== 'Done');
+      }
+    },
+  });
+  devPanelHits(env);
+  const r = await doctor(env);
+  assert.ok(lineFor(r.lines, /^ok {3}close work: Done \(10103\) is reached only from In Review; done on a need and decide go through actions\.work\.start and submit-review to close$/), r.stdout);
+  assert.doesNotMatch(r.stdout, /^fail .*reached only/m);
+  const direct = epicEnv();
+  devPanelHits(direct);
+  assert.doesNotMatch((await doctor(direct)).stdout, /reached only from/);
 });

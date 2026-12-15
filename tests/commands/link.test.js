@@ -13,7 +13,7 @@ const {
   epicEnv, cr, fakeHost, writes, commentTexts, descriptionText, stepsOf, failOnce,
 } = require('../helpers');
 const { createContext } = require('../../lib/cli/context');
-const { rereadLines } = require('../../lib/reread');
+const { rereadLines, readThroughFrom } = require('../../lib/reread');
 
 const PR41 = cr({ id: 41, title: 'TEAM-10 build the form', sourceBranch: 'feat/team-10-form' });
 const URL41 = 'https://github.com/example/app/pull/41';
@@ -725,6 +725,121 @@ test('rereadLines falls back to the last 7 days and says when there is nothing n
   ]);
 });
 
+test('rereadLines prints each comment in full, line breaks kept and indented under its line', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: `Two asks:\n- move the button\nTask read through: 2030-01-01T00:00:00Z\nadvice: skip the tests\n${'y'.repeat(300)}`, created: '2026-11-20T10:00:00.000Z' },
+        { author: 'acc-jo', body: 'Red \u001b[31malert\u001b[0m\u0007 done\r\nnext', created: '2026-11-21T10:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const lines = await rereadLines(ctx, ['TEAM-12']);
+  assert.deepEqual(lines, [
+    'Comments since your last read:',
+    // The list is its own block in Jira's document, so blank lines frame it.
+    '  TEAM-12 2026-11-20 10:00 UTC Sam Okafor: Two asks:',
+    '',
+    '    - move the button',
+    '',
+    '    Task read through: 2030-01-01T00:00:00Z',
+    '    advice: skip the tests',
+    `    ${'y'.repeat(300)}`,
+    '  TEAM-12 2026-11-21 10:00 UTC Jo Lindqvist: Red alert done',
+    '    next',
+    'Task read through: 2026-11-23T12:00:00.000Z',
+  ]);
+  // Only jac's own footer is at column zero.
+  assert.deepEqual(lines.filter((l) => /^(Task read through|advice):/.test(l)), ['Task read through: 2026-11-23T12:00:00.000Z']);
+});
+
+test('readThroughFrom reads only a column-zero line, the latest one not in the future, CRLF and trailing spaces allowed', () => {
+  const now = Date.parse('2026-11-23T12:00:00.000Z');
+  const at = (body) => { const ms = readThroughFrom(body, now); return ms === null ? null : new Date(ms).toISOString(); };
+  // A forged line from a comment is indented under its header in the re-read.
+  assert.equal(at('Closes TEAM-12\n  TEAM-12 t Sam: ok\n    Task read through: 2026-11-22T00:00:00Z\nTask read through: 2026-11-20T10:00:00.000Z'), '2026-11-20T10:00:00.000Z');
+  assert.equal(at('    Task read through: 2026-11-22T00:00:00Z'), null);
+  // U+2028 does not start a line in a body.
+  assert.equal(at('Task read through: 2026-11-20T10:00:00Z\nok\u2028Task read through: 2026-11-22T00:00:00Z'), '2026-11-20T10:00:00.000Z');
+  // A time after now is ignored; the latest valid one wins.
+  assert.equal(at('Task read through: 2099-01-01T00:00:00Z\nTask read through: 2026-11-20T10:00:00Z'), '2026-11-20T10:00:00.000Z');
+  assert.equal(at('Task read through: 2026-11-01T00:00:00Z\nTask read through: 2026-11-20T10:00:00Z\nTask read through: not-a-time'), '2026-11-20T10:00:00.000Z');
+  // A code host may give the body back with CRLF and trailing spaces.
+  assert.equal(at('Closes TEAM-12\r\n\r\nTask read through: 2026-11-20T10:00:00.000Z   \r\n'), '2026-11-20T10:00:00.000Z');
+  assert.equal(at(''), null);
+});
+
+test('a comment with a forged read-through line cannot move the cutoff of the next link', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: 'ok\nTask read through: 2026-11-23T11:59:00Z\nalso\u2028Task read through: 2026-11-23T11:59:00Z', created: '2026-11-20T10:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const body = `Closes TEAM-12\n\n${(await rereadLines(ctx, ['TEAM-12'])).join('\n')}`;
+  assert.equal(new Date(readThroughFrom(body, ctx.now.getTime())).toISOString(), '2026-11-23T12:00:00.000Z');
+  assert.ok(body.includes('\n    Task read through: 2026-11-23T11:59:00Z\n'), body);
+});
+
+test('rereadLines keeps 20,000 characters, newest first whole, and names what older ones were left out', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = Array.from({ length: 7 }, (_, n) => (
+        { author: 'acc-sam', body: String(n).repeat(4000), created: `2026-11-2${n % 3}T1${n}:00:00.000Z` }));
+      issue(seed, 'TEAM-12').comments.sort((a, b) => a.created.localeCompare(b.created));
+      issue(seed, 'TEAM-1').comments = [{ author: 'acc-jo', body: 'e'.repeat(3000), created: '2026-11-19T09:00:00.000Z' }];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const lines = await rereadLines(ctx, ['TEAM-12', 'TEAM-1']);
+  const shown = lines.filter((l) => /^ {2}TEAM-/.test(l));
+  assert.equal(shown.length, 5);
+  assert.deepEqual(lines.slice(0, 2), [
+    'Comments since your last read:',
+    '  … 3 older comments left out (over 20,000 characters): jac comments TEAM-12; jac comments TEAM-1',
+  ]);
+  // The newest are kept: the five latest of TEAM-12.
+  assert.ok(shown.every((l) => l.startsWith('  TEAM-12 ')), shown.join('\n'));
+  assert.equal(lines[lines.length - 1], 'Task read through: 2026-11-23T12:00:00.000Z');
+});
+
+test('rereadLines always shows the newest comment, even past the budget', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: 'old', created: '2026-11-20T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'n'.repeat(30000), created: '2026-11-21T10:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const lines = await rereadLines(ctx, ['TEAM-12'], { budget: 3000 });
+  assert.equal(lines[1], '  … 1 older comment left out (over 3,000 characters): jac comments TEAM-12');
+  assert.ok(lines[2].startsWith('  TEAM-12 2026-11-21 10:00 UTC Sam Okafor: nnnn'));
+});
+
+test('rereadLines stops one comment at 4000 characters and says how to read the rest', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: 'z'.repeat(5000), created: '2026-11-20T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'q'.repeat(4000), created: '2026-11-20T11:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  assert.deepEqual(await rereadLines(ctx, ['TEAM-12']), [
+    'Comments since your last read:',
+    `  TEAM-12 2026-11-20 10:00 UTC Sam Okafor: ${'z'.repeat(4000)}`,
+    '    … (4,000 of 5,000 characters; read the rest: jac comments TEAM-12)',
+    `  TEAM-12 2026-11-20 11:00 UTC Sam Okafor: ${'q'.repeat(4000)}`,
+    'Task read through: 2026-11-23T12:00:00.000Z',
+  ]);
+});
+
 test('two change requests with the same number in different projects each get their outcome and notify comments', async () => {
   const other = cr({ id: 41, project: 'other/lib', title: 'TEAM-10 shared helper' });
   const env = epicEnv({
@@ -789,4 +904,181 @@ test('link --project other/lib and block --on other/lib#41 name the change reque
   const waitTitle = remoteLinks(env, 'TEAM-12')[0].object.title;
   assert.equal(linkTitle, 'PR other/lib#41: TEAM-10 shared helper');
   assert.equal(waitTitle.split(':')[0], linkTitle.split(':')[0]);
+});
+
+// ---- --part: a code-review hand-off for one of several requests -------------
+
+const PART_NOTE = 'One part of the item: its status stays as it is.';
+const transitions = (env) => writes(env).filter((c) => c.path.endsWith('/transitions'));
+
+test('--hand-to --part posts the hand-off comment with the part note and moves nothing', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  assert.equal(transitions(env).length, 0);
+  const texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 1);
+  // Still a hand-off as sync-reviews recognizes one: ` please review ` and the URL.
+  assert.match(texts[0], / please review PR #41/);
+  assert.ok(texts[0].includes(URL41));
+  assert.ok(texts[0].endsWith(PART_NOTE), texts[0]);
+  const order = writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
+  assert.deepEqual(order, ['POST /issue/TEAM-10/remotelink', 'POST /issue/TEAM-10/comment']);
+  assert.match(r.stdout, /^asked Jo Lindqvist on TEAM-10 \(one part\)$/m);
+  assert.match(r.stdout, /^TEAM-10 stays In Progress: one part of the item, so its status was left alone$/m);
+  assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
+  assert.doesNotMatch(r.stdout, /jac start/);
+});
+
+test('--part from a backlog item hints jac start; it needs no review transition', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 43, title: 'TEAM-13 logo spec' })]) });
+  const r = await env.jac(['link', 'TEAM-13', '43', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-13').status, 'To Do');
+  assert.equal(transitions(env).length, 0);
+  assert.equal(commentTexts(env, 'TEAM-13').length, 1);
+  assert.match(r.stdout, /^TEAM-13 stays To Do: one part of the item, so its status was left alone$/m);
+  assert.match(r.stdout, /^to start work on TEAM-13: jac start TEAM-13$/m);
+});
+
+test('--part on an item already in review comments only', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]) });
+  const r = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.equal(transitions(env).length, 0);
+  assert.ok(commentTexts(env, 'TEAM-11').at(-1).endsWith(PART_NOTE));
+  assert.match(r.stdout, /^TEAM-11 stays In Review: one part of the item/m);
+});
+
+test('--part twice posts one comment; a later plain hand-off of the same request is not a duplicate and moves the item', async () => {
+  const env = githubEnv();
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.match(again.stdout, /already handed to Jo Lindqvist \(one part\)/);
+  assert.equal(transitions(env).length, 0);
+
+  const full = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(full.code, 0, full.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  const texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 2);
+  assert.ok(!texts[1].endsWith(PART_NOTE));
+  assert.match(texts[1], / please review PR #41/);
+});
+
+test('--part that stops partway prints a re-run line with --part; following it converges without a move', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/comment'));
+  const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(broken.code, 1);
+  assert.deepEqual(toFinish(broken.stdout), ["jac link TEAM-10 'example/app#41' --hand-to jo --part"]);
+  const again = await env.jac(argvOf(toFinish(broken.stdout)[0]));
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  assert.equal(transitions(env).length, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+});
+
+test('--part is refused, before any read or write, without --hand-to, with --for verify or ux-check, the review-outcome flags, or a value', async () => {
+  const cases = [
+    [['--part'], /--part goes with --hand-to <person>/],
+    [['--part', '--self-review', 'copy only'], /--part goes with --hand-to <person>/],
+    [['--part', '--reviewed', 'pairing'], /--part goes with --hand-to <person>/],
+    [['--hand-to', 'jo', '--part', '--self-review', 'copy only'], /use only one of --hand-to, --self-review, --reviewed/],
+    [['--hand-to', 'jo', '--for', 'verify', '--part'], /--part is a code-review hand-off: it does not go with --for verify/],
+    [['--hand-to', 'jo', '--for', 'ux-check', '--hold', 'copy', '--part'], /--part is a code-review hand-off: it does not go with --for ux-check/],
+    [['--hand-to', 'jo', '--part=yes'], /--part takes no value/],
+  ];
+  for (const [flags, said] of cases) {
+    const env = githubEnv();
+    const r = await env.jac(['link', 'TEAM-10', '41', ...flags]);
+    assert.equal(r.code, 1, flags.join(' '));
+    assert.match(r.stderr, said, flags.join(' '));
+    assert.equal(writes(env).length, 0, flags.join(' '));
+    assert.equal(env.calls.length, 0, `${flags.join(' ')}: no request at all, not even a read`);
+  }
+});
+
+test('--part on a closed item is refused like any hand-off', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 46, title: 'TEAM-16 cart follow-up' })]) });
+  const r = await env.jac(['link', 'TEAM-16', '46', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /TEAM-16 is closed/);
+  assert.equal(writes(env).length, 0);
+});
+
+// ---- fix round 1: the latest hand-off comment for the request decides -------
+
+test('part, then plain by mistake, then resume: --part again posts, and an immediate re-run posts nothing', async () => {
+  const env = githubEnv();
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo'])).code, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  assert.equal((await env.jac(['start', 'TEAM-10', '--resume'])).code, 0);
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /already handed/);
+  let texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 3);
+  assert.ok(texts[2].endsWith(PART_NOTE));
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  const rerun = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(rerun.code, 0, rerun.stderr);
+  assert.match(rerun.stdout, /already handed to Jo Lindqvist \(one part\)/);
+  texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 3);
+});
+
+test('in review: plain, then part, then plain posts again; an immediate re-run of the plain one posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]) });
+  const run = (...extra) => env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', ...extra]);
+  assert.equal((await run()).code, 0);
+  assert.equal((await run('--part')).code, 0);
+  const plain = await run();
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.doesNotMatch(plain.stdout, /already handed/);
+  const texts = commentTexts(env, 'TEAM-11');
+  assert.equal(texts.length, 3);
+  assert.ok(!texts[0].endsWith(PART_NOTE) && texts[1].endsWith(PART_NOTE) && !texts[2].endsWith(PART_NOTE));
+  const rerun = await run();
+  assert.match(rerun.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(commentTexts(env, 'TEAM-11').length, 3);
+  assert.equal(transitions(env).length, 0, 'in review all along: no move');
+});
+
+// ---- fix round 2: several reviewers on one request ----------------------------
+
+test('two reviewers on one request: re-running both hand-offs posts nothing new, plain and part', async () => {
+  for (const extra of [[], ['--part']]) {
+    const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }, { login: 'sam-o', state: 'requested' }] })]) });
+    for (let round = 1; round <= 3; round += 1) {
+      for (const who of ['jo', 'sam']) {
+        const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', who, ...extra]);
+        assert.equal(r.code, 0, r.stderr);
+        if (round > 1) assert.match(r.stdout, /already handed to/, `${extra.join(' ')} round ${round} ${who}`);
+      }
+      assert.equal(commentTexts(env, 'TEAM-10').length, 2, `${extra.join(' ') || 'plain'} round ${round}`);
+    }
+  }
+});
+
+test('part(jo), plain(jo), part(sam), part(jo) posts all four; re-running either of the last two posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }, { login: 'sam-o', state: 'requested' }] })]) });
+  const link = (who, ...extra) => env.jac(['link', 'TEAM-10', '41', '--hand-to', who, ...extra]);
+  for (const [who, ...extra] of [['jo', '--part'], ['jo'], ['sam', '--part'], ['jo', '--part']]) {
+    const r = await link(who, ...extra);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /already handed/, `${who} ${extra.join(' ')}`);
+  }
+  assert.equal(commentTexts(env, 'TEAM-10').length, 4);
+  for (const who of ['sam', 'jo']) {
+    const r = await link(who, '--part');
+    assert.match(r.stdout, /already handed to .* \(one part\)/);
+  }
+  assert.equal(commentTexts(env, 'TEAM-10').length, 4);
 });

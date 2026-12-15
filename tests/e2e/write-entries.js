@@ -5,10 +5,11 @@
 // test file itself: bare `node --test` does not load it (no .test.js suffix);
 // `node --test tests/e2e/` does, as a file with zero tests.
 //
-// An entry is { argv, mutate?, codeHost?, before?, expect? }: `mutate(seed,
+// An entry is { argv, mutate?, codeHost?, before?, expect?, reject? }: `mutate(seed,
 // config)` and `codeHost` go to epicEnv, `before(env)` runs (and may write)
 // before the run, for entries that need a seeded wait or similar state, and
-// each `expect` pattern must appear in the printed dry run.
+// each `expect` pattern must appear in the printed dry run, each `reject`
+// pattern must not.
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir, cr, fakeHost } = require('../helpers');
@@ -27,6 +28,11 @@ const jacFlag17 = (seed) => {
 };
 const PROPERTY_PUT = /DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\/properties\/jac\.flag/;
 const PROPERTY_DELETE = (key) => new RegExp(`DRY RUN DELETE /rest/api/3/issue/${key}/properties/jac\\.flag`);
+// Tasks reach Done only from In Review (done on a need, decide go round).
+const reviewOnlyTasks = (seed) => {
+  const flow = seed.workflows.Task;
+  for (const from of ['To Do', 'In Progress', 'Parked']) flow[from] = flow[from].filter((t) => t.to !== 'Done');
+};
 // block on a change request reads it from the code host; unblock --from #57 needs a recorded wait.
 const pr57 = () => fakeHost([cr({ id: 57, title: 'API change' })]);
 const waitingOn57 = (seed) => {
@@ -78,6 +84,8 @@ const ENTRIES = [
   // start TEAM-15 moves it and takes it (unassigned); TEAM-19 is a step.
   { argv: ['start', 'TEAM-15'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-15\/transitions/, /DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-15\/assignee/] },
   { argv: ['start', 'TEAM-19'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-19\/transitions/] },
+  // start --resume moves TEAM-11 back from In Review, with no comment.
+  { argv: ['start', 'TEAM-11', '--resume'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/] },
   { argv: ['done', 'TEAM-12', '--note', 'merged'] },
   { argv: ['done', 'TEAM-10', '--force'] },
   // done TEAM-13 unblocks TEAM-17 (jac's flag): the ping and the flag clear stay dry too.
@@ -86,12 +94,18 @@ const ENTRIES = [
   { argv: ['done', 'TEAM-18', '--changes', 'rename the field'] },
   { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Use the hosted checkout'] },
   { argv: ['decide', 'TEAM-20', '--by', 'alex', '--answer', 'Not needed', '--wont-do'] },
+  // A workflow that reaches Done only from In Review: done on a need and
+  // decide show the first move only (the next depend on the workflow).
+  { argv: ['done', 'TEAM-13', '--note', 'sent'], mutate: reviewOnlyTasks, expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-13\/transitions/, /the moves after that depend on the workflow/], reject: [/"id": "31"/] },
+  { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Hosted', '--wont-do'], mutate: reviewOnlyTasks, expect: [/the moves after that depend on the workflow/], reject: [/Decided by/] },
   { argv: ['block', 'TEAM-10', '--on', 'TEAM-13'], expect: [PROPERTY_PUT] },
   { argv: ['block', 'TEAM-10', '--on', 'TEAM-13,#57', '--reason', 'needs the API change'], codeHost: pr57(), expect: [PROPERTY_PUT] },
   { argv: ['unblock', 'TEAM-17', '--from', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
   { argv: ['unblock', 'TEAM-10', '--from', '#57'], mutate: waitingOn57, codeHost: pr57(), expect: [PROPERTY_DELETE('TEAM-10')] },
   { argv: ['link', 'TEAM-10', '41'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/remotelink/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
+  // One part of several: the hand-off comment alone, no transition.
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/], reject: [/\/transitions/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/] },
   { argv: ['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify'], mutate: overdue18, codeHost: pr44(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-18\n/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'], mutate: statusMode, codeHost: pr41(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\n/] },

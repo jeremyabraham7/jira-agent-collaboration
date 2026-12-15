@@ -44,7 +44,13 @@ test('open-loops falls back to --days when I never commented, truncates, and tak
     },
   });
   const recent = await env.jac(['open-loops', '--days', '1']);
-  assert.equal(recent.stdout, `TEAM-13 2026-11-22 13:05 UTC Sam Okafor: ${'x'.repeat(200)}\n`);
+  assert.equal(recent.stdout, [
+    `TEAM-13 2026-11-22 13:05 UTC Sam Okafor: ${'x'.repeat(200)}… (200 of 300 characters)`,
+    'Cut short above. Read in full: jac comments TEAM-13',
+    '',
+  ].join('\n'));
+  const full = JSON.parse((await env.jac(['open-loops', '--days', '1', '--json'])).stdout);
+  assert.equal(full[0].text, 'x'.repeat(300));
 
   // sam wrote the TEAM-13 comment himself, watches TEAM-14 and has no part in TEAM-20.
   const sam = await env.jac(['open-loops', '--for', 'sam', '--days', '30']);
@@ -60,8 +66,28 @@ test('open-loops --json lists the same entries with the board kind', async () =>
   const data = JSON.parse((await env.jac(['open-loops', '--json'])).stdout);
   assert.deepEqual(data, [
     { key: 'TEAM-14', summary: 'Pick the payment provider', kind: 'decision', time: '2026-11-22T09:00:00.000Z', author: 'Pat Quinn', text: 'Option B, please.' },
-    { key: 'TEAM-11', summary: 'Address autocomplete', kind: 'work', time: '2026-11-22T11:00:00.000Z', author: 'Jo Lindqvist', text: 'Found a bug in the zip lookup.' },
+    { key: 'TEAM-11', summary: 'Address autocomplete', kind: 'work', time: '2026-11-22T11:00:00.000Z', author: 'Jo Lindqvist', text: 'Found a bug in\nthe zip lookup.' },
   ]);
+});
+
+test('open-loops names each issue with a cut comment once, after the list, and drops escapes', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-11').comments = [
+        { author: 'acc-sam', body: 'y'.repeat(201), created: '2026-11-22T10:00:00.000Z' },
+        { author: 'acc-jo', body: 'z'.repeat(1340), created: '2026-11-22T11:00:00.000Z' },
+      ];
+      issue(seed, 'TEAM-14').comments = [{ author: 'acc-pat', body: 'B \u001b]0;pwned\u0007please', created: '2026-11-22T12:00:00.000Z' }];
+    },
+  });
+  const { stdout } = await env.jac(['open-loops']);
+  assert.equal(stdout, [
+    `TEAM-11 2026-11-22 10:00 UTC Sam Okafor: ${'y'.repeat(200)}… (200 of 201 characters)`,
+    `TEAM-11 2026-11-22 11:00 UTC Jo Lindqvist: ${'z'.repeat(200)}… (200 of 1,340 characters)`,
+    'TEAM-14 2026-11-22 12:00 UTC Pat Quinn: B please',
+    'Cut short above. Read in full: jac comments TEAM-11',
+    '',
+  ].join('\n'));
 });
 
 test('open-loops says so when nothing is new', async () => {
