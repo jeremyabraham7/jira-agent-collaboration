@@ -790,3 +790,108 @@ test('link --project other/lib and block --on other/lib#41 name the change reque
   assert.equal(linkTitle, 'PR other/lib#41: TEAM-10 shared helper');
   assert.equal(waitTitle.split(':')[0], linkTitle.split(':')[0]);
 });
+
+// ---- --part: a code-review hand-off for one of several requests -------------
+
+const PART_NOTE = 'One part of the item: its status stays as it is.';
+const transitions = (env) => writes(env).filter((c) => c.path.endsWith('/transitions'));
+
+test('--hand-to --part posts the hand-off comment with the part note and moves nothing', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  assert.equal(transitions(env).length, 0);
+  const texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 1);
+  // Still a hand-off as sync-reviews recognizes one: ` please review ` and the URL.
+  assert.match(texts[0], / please review PR #41/);
+  assert.ok(texts[0].includes(URL41));
+  assert.ok(texts[0].endsWith(PART_NOTE), texts[0]);
+  const order = writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
+  assert.deepEqual(order, ['POST /issue/TEAM-10/remotelink', 'POST /issue/TEAM-10/comment']);
+  assert.match(r.stdout, /^asked Jo Lindqvist on TEAM-10 \(one part\)$/m);
+  assert.match(r.stdout, /^TEAM-10 stays In Progress: one part of the item, so its status was left alone$/m);
+  assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
+  assert.doesNotMatch(r.stdout, /jac start/);
+});
+
+test('--part from a backlog item hints jac start; it needs no review transition', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 43, title: 'TEAM-13 logo spec' })]) });
+  const r = await env.jac(['link', 'TEAM-13', '43', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-13').status, 'To Do');
+  assert.equal(transitions(env).length, 0);
+  assert.equal(commentTexts(env, 'TEAM-13').length, 1);
+  assert.match(r.stdout, /^TEAM-13 stays To Do: one part of the item, so its status was left alone$/m);
+  assert.match(r.stdout, /^to start work on TEAM-13: jac start TEAM-13$/m);
+});
+
+test('--part on an item already in review comments only', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]) });
+  const r = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.equal(transitions(env).length, 0);
+  assert.ok(commentTexts(env, 'TEAM-11').at(-1).endsWith(PART_NOTE));
+  assert.match(r.stdout, /^TEAM-11 stays In Review: one part of the item/m);
+});
+
+test('--part twice posts one comment; a later plain hand-off of the same request is not a duplicate and moves the item', async () => {
+  const env = githubEnv();
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.match(again.stdout, /already handed to Jo Lindqvist \(one part\)/);
+  assert.equal(transitions(env).length, 0);
+
+  const full = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(full.code, 0, full.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  const texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 2);
+  assert.ok(!texts[1].endsWith(PART_NOTE));
+  assert.match(texts[1], / please review PR #41/);
+});
+
+test('--part that stops partway prints a re-run line with --part; following it converges without a move', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/comment'));
+  const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(broken.code, 1);
+  assert.deepEqual(toFinish(broken.stdout), ["jac link TEAM-10 'example/app#41' --hand-to jo --part"]);
+  const again = await env.jac(argvOf(toFinish(broken.stdout)[0]));
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
+  assert.equal(transitions(env).length, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+});
+
+test('--part is refused, before any read or write, without --hand-to, with --for verify or ux-check, the review-outcome flags, or a value', async () => {
+  const cases = [
+    [['--part'], /--part goes with --hand-to <person>/],
+    [['--part', '--self-review', 'copy only'], /--part goes with --hand-to <person>/],
+    [['--part', '--reviewed', 'pairing'], /--part goes with --hand-to <person>/],
+    [['--hand-to', 'jo', '--part', '--self-review', 'copy only'], /use only one of --hand-to, --self-review, --reviewed/],
+    [['--hand-to', 'jo', '--for', 'verify', '--part'], /--part is a code-review hand-off: it does not go with --for verify/],
+    [['--hand-to', 'jo', '--for', 'ux-check', '--hold', 'copy', '--part'], /--part is a code-review hand-off: it does not go with --for ux-check/],
+    [['--hand-to', 'jo', '--part=yes'], /--part takes no value/],
+  ];
+  for (const [flags, said] of cases) {
+    const env = githubEnv();
+    const r = await env.jac(['link', 'TEAM-10', '41', ...flags]);
+    assert.equal(r.code, 1, flags.join(' '));
+    assert.match(r.stderr, said, flags.join(' '));
+    assert.equal(writes(env).length, 0, flags.join(' '));
+  }
+});
+
+test('--part on a closed item is refused like any hand-off', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 46, title: 'TEAM-16 cart follow-up' })]) });
+  const r = await env.jac(['link', 'TEAM-16', '46', '--hand-to', 'jo', '--part']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /TEAM-16 is closed/);
+  assert.equal(writes(env).length, 0);
+});
