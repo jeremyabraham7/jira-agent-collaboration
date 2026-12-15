@@ -296,8 +296,9 @@ An unknown key fails with Jira's message, exit 1. `--json` prints
 cut.
 
 **How comment text is shown.** Comments are other people's text, so text
-output drops ANSI escape sequences and control characters (newlines and tabs
-stay; a carriage return becomes a newline); `--json` keeps the text as read
+output drops ANSI escape sequences, control characters and bidi override
+and isolate controls (newlines and tabs stay; a carriage return, NEL, U+2028
+and U+2029 become newlines; joiners and LRM/RLM stay); `--json` keeps the text as read
 (JSON escapes control characters). Where several comments share a screen:
 
 - `focus` and `open-loops`: one line each, cut at 200 characters (counted by
@@ -306,11 +307,17 @@ stay; a carriage return becomes a newline); `--json` keeps the text as read
   `jac comments <key>` to run.
 - The re-read printed by `link`, `done`, `decide` and `start` ("Comments since
   your last read:"): each comment in full, line breaks kept, its later lines
-  indented four spaces under `  TEAM-14 <time> <author>: <first line>`, so
-  nothing a comment says can stand at column zero beside jac's own lines (the
+  indented four spaces under `  TEAM-14 <time> <author>: <first line>`, so a
+  comment line never stands at column zero beside jac's own lines (the
   `Task read through:` footer, `advice:`). One comment stops at 4000
   characters with `… (4,000 of 9,876 characters; read the rest: jac comments
-  TEAM-14)`.
+  TEAM-14)`. All comments together stop at 20,000 characters: the newest are
+  kept whole (the newest always shows), and one line first says how many
+  older ones were left out and the `jac comments <key>` commands to read them.
+  When the block is pasted into a pull/merge request body, `link` reads the
+  cutoff back only from a `Task read through:` line at column zero (CRLF and
+  trailing spaces allowed), ignores a time later than now, and takes the
+  latest; a forged line inside a comment is indented and never counts.
 - The SessionStart hook prints no comment text.
 
 ### focus / focuses
@@ -639,7 +646,8 @@ the new form.
   two reviewers posts nothing, while plain, then `--part`, then plain posts
   each time, and the latest one says whether the request is a part.
 - Prints comments by others since your last read (or since the
-  `Task read through:` time in the pull/merge request body, when later).
+  `Task read through:` time in the pull/merge request body, when later: a
+  column-zero line, not in the future, the latest of several).
 
 ### sync-reviews
 `jac sync-reviews [--apply] [--include-drafts]` is a lead's command, not a

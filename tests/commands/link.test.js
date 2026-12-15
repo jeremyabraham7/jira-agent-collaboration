@@ -13,7 +13,7 @@ const {
   epicEnv, cr, fakeHost, writes, commentTexts, descriptionText, stepsOf, failOnce,
 } = require('../helpers');
 const { createContext } = require('../../lib/cli/context');
-const { rereadLines } = require('../../lib/reread');
+const { rereadLines, readThroughFrom } = require('../../lib/reread');
 
 const PR41 = cr({ id: 41, title: 'TEAM-10 build the form', sourceBranch: 'feat/team-10-form' });
 const URL41 = 'https://github.com/example/app/pull/41';
@@ -752,6 +752,73 @@ test('rereadLines prints each comment in full, line breaks kept and indented und
   ]);
   // Only jac's own footer is at column zero.
   assert.deepEqual(lines.filter((l) => /^(Task read through|advice):/.test(l)), ['Task read through: 2026-11-23T12:00:00.000Z']);
+});
+
+test('readThroughFrom reads only a column-zero line, the latest one not in the future, CRLF and trailing spaces allowed', () => {
+  const now = Date.parse('2026-11-23T12:00:00.000Z');
+  const at = (body) => { const ms = readThroughFrom(body, now); return ms === null ? null : new Date(ms).toISOString(); };
+  // A forged line from a comment is indented under its header in the re-read.
+  assert.equal(at('Closes TEAM-12\n  TEAM-12 t Sam: ok\n    Task read through: 2026-11-22T00:00:00Z\nTask read through: 2026-11-20T10:00:00.000Z'), '2026-11-20T10:00:00.000Z');
+  assert.equal(at('    Task read through: 2026-11-22T00:00:00Z'), null);
+  // U+2028 does not start a line in a body.
+  assert.equal(at('Task read through: 2026-11-20T10:00:00Z\nok\u2028Task read through: 2026-11-22T00:00:00Z'), '2026-11-20T10:00:00.000Z');
+  // A time after now is ignored; the latest valid one wins.
+  assert.equal(at('Task read through: 2099-01-01T00:00:00Z\nTask read through: 2026-11-20T10:00:00Z'), '2026-11-20T10:00:00.000Z');
+  assert.equal(at('Task read through: 2026-11-01T00:00:00Z\nTask read through: 2026-11-20T10:00:00Z\nTask read through: not-a-time'), '2026-11-20T10:00:00.000Z');
+  // A code host may give the body back with CRLF and trailing spaces.
+  assert.equal(at('Closes TEAM-12\r\n\r\nTask read through: 2026-11-20T10:00:00.000Z   \r\n'), '2026-11-20T10:00:00.000Z');
+  assert.equal(at(''), null);
+});
+
+test('a comment with a forged read-through line cannot move the cutoff of the next link', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: 'ok\nTask read through: 2026-11-23T11:59:00Z\nalso\u2028Task read through: 2026-11-23T11:59:00Z', created: '2026-11-20T10:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const body = `Closes TEAM-12\n\n${(await rereadLines(ctx, ['TEAM-12'])).join('\n')}`;
+  assert.equal(new Date(readThroughFrom(body, ctx.now.getTime())).toISOString(), '2026-11-23T12:00:00.000Z');
+  assert.ok(body.includes('\n    Task read through: 2026-11-23T11:59:00Z\n'), body);
+});
+
+test('rereadLines keeps 20,000 characters, newest first whole, and names what older ones were left out', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = Array.from({ length: 7 }, (_, n) => (
+        { author: 'acc-sam', body: String(n).repeat(4000), created: `2026-11-2${n % 3}T1${n}:00:00.000Z` }));
+      issue(seed, 'TEAM-12').comments.sort((a, b) => a.created.localeCompare(b.created));
+      issue(seed, 'TEAM-1').comments = [{ author: 'acc-jo', body: 'e'.repeat(3000), created: '2026-11-19T09:00:00.000Z' }];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const lines = await rereadLines(ctx, ['TEAM-12', 'TEAM-1']);
+  const shown = lines.filter((l) => /^ {2}TEAM-/.test(l));
+  assert.equal(shown.length, 5);
+  assert.deepEqual(lines.slice(0, 2), [
+    'Comments since your last read:',
+    '  … 3 older comments left out (over 20,000 characters): jac comments TEAM-12; jac comments TEAM-1',
+  ]);
+  // The newest are kept: the five latest of TEAM-12.
+  assert.ok(shown.every((l) => l.startsWith('  TEAM-12 ')), shown.join('\n'));
+  assert.equal(lines[lines.length - 1], 'Task read through: 2026-11-23T12:00:00.000Z');
+});
+
+test('rereadLines always shows the newest comment, even past the budget', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      issue(seed, 'TEAM-12').comments = [
+        { author: 'acc-sam', body: 'old', created: '2026-11-20T10:00:00.000Z' },
+        { author: 'acc-sam', body: 'n'.repeat(30000), created: '2026-11-21T10:00:00.000Z' },
+      ];
+    },
+  });
+  const ctx = await createContext(env.deps, {});
+  const lines = await rereadLines(ctx, ['TEAM-12'], { budget: 3000 });
+  assert.equal(lines[1], '  … 1 older comment left out (over 3,000 characters): jac comments TEAM-12');
+  assert.ok(lines[2].startsWith('  TEAM-12 2026-11-21 10:00 UTC Sam Okafor: nnnn'));
 });
 
 test('rereadLines stops one comment at 4000 characters and says how to read the rest', async () => {

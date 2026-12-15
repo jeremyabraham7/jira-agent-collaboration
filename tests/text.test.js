@@ -12,8 +12,13 @@ test('clean drops ANSI escapes and control characters, keeps newlines and tabs',
   assert.equal(clean('\x1b[2J\x1b[Hhello'), 'hello');
   assert.equal(clean('x\x1b]0;title\x07y'), 'xy');
   assert.equal(clean('one\r\ntwo\rthree\n\tfour'), 'one\ntwo\nthree\n\tfour');
-  assert.equal(clean('bell\x07 nul\x00 del\x7f c1\x85'), 'bell nul del c1');
+  assert.equal(clean('bell\x07 nul\x00 del\x7f c1\x9b'), 'bell nul del c1');
   assert.equal(clean(null), '');
+  // Unicode line and paragraph separators and NEL are line breaks.
+  assert.equal(clean('a\u2028b\u2029c\u0085d'), 'a\nb\nc\nd');
+  // Bidi embedding, override and isolate controls go; joiners and marks stay.
+  assert.equal(clean('a\u202Eb\u202Ac\u202Bd\u202Ce\u202Df\u2066g\u2067h\u2068i\u2069j'), 'abcdefghij');
+  assert.equal(clean('👨\u200D👩 a\u200Cb \u200Eltr\u200F'), '👨\u200D👩 a\u200Cb \u200Eltr\u200F');
   // An unterminated OSC stops at the line end, so the next line still shows.
   assert.equal(clean('a\x1b]8;;http://x\nb'), 'a\nb');
 });
