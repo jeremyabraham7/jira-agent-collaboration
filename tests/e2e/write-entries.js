@@ -78,6 +78,8 @@ const ENTRIES = [
   // start TEAM-15 moves it and takes it (unassigned); TEAM-19 is a step.
   { argv: ['start', 'TEAM-15'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-15\/transitions/, /DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-15\/assignee/] },
   { argv: ['start', 'TEAM-19'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-19\/transitions/] },
+  // start --resume moves TEAM-11 back from In Review, with no comment.
+  { argv: ['start', 'TEAM-11', '--resume'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/] },
   { argv: ['done', 'TEAM-12', '--note', 'merged'] },
   { argv: ['done', 'TEAM-10', '--force'] },
   // done TEAM-13 unblocks TEAM-17 (jac's flag): the ping and the flag clear stay dry too.
@@ -92,6 +94,8 @@ const ENTRIES = [
   { argv: ['unblock', 'TEAM-10', '--from', '#57'], mutate: waitingOn57, codeHost: pr57(), expect: [PROPERTY_DELETE('TEAM-10')] },
   { argv: ['link', 'TEAM-10', '41'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/remotelink/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
+  // One part of several: the hand-off comment alone, no transition.
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/] },
   { argv: ['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify'], mutate: overdue18, codeHost: pr44(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-18\n/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'], mutate: statusMode, codeHost: pr41(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\n/] },

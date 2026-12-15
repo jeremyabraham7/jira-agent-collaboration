@@ -88,15 +88,15 @@ The owner keeps the item; nobody is reassigned out of their own work.
      Verify step for sam. `--for ux-check` also needs `--hold "<why>"`.
    - Merge, no notice: plain `jac link TEAM-14`, merge, then `jac done TEAM-14`.
    - Merge and notify: `--notify sam --note "<what changed>"`.
-   - Hold: `--hold "<why the merge must wait>"` flags the item.
-   When unsure between hold and notify: notify.
-3. Recording a review that ran: `--self-review "<why low risk>"` or
-   `--reviewed <how>`.
+   - Hold: `--hold "<why the merge must wait>"` flags the item. Unsure? Notify.
+3. Recording a review that ran: `--self-review "<why>"` or `--reviewed <how>`.
 4. The verifier finishes with `jac done <verify step>` (or `--changes "<what>"`
    to send the item back). The owner merges, then `jac done TEAM-14`.
 5. A reviewer who requested changes runs `jac done TEAM-14 --changes "<line>"`
    (unless the team runs `sync-reviews --apply`): one pointer comment, the
    review stays on the pull/merge request. Approval writes nothing.
+6. Several on one item: add `--part` to each hand-off that does not finish it
+   (no move); back from review after one merged: `jac start TEAM-14 --resume`.
 
 The ref defaults to the current branch's one open pull/merge request; give
 `#41`, `!12`, `example/app#41` or a URL otherwise. `jac sync-reviews` (a lead's

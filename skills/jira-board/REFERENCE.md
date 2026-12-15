@@ -378,14 +378,28 @@ chose and why.
   metadata is cached per type for 24 hours.
 
 ### start
-`jac start <key> [--allow-outside]` begins work on an item (`actions.work.start`)
+`jac start <key> [--resume] [--allow-outside]` begins work on an item (`actions.work.start`)
 or a step (`actions.step.start`): run it when you begin working on one that
 is yours or unassigned. Ask before starting an item assigned to someone else.
 
 - An issue in the backlog stage, or in another developing status (a parked
   one, say), moves to the start status. One already in the start status, or
   past it (in review, verifying), is left alone: it prints `already started`
-  or `already past start` and exits 0 with nothing written.
+  or `already past start` and exits 0 with nothing written. For a work item in
+  review it also prints `jac start <item> --resume`.
+- **`--resume`:** a work item in the in-review stage moves back to the start
+  status (`actions.work.start`), with no comment: for an item with several
+  pull/merge requests, after an earlier one that moved it to review merged.
+  Assignee and scope as for a plain start. An item already in the start status
+  is `already started`. Refused, writing nothing, on a step and on an item in
+  any other stage (backlog, another developing status, verifying, done; the
+  hint gives a plain `jac start` for a backlog or developing item); a closed
+  issue and an Epic are refused as above. When open pull/merge requests name
+  the item, one warning names them and the item still moves; a code host that
+  cannot be read is said in a warning and never blocks the move. Works with
+  `--dry-run` (and `--json`, which sends the printed writes to stderr). A
+  resumed item is not moved back to review by `sync-reviews --apply` (its
+  status history shows it left review); `link --hand-to` does that.
 - A closed issue is refused, and so is an Epic (jac never moves one) and a
   step whose item is closed (reopen the item first). When the workflow has no
   transition from the current status to the start status, the error says so
@@ -476,7 +490,7 @@ are refused, and every key (kind and scope: one refusal names every outside
 key) and the version are checked before the first write.
 
 ### link
-`jac link <item> [<ref>] [--hand-to <person> [--for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <code-host project>] [--allow-outside]`
+`jac link <item> [<ref>] [--hand-to <person> [--part | --for review|verify|ux-check] [--env <name>]] [--hold "<why>"] [--notify <person> --note "<what changed>"] [--self-review "<why>" | --reviewed <how>] [--project <code-host project>] [--allow-outside]`
 
 Attaches a pull/merge request to a work item and sets up its hand-off. The ref
 defaults to the current branch's one open pull/merge request (`--project`
@@ -500,6 +514,18 @@ the new form.
   --add-reviewer samr`, `glab mr update 12 --repo group/sub/app --reviewer
   +samr`; every value in it is shell-quoted). Printing the command needs
   `people.sam.login`; without it jac says to request the review by hand.
+- **One part of the item** (`--hand-to <person> --part`): for an item with
+  several pull/merge requests, one that does not finish it. The same checks,
+  record and hand-off comment, which ends `One part of the item: its status
+  stays as it is.`, and no transition, whatever the item's status (no review
+  transition is needed). The output says `<item> stays <status>: one part of
+  the item, so its status was left alone`, and from the backlog gives the
+  `jac start` command. `sync-reviews` then reports that pull/merge request as a
+  part under review and never moves the item for it. A re-run posts nothing
+  (`already handed to <person> (one part)`); a later plain `--hand-to` of the
+  same request posts the plain comment and moves the item. Refused before any
+  read without `--hand-to`, with `--for verify` or `--for ux-check`, with
+  `--self-review` or `--reviewed`, and with a value (`--part=…`).
 - **Verify or UX check** (`--for verify`, `--for ux-check`): a Verify step
   under the item (`Verify: <summary>` or `UX check: <summary>`), assigned to
   the verifier, labeled `labels.verify`, due the next working day, its
@@ -547,7 +573,17 @@ branch:
 - its one item is in backlog or developing and a reviewer is requested: needs a
   hand-off, with the `jac link … --hand-to` to run;
 - its one item is in backlog or developing and nobody is requested (an approval
-  or a changes-requested review is an outcome, not a request): left as is.
+  or a changes-requested review is an outcome, not a request): left as is;
+- a part under review: the latest comment on the item containing
+  ` please review ` and the pull/merge request's URL (whoever posted it) ends
+  with `link --part`'s `One part of the item: its status stays as it is.`
+  Reported as `one part of <item> under review`; `--apply` never moves the item
+  for it, neither into review nor (when changes are requested) back. A later
+  plain hand-off comment for the same URL supersedes it. Decided per pull/merge
+  request: another one naming the same item with a review requested still
+  moves it. The comments are read once per item that may still move (shared
+  with the hand-back check below), before any write; when they cannot be read
+  the item is skipped with a warning (`not read`).
 
 `--apply` moves an item named by exactly one key: each needs-hand-off item into
 review with `work.submit-review`, writing nothing else (no comment, no step,
@@ -579,7 +615,8 @@ review, so a second run writes nothing; once the author re-requests review, the
   `indeterminate` counts, `done` does not), and a status the config does not
   list counts. So a reopened item (In Review, Done, then In Progress) is placed
   again. A handed-back item is left for its owner, with the link command to
-  hand it over again;
+  hand it over again. An item moved back with `start --resume` leaves the same
+  trace and is reported the same way;
 - an item in a status the config does not map to backlog or developing (a
   custom "On Hold", say): reported by name;
 - a flagged item;

@@ -547,6 +547,42 @@ last `please review` hand-off comment, matched by its URL. An item dragged back
 into review by hand, with no new hand-off, is therefore not handed back twice,
 whoever runs `sync-reviews`.
 
+### Items with several pull/merge requests
+
+An item can need more than one pull/merge request: a spec, then the build, then
+a follow-up notice. Only the one that finishes the item should move it to
+review. For the others, hand them over as a part:
+
+```sh
+jac link TEAM-12 41 --hand-to sam --part
+```
+
+It runs the same checks, records the same link and posts the same hand-off
+comment, ending with `One part of the item: its status stays as it is.`, but
+never moves the item, whatever its status. The output says the status was left
+alone (and, for an item still in the backlog, gives the `jac start` command).
+`sync-reviews` reports such a request as `one part of TEAM-12 under review` and
+`--apply` never moves the item for it, into review or back out. It goes by the
+latest hand-off comment for that pull/merge request (matched by URL, whoever
+posted it): a later plain `jac link TEAM-12 41 --hand-to sam` makes it an
+ordinary hand-off again, and moves the item. Another request on the same item,
+with a review requested, still moves it as usual. `--part` goes only with
+`--hand-to` for a code review (not `--for verify`/`ux-check`, `--self-review`
+or `--reviewed`).
+
+If an earlier request already moved the item to review and then merged, the
+owner takes it back with `jac start TEAM-12 --resume`: the item moves to the
+start status with no comment (and is taken when unassigned, as `start` does).
+jac warns when open pull/merge requests still name the item, but moves it
+anyway; a code host it cannot read never stops the move. `--resume` is only for
+a work item in review: plain `jac start` on an item in review still changes
+nothing and names the `--resume` command. A resumed item is not pushed straight
+back by `sync-reviews --apply` (its status history shows it left review, the
+same rule as for a hand-back); `jac link TEAM-12 <ref> --hand-to sam` with the
+request that finishes it moves it to review again. Do not use
+`jac done TEAM-12 --changes` for this: that posts a "Changes requested by"
+comment nobody made.
+
 ## Epics: jac never moves one
 
 jac never changes an Epic's status. `drift` reports an Epic whose status
@@ -582,14 +618,15 @@ goes there. Only these commands move an issue, and never an Epic:
 
 | Action | Moves | Command |
 | --- | --- | --- |
-| `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you. Run it on your own or unassigned work; ask before starting someone else's | `start` |
+| `work.start`, `step.start` | an item or step from the backlog (or another developing status) to the start status; an unassigned one is also assigned to you. Run it on your own or unassigned work; ask before starting someone else's. With `--resume`, a work item from review back to the start status | `start` |
 | `work.submit-review` | an item to review | `link --hand-to` (review), `sync-reviews --apply` |
 | `work.submit-verify` | an item to verifying (`verify.mode: "status"` only) | `link --for verify` |
 | `work.request-changes` | an item back to its owner, from review or verifying (never reassigned) | `done --changes` (on a Verify step, an item in review, or an item in verifying in status mode), `sync-reviews --apply` (an item in review whose pull/merge request asks for changes) |
 | `work.close`, `step.close` | an item, need, step or decision to done | `done`, `decide` |
 
 `start` leaves an issue already in the start status, or past it (in review,
-verifying), alone and exits 0; it refuses a closed issue and a step whose
+verifying), alone and exits 0 (for an item in review it names
+`jac start <item> --resume`); it refuses a closed issue and a step whose
 item is closed. `start` is optional:
 with it unset, `jac start` fails and points at `jac workflow discover --write`,
 and `doctor` says only `jac start` uses it.
@@ -686,6 +723,7 @@ comments only for these, and never to record a link:
 | Comment | Posted by |
 |---|---|
 | `@sam please review PR #41: <title> (<url>)`: the code-review hand-off, on the move to review | `link --hand-to` (review) |
+| The same, ending `One part of the item: its status stays as it is.`: a hand-off of one request of several, with no move | `link --hand-to --part` |
 | `@sam PR #41 changed: <what changed>` | `link --notify --note` |
 | `Flagged by jac: <reason>`: the flag reason | `block`, `link --hold` |
 | `Self-reviewed PR #41: <why>` / `PR #41 reviewed with <how>.`: a review outcome | `link --self-review`, `link --reviewed` |
@@ -981,7 +1019,15 @@ takes outside pull requests:
   the reviewer runs `jac done <item> --changes` by hand. A person's own
   comment that contains "please review" and the pull/merge request's URL has
   the same effect as a hand-off. Each such case costs at most one extra move
-  and comment, never one per run.
+  and comment, never one per run. A part (`link --part`) is read the same way:
+  deleting or editing its comment lets `--apply` move the item for that request
+  again, and a person's own "please review" comment with the URL after it makes
+  it an ordinary hand-off again.
+- **The Stop hook does not know about parts.** It reads no Jira comment (it is
+  bounded at 4 seconds), so for a branch whose pull/merge request was handed
+  over with `--part` and whose item is still in progress, it still suggests a
+  lane (`--hand-to`, `--notify`, `--hold`) once a day. Ignore it for that
+  request. `sync-reviews` is the command that knows.
 
 - **The origin remote's host is trusted as the code host.** When a repository's
   `.jira-agent.json` sets `codeHost.provider` and the origin remote points at a
