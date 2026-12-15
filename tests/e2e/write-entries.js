@@ -5,10 +5,11 @@
 // test file itself: bare `node --test` does not load it (no .test.js suffix);
 // `node --test tests/e2e/` does, as a file with zero tests.
 //
-// An entry is { argv, mutate?, codeHost?, before?, expect? }: `mutate(seed,
+// An entry is { argv, mutate?, codeHost?, before?, expect?, reject? }: `mutate(seed,
 // config)` and `codeHost` go to epicEnv, `before(env)` runs (and may write)
 // before the run, for entries that need a seeded wait or similar state, and
-// each `expect` pattern must appear in the printed dry run.
+// each `expect` pattern must appear in the printed dry run, each `reject`
+// pattern must not.
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir, cr, fakeHost } = require('../helpers');
@@ -95,7 +96,7 @@ const ENTRIES = [
   { argv: ['link', 'TEAM-10', '41'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/remotelink/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
   // One part of several: the hand-off comment alone, no transition.
-  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/] },
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/], reject: [/\/transitions/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/] },
   { argv: ['link', 'TEAM-11', '44', '--hand-to', 'jo', '--for', 'verify'], mutate: overdue18, codeHost: pr44(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-18\n/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify'], mutate: statusMode, codeHost: pr41(), expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\n/] },

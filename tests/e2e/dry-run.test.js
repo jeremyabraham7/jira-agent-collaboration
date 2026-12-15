@@ -24,6 +24,7 @@ for (const entry of ENTRIES) {
     }
     assert.match(stdout, /DRY RUN (POST|PUT|DELETE)/);
     for (const pattern of entry.expect || []) assert.match(stdout, pattern);
+    for (const pattern of entry.reject || []) assert.doesNotMatch(stdout, pattern);
     // One closing line, printed once by the dispatcher, last.
     assert.equal((stdout.match(/^dry run: nothing was written$/mg) || []).length, 1, stdout);
     assert.match(stdout, /\ndry run: nothing was written\n$/);

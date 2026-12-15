@@ -8,6 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { epicEnv, writes, failOnce, cr, fakeHost } = require('../helpers');
+const { JacError } = require('../../lib/errors');
 
 const writeOrder = (env) => writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
 const statusOf = (env, key) => env.state.statusByRef(env.state.issueByKey(key).status).name;
@@ -243,4 +244,19 @@ test('start --resume under --dry-run --json sends nothing and prints the write o
   assert.match(r.stderr, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/);
   assert.match(r.stderr, /^dry run: nothing was written$/m);
   assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
+});
+
+test('start --resume says when only some projects could be read, naming the open requests it saw', async () => {
+  const codeHost = fakeHost([cr({ id: 45, title: 'TEAM-11 part 2' })]);
+  const inner = codeHost.listOpen;
+  codeHost.listOpen = async (p, o) => {
+    if (p === 'other/lib') throw new JacError('pull requests in other/lib could not be read: HTTP 404');
+    return inner(p, o);
+  };
+  const env = epicEnv({ codeHost, mutate: (seed, config) => { config.codeHost.projects = ['example/app', 'other/lib']; } });
+  const r = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.match(r.stderr, /TEAM-11 has 1 open pull request naming it \(PR #45\)/);
+  assert.match(r.stderr, /could not check every project for open pull requests naming TEAM-11 \(.*other\/lib.*HTTP 404.*\)/);
 });
