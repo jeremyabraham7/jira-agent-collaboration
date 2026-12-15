@@ -725,6 +725,19 @@ a Scrum board, else `dates`.
 - Items in review or verifying, blocked or flagged are waiting on someone else,
   never late.
 
+## Reading comments
+
+`jac comments TEAM-14` prints an issue's comments in full, oldest first, with
+time and author (`--last 3` for the newest three, `--json` for the objects).
+It is read-only and works on any issue Jira lets you see, with or without a
+code host. `focus` and `open-loops` show each comment on one line, cut at 200
+characters with `… (200 of 1,340 characters)` and followed by the
+`jac comments <key>` to run; the "Comments since your last read" list that
+`link`, `done`, `decide` and `start` print shows each comment in full (up to
+4000 characters, then a marker naming the same command), its later lines
+indented so comment text never passes for jac's own output. Text output drops
+ANSI escapes and control characters from comments; `--json` never cuts.
+
 ## Comments jac posts
 
 Every Jira comment notifies the watchers, the assignee and the reporter, so jac

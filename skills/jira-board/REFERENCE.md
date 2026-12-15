@@ -268,17 +268,58 @@ caller. `--json` keys: `for`, `today`, `late`, `waitingOnYou`, `yours`,
 `jac open-loops [--for <person|me>] [--days 7] [--json]` lists comments by
 others since the person's last comment, on the open board issues (Epics, items
 and steps) they are assigned to, reported or watch. Where they never
-commented, the last `--days` days. Oldest first: `TEAM-14 2026-11-21 10:00 UTC
-Sam Roe: <first 200 characters>`.
+commented, the last `--days` days. Oldest first, one line each: `TEAM-14
+2026-11-21 10:00 UTC Sam Roe: <text>`, the text on one line and cut at 200
+characters with `… (200 of 1,340 characters)` (see "How comment text is
+shown" under `comments`); after the list, when anything was cut, one line:
+`Cut short above. Read in full: jac comments TEAM-14; jac comments TEAM-15`.
+`--json` gives each comment's full text, line breaks kept: an array of `key`,
+`summary`, `kind`, `time`, `author`, `text`.
+
+### comments
+`jac comments <key> [--last <n>] [--json]`: an issue's comments in full,
+oldest first: an Epic, an item, a step, or any other issue Jira lets you see
+(scope guards writes, and this never writes, so it reads outside the
+configured Epics too). It reads only the comments: no board, no code host.
+The first line is `TEAM-14: 3 comments`, then per comment `2026-11-21 10:00
+UTC Sam Roe: <first line>` with its later lines indented two spaces. No
+length cap. `--last <n>` (a positive whole number) keeps the newest `n`,
+the first line saying `TEAM-14: 12 comments, the newest 3 shown (9 earlier
+left out; drop --last to see them)`. No comments: `TEAM-14 has no comments.`
+An unknown key fails with Jira's message, exit 1. `--json` prints
+`{ key, total, omitted, comments }`, each comment as read (`id`, `authorId`,
+`authorName`, `author`, `created`, `text`, `body` as Jira's document), never
+cut.
+
+**How comment text is shown.** Comments are other people's text, so text
+output drops ANSI escape sequences and control characters (newlines and tabs
+stay; a carriage return becomes a newline); `--json` keeps the text as read
+(JSON escapes control characters). Where several comments share a screen:
+
+- `focus` and `open-loops`: one line each, cut at 200 characters (counted by
+  character, never splitting one) with `… (200 of 1,340 characters)`; a
+  comment of exactly 200 has no marker. One line after the list names the
+  `jac comments <key>` to run.
+- The re-read printed by `link`, `done`, `decide` and `start` ("Comments since
+  your last read:"): each comment in full, line breaks kept, its later lines
+  indented four spaces under `  TEAM-14 <time> <author>: <first line>`, so
+  nothing a comment says can stand at column zero beside jac's own lines (the
+  `Task read through:` footer, `advice:`). One comment stops at 4000
+  characters with `… (4,000 of 9,876 characters; read the rest: jac comments
+  TEAM-14)`.
+- The SessionStart hook prints no comment text.
 
 ### focus / focuses
 `jac focus <focus> [--initiative <name>] [--json]`: the Epic's status, start
 and due date; its open items grouped as Decisions, Needs, Work (by stage: in
 review, verifying, developing, backlog) and Other, each with its open steps
 and its standing; closed items counted per group; the Epic's links; the
-`Updates (<Name>)` lines; the last 5 other comments; and the pull/merge
+`Updates (<Name>)` lines; the last 5 other comments (both one line each, cut
+at 200 characters with a marker and followed by `Cut short above. Read in
+full: jac comments <focus key>` when any was cut); and the pull/merge
 requests naming its issues. `--json` keys: `focus`, `items`, `updates`,
-`comments`, `changeRequests`, `codeHostUnavailable`.
+`comments`, `changeRequests`, `codeHostUnavailable`; its comment text is
+never cut.
 
 `jac focuses [--initiative <name>] [--json]`: one line per Epic: stage, open
 items, late, waiting, start and due date.

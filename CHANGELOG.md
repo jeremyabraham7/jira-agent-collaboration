@@ -37,6 +37,18 @@ Behavior changes to know before upgrading:
   among the latest hand-offs of the same kind (plain or part) for that pull/merge
   request: re-running hand-offs to two reviewers posts nothing, and after a
   `--part` hand-off of the same request a plain one posts again.
+- **Comment text is never cut without saying so.** The "Comments since your
+  last read" list (`link`, `done`, `decide`, `start`) prints each comment in
+  full with its line breaks, later lines indented under the comment's first
+  line, up to 4000 characters, then `… (4,000 of 9,876 characters; read the
+  rest: jac comments TEAM-12)`. It used to flatten each comment to one line
+  and cut it at 200 characters with no sign. `focus` and `open-loops` still
+  print one line per comment, but a cut ends `… (200 of 1,340 characters)`
+  and one line after the list names the `jac comments <key>` to run.
+- **`open-loops --json` gives each comment's full text**, line breaks kept,
+  where it gave the first 200 characters on one line.
+- **Text output drops ANSI escape sequences and control characters from
+  comments** (newlines and tabs stay); `--json` keeps the text as read.
 - **`jac start` on an item in review names `jac start <item> --resume`.** It
   still writes nothing and exits 0.
 - **`jac start` refuses extra positional arguments** (`jac start TEAM-1
@@ -44,6 +56,10 @@ Behavior changes to know before upgrading:
 
 ### Added
 
+- `jac comments <key> [--last <n>] [--json]`: an issue's comments in full,
+  oldest first, read-only, for any issue Jira shows you (Epic, item, step, or
+  outside the configured Epics), with no code host needed. `--last <n>` keeps
+  the newest `n` and says how many were left out.
 - `jac link <item> [<ref>] --hand-to <person> --part`: a code-review hand-off
   for one of several pull/merge requests on an item, one that does not finish
   it. The same checks, record and hand-off comment as `--hand-to`, the comment
@@ -73,6 +89,10 @@ Behavior changes to know before upgrading:
 
 ### Changed
 
+- REFERENCE.md (`comments`, `open-loops`, `focus`, how comment text is shown),
+  the README ("Reading comments"), the skill (read cut text with
+  `jac comments`), `jac --help` and `jac comments --help`.
+- The `note` hint that echoes your text never splits an emoji when it cuts.
 - REFERENCE.md (`link`, `start`, `sync-reviews`, the Stop hook), the skill's
   pull/merge request steps, `jac link --help` and `jac start --help` cover both
   flags. The dry-run table has entries for `link --part` and `start --resume`.
