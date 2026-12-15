@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  clean, oneLine, cutChars, shortLine, textLines, thousands, COMMENT_LINE_CHARS,
+  clean, oneLine, cleanLine, cutChars, shortLine, textLines, thousands, COMMENT_LINE_CHARS,
 } = require('../lib/text');
 
 test('clean drops ANSI escapes and control characters, keeps newlines and tabs', () => {
@@ -21,6 +21,7 @@ test('clean drops ANSI escapes and control characters, keeps newlines and tabs',
 test('oneLine flattens whitespace', () => {
   assert.equal(oneLine('  a \n\t b  '), 'a b');
   assert.equal(oneLine(undefined), '');
+  assert.equal(cleanLine('Sam\x1b[8m Okafor\n'), 'Sam Okafor');
 });
 
 test('thousands groups digits with commas', () => {
