@@ -7,7 +7,7 @@
 // on the work types.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { epicEnv, writes, failOnce } = require('../helpers');
+const { epicEnv, writes, failOnce, cr, fakeHost } = require('../helpers');
 
 const writeOrder = (env) => writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
 const statusOf = (env, key) => env.state.statusByRef(env.state.issueByKey(key).status).name;
@@ -134,4 +134,113 @@ test('start without a path to the start status names the status and what to chec
   assert.match(r.stderr, /"start" is not available on TEAM-15/);
   assert.match(r.stderr, /^hint: the workflow has no transition from To Do to the start status; move TEAM-15 in Jira, or check actions\.work\.start in \.jira-agent\.json$/m);
   assert.equal(writes(env).length, 0);
+});
+
+// ---- --resume: back from review after an earlier request merged -------------
+
+const setStatus = (key, status) => (seed) => { seed.issues.find((i) => i.key === key).status = status; };
+
+test('start --resume moves an item in review back to the start status, with no comment', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-11/transitions']);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.equal(env.state.issueByKey('TEAM-11').comments.length, 0);
+  assert.match(r.stdout, /^resumed TEAM-11 \(In Progress\)$/m);
+  assert.match(r.stdout, /^TEAM-11 stays assigned to Sam Okafor$/m);
+});
+
+test('start --resume takes an unassigned item, as plain start does', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.issues.find((i) => i.key === 'TEAM-11').assignee = null; } });
+  const r = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-11/transitions', 'PUT /issue/TEAM-11/assignee']);
+  assert.match(r.stdout, /^assigned TEAM-11 to Alex Rivera \(it was unassigned\)$/m);
+});
+
+test('plain start on an item in review still writes nothing, exits 0, and names --resume', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['start', 'TEAM-11']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stdout, /^TEAM-11 is already past start \(In Review, stage in-review\)$/m);
+  assert.match(r.stdout, /^to continue work on it after an earlier request merged: jac start TEAM-11 --resume$/m);
+  // A verifying item is past start too, with no --resume line.
+  const verifying = epicEnv({ mutate: setStatus('TEAM-11', 'Verifying') });
+  const v = await verifying.jac(['start', 'TEAM-11']);
+  assert.equal(v.code, 0, v.stderr);
+  assert.doesNotMatch(v.stdout, /--resume/);
+});
+
+test('start --resume on an item already in the start status is "already started"', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['start', 'TEAM-10', '--resume']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^TEAM-10 is already started \(In Progress\)$/m);
+  assert.equal(writes(env).length, 0);
+});
+
+test('start --resume is refused on a closed issue, a step, an Epic, a verifying item, and an item not in review', async () => {
+  const cases = [
+    [{}, 'TEAM-16', /^error: TEAM-16 is closed \(Done\); start is for open work$/m],
+    [{}, 'TEAM-19', /^error: TEAM-19 is a step: --resume moves a work item back from review$/m],
+    [{}, 'TEAM-1', /TEAM-1 is an Epic.*never moves an Epic/],
+    [{ mutate: setStatus('TEAM-11', 'Verifying') }, 'TEAM-11', /^error: TEAM-11 is Verifying \(stage verifying\): --resume moves a work item back from review$/m],
+    [{}, 'TEAM-15', /^error: TEAM-15 is To Do \(stage backlog\): --resume moves a work item back from review$/m],
+    [{}, 'TEAM-22', /^error: TEAM-22 is Parked \(stage developing\): --resume moves a work item back from review$/m],
+  ];
+  for (const [opts, key, said] of cases) {
+    const env = epicEnv(opts);
+    const r = await env.jac(['start', key, '--resume']);
+    assert.equal(r.code, 1, key);
+    assert.match(r.stderr, said, key);
+    assert.equal(writes(env).length, 0, key);
+  }
+  const plain = epicEnv();
+  const backlog = await plain.jac(['start', 'TEAM-15', '--resume']);
+  assert.match(backlog.stderr, /^hint: to start it: jac start TEAM-15$/m);
+});
+
+test('start --resume takes no value', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['start', 'TEAM-11', '--resume=yes']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--resume takes no value/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('start --resume warns about open requests naming the item, and still moves', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 45, title: 'TEAM-11 address autocomplete, part 2' }), cr({ id: 46, title: 'TEAM-11 docs' })]) });
+  const r = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /^warning: TEAM-11 has 2 open pull requests naming it \(PR #45, PR #46\); resuming anyway$/m);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+});
+
+test('start --resume is not blocked by a code host that cannot be read', async () => {
+  const env = epicEnv({ codeHost: fakeHost([], { unavailable: 'gh is not installed' }) });
+  const r = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.match(r.stderr, /could not check for open pull requests naming TEAM-11/);
+});
+
+test('start --resume refuses an item outside scope unless --allow-outside', async () => {
+  const outside = (seed, config) => { config.initiatives = { Launch: { epics: ['TEAM-2'], branches: [] }, Platform: config.initiatives.Platform }; };
+  const env = epicEnv({ mutate: outside });
+  const r = await env.jac(['start', 'TEAM-11', '--resume']);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /--allow-outside/);
+  assert.equal(writes(env).length, 0);
+});
+
+test('start --resume under --dry-run --json sends nothing and prints the write on stderr', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['start', 'TEAM-11', '--resume', '--dry-run', '--json']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(writes(env).length, 0);
+  assert.match(r.stderr, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/);
+  assert.match(r.stderr, /^dry run: nothing was written$/m);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Review');
 });
