@@ -399,3 +399,10 @@ test('the note hint for an item caps the echoed text, still shell-quoted', async
   assert.equal(r.code, 1);
   assert.match(r.stderr, new RegExp(`^hint: .*jac comment TEAM-10 --text '${'a'.repeat(60)}…'$`, 'm'));
 });
+
+test('the note hint never splits a surrogate pair when it caps the text', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['note', 'TEAM-10', `${'a'.repeat(59)}😀😀 more`]);
+  assert.equal(r.code, 1);
+  assert.ok(r.stderr.includes(`${'a'.repeat(59)}😀…`), r.stderr);
+});

@@ -126,6 +126,27 @@ test('comments: add, list as plain text oldest first, update', async () => {
   assert.equal((await jira.listComments('TEAM-2'))[1].text, 'Edited');
 });
 
+test('listComments reads every comment when the site pages smaller than asked, with or without a total', async () => {
+  for (const withTotal of [true, false]) {
+    const seed = loadFixture('basic-project');
+    const issue = seed.issues.find((i) => i.key === 'TEAM-5');
+    for (let n = 0; n < 260; n += 1) issue.comments.push({ author: 'acc-sam', body: `c${n}`, created: '2026-11-10T09:00:00.000Z' });
+    const fake = createFakeJira(seed);
+    // A site that caps maxResults at 50 whatever is asked.
+    const capped = {
+      request: async (method, p, opts = {}) => {
+        const query = opts.query && opts.query.maxResults ? { ...opts.query, maxResults: Math.min(50, opts.query.maxResults) } : opts.query;
+        const page = await fake.transport.request(method, p, { ...opts, query });
+        if (!withTotal && page && page.comments) delete page.total;
+        return page;
+      },
+    };
+    const list = await createJira(capped, config).listComments('TEAM-5');
+    assert.equal(list.length, 260, `withTotal ${withTotal}`);
+    assert.deepEqual(list.map((c) => c.text), Array.from({ length: 260 }, (_, n) => `c${n}`));
+  }
+});
+
 test('listComments follows pages', async () => {
   const { jira, calls } = make({
     seed: (seed) => {
