@@ -1041,6 +1041,10 @@ takes outside pull requests:
   a part. If someone deletes or edits one of these comments, the item can be
   handed back once more, or a part can be moved for once by `--apply`. A
   person's own comment written in exactly the hand-off shape counts as jac's.
+  A part handed to yourself (`--hand-to me`) when you are not listed in
+  `people` is addressed by plain name; if you change your Jira display name
+  afterward, it is no longer recognized and `--apply` can move the item once.
+  Listing yourself in `people` avoids this.
   Each such case costs at most one extra move and comment, never one per
   run.
 - **The Stop hook does not know about parts.** It reads no Jira comment (it is
