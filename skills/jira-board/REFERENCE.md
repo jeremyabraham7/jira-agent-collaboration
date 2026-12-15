@@ -554,9 +554,11 @@ the new form.
 - A comment you already posted on the item, word for word, is not posted
   again, so re-running a `link` that stopped partway finishes it. A code-review
   hand-off with no move due (`--part`, or an item already in review) is
-  skipped only when the latest hand-off comment for that pull/merge request is
-  yours and says the same thing: plain, then `--part`, then plain posts each
-  time, so the latest one says whether the request is a part.
+  skipped when you already posted the same text in the latest run of hand-offs
+  of that kind for that pull/merge request (its hand-off comments from the
+  newest back to the newest of the other kind). So re-running the hand-offs to
+  two reviewers posts nothing, while plain, then `--part`, then plain posts
+  each time, and the latest one says whether the request is a part.
 - Prints comments by others since your last read (or since the
   `Task read through:` time in the pull/merge request body, when later).
 
@@ -595,15 +597,18 @@ branch:
   any write; when they cannot be read the item is skipped with a warning (`not
   read`).
 
-Hand-off and hand-back comments are recognized by their shape at the start of
-the comment as it reads back: an optional addressee (a mention, or the name
-or alias of a configured person, or the item's assignee's display name), then
-`please review PR #41 (<url>)` (a hand-off), or `Changes requested by <names>
-on PR #41 (<url>)` with optionally `; <names> on PR #45 (<url>)` after it (a
-hand-back, as `sync-reviews` and `done --changes` write it). The pull/merge
-request is the one whose URL is that first link (each segment's, for a
-hand-back). A `--notify` note, another request's title, or a remark that only
-contains these words elsewhere is neither.
+Hand-off and hand-back comments are read by their shape, as the comment reads
+back. A hand-off starts the comment: an optional addressee (a mention, or the
+name or alias of a configured person, or the item's assignee's display name),
+then `please review PR #41 (<url>): ` (the form of every hand-off since 0.2.0,
+plain or part); the pull/merge request is the one whose URL is that first
+link. A `--notify` note, another request's title, or a remark such as
+`please review PR #41 again` is not a hand-off. A hand-back is a comment whose
+first line has `Changes requested by ` with no link before it, whatever the
+addressee (renamed or reassigned since, or none) and whatever the reviewers'
+names; every pull/merge request named after it on that line counts. That
+reads a quoted `Changes requested by … PR #41 (<url>)` as a hand-back too,
+which only means no move (the printed command), never a repeated one.
 
 `--apply` moves an item named by exactly one key: each needs-hand-off item into
 review with `work.submit-review`, writing nothing else (no comment, no step,

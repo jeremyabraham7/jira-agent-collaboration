@@ -754,8 +754,10 @@ host's own form becomes a link: `PR #12` or `example/app#12` on GitHub, `MR !12`
 means an issue), and with no provider configured nothing links.
 
 A comment jac already posted on the item, word for word, is not posted again
-when `link` is re-run (for a code-review hand-off with no move due, only when
-the latest hand-off of that pull/merge request is yours and the same). `sync-reviews --apply` does not hand a pull/merge
+when `link` is re-run. For a code-review hand-off with no move due, that
+means within the latest run of hand-offs of the same kind (plain or part) for
+that pull/merge request, so re-running hand-offs to two reviewers posts
+nothing, while a hand-off of the other kind posts. `sync-reviews --apply` does not hand a pull/merge
 request back again until a newer hand-off comment for it exists (see "Review
 hand-off and hand-back").
 
@@ -1022,24 +1024,25 @@ takes outside pull requests:
   merge requests on your repository.
 
 - **The automatic review hand-back, and parts, are read from comments.**
-  `sync-reviews` recognizes jac's own review comments by their shape at the
-  start of a comment: an optional addressee (a mention, or the name of a
-  configured person or of the item's assignee), then `please review PR #41
-  (<url>)` for a hand-off (a part ends with `One part of the item: its status
-  stays as it is.`), or `Changes requested by <names> on PR #41 (<url>)`, with
-  more `; <names> on PR #45 (<url>)` after it, for a hand-back. The pull/merge
-  request is matched by that first URL, whoever posted the comment. A `--notify`
-  note, another request's title or a remark that only contains the words is not
-  a hand-off or a hand-back. An item counts as already handed back while its
-  latest hand-back for that pull/merge request is newer than its latest
-  hand-off (plain or part); the latest hand-off says whether it is a part. If
-  someone deletes or edits one of these comments, the item can be handed back
-  once more, a hand-back can be missed (the reviewer then runs `jac done <item>
-  --changes`), or a part can be moved for once by `--apply`. A person's own
-  comment written in exactly that shape counts as jac's. An owner who is not in
-  `people` and has since been renamed or reassigned no longer matches a plain
-  name addressee, so a hand-back to them may repeat once. Each such case costs
-  at most one extra move and comment, never one per run.
+  `sync-reviews` recognizes a hand-off by its shape at the start of a
+  comment: an optional addressee (a mention, or the name of a configured
+  person or of the item's assignee), then `please review PR #41 (<url>): `
+  (a part ends with `One part of the item: its status stays as it is.`),
+  matched by that first URL, whoever posted it. A `--notify` note, another
+  request's title or a remark that only contains the words is not a
+  hand-off. A hand-back is any comment whose first line has `Changes requested
+  by` with no link before it, naming the pull/merge request after it on that
+  line; it does not depend on the owner's or reviewers' names, so an owner
+  renamed or reassigned since never causes a repeat. A remark quoting that
+  line counts as a hand-back too: the item is then not moved, and
+  `sync-reviews` prints the command to run. An item counts as already handed
+  back while its latest hand-back for that pull/merge request is newer than
+  its latest hand-off (plain or part); the latest hand-off says whether it is
+  a part. If someone deletes or edits one of these comments, the item can be
+  handed back once more, or a part can be moved for once by `--apply`. A
+  person's own comment written in exactly the hand-off shape counts as jac's.
+  Each such case costs at most one extra move and comment, never one per
+  run.
 - **The Stop hook does not know about parts.** It reads no Jira comment (it is
   bounded at 4 seconds), so for a branch whose pull/merge request was handed
   over with `--part` and whose item is still in progress, it still suggests a

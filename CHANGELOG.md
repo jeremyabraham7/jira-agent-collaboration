@@ -14,25 +14,29 @@ Behavior changes to know before upgrading:
   changes are requested) back out of it; another request on the same item can
   still move it. An item whose comments cannot be read is skipped with a
   warning and counted `not read`, where it used to be moved.
-- **`sync-reviews` recognizes jac's review comments by their shape at the
-  start of a comment**, not by words found anywhere in it. A hand-off is an
-  optional addressee, then `please review PR #41 (<url>)`; a hand-back is an
-  optional addressee, then `Changes requested by <names> on PR #41 (<url>)`,
-  with more `; <names> on PR #45 (<url>)` segments allowed. The change request
-  is the one whose URL is that first link. Every hand-off and hand-back jac has
-  written since 0.2.0 and 0.4.0 still matches. A `--notify` note, another
-  request's title or a person's remark that merely contains `please review`
-  or `Changes requested by` and the URL no longer counts: such a remark no
-  longer stops a hand-back, and no longer turns a part into an ordinary
-  hand-off.
+- **`sync-reviews` recognizes a hand-off by its shape at the start of a
+  comment**, not by words found anywhere in it: an optional addressee, then
+  `please review PR #41 (<url>): `, the change request being the one whose URL
+  is that first link. Every hand-off jac has written since 0.2.0 matches. A
+  `--notify` note, another request's title or a person's remark that merely
+  contains `please review` and the URL no longer turns a part into an
+  ordinary hand-off.
+- **A hand-back is recognized without names.** Any comment whose first line has
+  `Changes requested by` with no link before it counts as a hand-back of every
+  pull/merge request named after it on that line, whatever the addressee
+  (an owner renamed or reassigned since) or the reviewers' names (`;`
+  included). Every hand-back written since 0.4.0 matches. A remark quoting
+  such a line also counts: the item is not moved and the command is printed.
 - **`jac next` lists an item of yours that is still in review under "Waiting on
-  you"** when an open pull/merge request naming it has changes requested (with
-  `changes requested on PR #44 by <reviewer>`). It used to sit under "Waiting
-  on others". No new request is made.
-- **`link --hand-to` on an item already in review goes by the latest
-  hand-off.** The comment is skipped only when the latest hand-off comment for
-  that pull/merge request is yours and the same text; after a `--part`
-  hand-off of the same request, a plain one posts again.
+  you"** when an open pull/merge request naming it has changes requested,
+  leading with `changes requested on PR #44 by <reviewer>` and not also saying
+  it waits on that reviewer. It used to sit under "Waiting on others". No new
+  request is made.
+- **`link --hand-to` on an item already in review goes by the latest run of
+  hand-offs.** The comment is skipped when you already posted the same text
+  among the latest hand-offs of the same kind (plain or part) for that pull/merge
+  request: re-running hand-offs to two reviewers posts nothing, and after a
+  `--part` hand-off of the same request a plain one posts again.
 - **`jac start` on an item in review names `jac start <item> --resume`.** It
   still writes nothing and exits 0.
 - **`jac start` refuses extra positional arguments** (`jac start TEAM-1
