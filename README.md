@@ -640,8 +640,11 @@ configured actions, each once), with the note or `Decided by …` and the
 resolution on the final close only; the output names the path (`done TEAM-13
 (by way of In Progress, In Review)`). Jira automations or notifications on
 entering review can fire on that pass; a direct transition to Done in the
-workflow avoids the extra moves. A work item is never passed through review
-this way: it is refused with a hint to hand it to review with `jac link`.
+workflow avoids the extra moves. The way round never goes backwards or
+loops, and later moves can still be refused partway (see REFERENCE.md,
+`done`). A need or decision named by an open pull/merge request, and a work
+item, are never passed through review this way: they are refused with a hint
+to hand them to review with `jac link`.
 
 `start` leaves an issue already in the start status, or past it (in review,
 verifying), alone and exits 0 (for an item in review it names

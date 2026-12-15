@@ -173,7 +173,11 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   is `ok … not set (…; start fails until it is set)`. When the sampled
   transitions reach `work.close` only from review, one more `ok` line says so:
   `close work: Done (10103) is reached only from In Review; done on a need and
-  decide go through actions.work.start and submit-review to close`.
+  decide go through actions.work.start and submit-review to close`. The line
+  can be missing even on such a workflow: doctor samples one open issue per
+  status, so it needs an open issue in a backlog or developing status, a
+  sampled transition into the close status, and transitions that could be
+  read; a close that a condition hides from you is not listed either.
 - **Resolutions:** both ids exist. Every distinct transition seen into the close
   status is checked: when its screen asks for a resolution, it must offer
   `resolutions.done` and, for work items, `resolutions.wontDo` (each a `fail`
@@ -501,30 +505,51 @@ screen has the field) and the note as its comment.
 - An Epic is refused (jac never moves one); a decision goes to `decide`.
 - **A need whose workflow closes only from review** (Done reachable only from
   In Review, as in many code workflows): when `close` is available, one
-  request as above. When it is not available from the current status, jac
-  goes round through the configured actions only: after each status it tries
-  `close`, then `actions.work.submit-review`, then `actions.work.start`, never
-  one action twice (To Do → In Progress → In Review → Done). The note and the
-  resolution ride only on the final close; the moves before it carry nothing
-  (no comment, no reassignment), and the Unblocked ping and the Epic
-  suggestion come once, after the close. The output names the path: `done
-  TEAM-13 (by way of In Progress, In Review)`. Jira lists only the
-  transitions out of the current status, so the moves after the first cannot
-  be resolved before the first write: a deliberate exception to "every
-  transition is resolved before the first write". The first move is resolved
-  first; with no path, nothing is written and the error gives the status, the
-  transitions available and what to fix. Transitions are read again after
-  each move; a run that stops partway prints `written:` and `to finish: jac
-  done TEAM-13 …` (the same command, which carries on from where the issue
-  is). Only "not available from here" goes round: an unset action, a
-  resolution jac cannot send, a validator or a permission refusal fail as
-  before. Under `--dry-run` only the first move prints, with `TEAM-13 cannot
-  close from To Do: first to In Progress; the moves after that depend on the
-  workflow`. Jira automations or notifications on entering review can fire on
-  the brief pass; a direct transition to Done in the workflow avoids the extra
-  moves. While a stopped run leaves a need in review, `next` and `focus`
-  show it `waiting: in review`; `sync-reviews` and the Stop hook go by
-  pull/merge requests and ignore it.
+  request as above, with no extra read. When it is not available from the
+  current status, jac goes round through the configured actions only: after
+  each status it tries `close`, then `actions.work.submit-review`, then
+  `actions.work.start`, each at most once (To Do → In Progress → In Review →
+  Done). It never takes a move to the current status or to a status already
+  passed through, and never `start` once the issue is in review or verifying,
+  so the way round never goes backwards or loops.
+  - **Before any write** it refuses, with nothing written: a close that a
+    workflow condition hides from you (read with Jira's
+    `includeUnavailableTransitions`; it fails as before, with a hint about the
+    condition); a close whose resolution (`resolutions.done`, or
+    `resolutions.wontDo` for `decide --wont-do`) is not configured (hint: `jac
+    workflow discover --write`); no first move (the error gives the status, the
+    transitions available and what to fix); and an issue named by an open,
+    non-draft pull/merge request (`TEAM-13 is named by the open PR #44`, hint
+    `jac link TEAM-13 --hand-to <person>`: once it is in review the close is
+    direct). A code host that cannot be read, or none configured, is one
+    warning and the way round goes ahead.
+  - **Later moves** cannot be resolved before the first write (Jira lists only
+    the transitions out of the current status): a deliberate exception to
+    "every transition is resolved before the first write". After each move jac
+    reads the status back from Jira and the transitions again, and a later move
+    can still be refused partway (a validator, a required field), explained as
+    any Jira refusal. A stop after a write prints `written:` (with any steps
+    `--force` closed), `TEAM-13 is now <status, as Jira has it>` and `to
+    finish:` with the same command (keeping `--force`, `--allow-stale` and
+    `--allow-outside`), which carries on from where the issue is. A dead end
+    (no configured move leads on) prints no re-run: `TEAM-13 is now Parked: no
+    configured move leads on to Done; move it to Done in Jira, then post the
+    note: jac comment TEAM-13 --text …`, exit 1. An issue found closed on the
+    way (by someone else, or a close that timed out but went through) prints
+    `TEAM-13 is already closed (Done)` and exits 0, adding `the note was not
+    posted: jac comment …` when the note is not on the issue.
+  - The note and the resolution ride only on the final close; the moves before
+    it carry nothing (no comment, no reassignment), and the Unblocked ping and
+    the Epic suggestion come once, after the close. The output names the
+    statuses passed through: `done TEAM-13 (by way of In Progress, In
+    Review)`. Under `--dry-run` only the first move prints (after the steps
+    `--force` would close), with `TEAM-13 cannot close from To Do: first to In
+    Progress; the moves after that depend on the workflow`.
+  - Jira automations or notifications on entering review can fire on the
+    brief pass; a direct transition to Done in the workflow avoids the extra
+    moves. While a stopped run leaves a need in review, `next` and `focus`
+    show it `waiting: in review`; `sync-reviews` and the Stop hook go by
+    pull/merge requests and ignore it.
 - **A work item that cannot close from its status** is refused as before,
   never passed through review, with the hint `the workflow has no transition
   from <status> to Done; hand it to review with jac link <item> --hand-to
@@ -544,8 +569,9 @@ only. It closes the decision with `resolutions.done` (`resolutions.wontDo` with
 An already closed decision prints "already decided". Decisions are human:
 `--by` names the person who decided. The Unblocked ping follows `done`'s scope
 rule. A decision whose workflow closes only from review goes round as a need
-does under `done` (same order of actions, same partial-run and dry-run
-output): `Decided by …` and the resolution (`--wont-do` included) ride only on
+does under `done` (same checks before any write, same moves, same partial-run,
+dead-end and dry-run output; found closed, it prints `TEAM-14 already
+decided (…)` and, when the answer is missing, the `jac comment` to post it): `Decided by …` and the resolution (`--wont-do` included) ride only on
 the final close, so nothing says decided before it is closed, and the output is
 `decided TEAM-14 (Won't Do; by way of In Progress, In Review)`.
 

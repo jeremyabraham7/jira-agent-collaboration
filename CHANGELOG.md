@@ -45,10 +45,16 @@ Behavior changes to know before upgrading:
   `work.submit-review`, then `work.start`, each once), with the note or
   `Decided by …` and the resolution on the final close only, and prints the
   path (`done TEAM-13 (by way of In Progress, In Review)`). A direct close is
-  one request as before. The moves after the first cannot be resolved before
-  the first write (Jira shows only the transitions from the current status);
-  a run that stops partway prints `written:` and a `to finish:` line that is
-  the same command. Jira automations or notifications on entering review can
+  one request as before. The way round never moves to the current status or
+  one already passed, and never back to the start status from review. Before
+  any write it refuses a close hidden by a workflow condition, a resolution
+  not configured, and an issue named by an open pull/merge request (hand it
+  over with `jac link --hand-to`). The moves after the first cannot be
+  resolved before the first write (Jira shows only the transitions from the
+  current status) and can still be refused partway: a run that stops prints
+  `written:`, the status as Jira has it, and a `to finish:` line that is the
+  same command; a dead end says to move it in Jira instead; an issue found
+  closed meanwhile is reported closed, exit 0. Jira automations or notifications on entering review can
   fire on the pass; a direct transition to Done in the workflow avoids it. A
   work item that cannot close from its status is refused as before, now with
   a hint to hand it to review with `jac link` or move it in Jira. `doctor`
@@ -57,14 +63,21 @@ Behavior changes to know before upgrading:
   last read" list (`link`, `done`, `decide`, `start`) prints each comment in
   full with its line breaks, later lines indented under the comment's first
   line, up to 4000 characters, then `… (4,000 of 9,876 characters; read the
-  rest: jac comments TEAM-12)`. It used to flatten each comment to one line
+  rest: jac comments TEAM-12)`. All comments together stop at 20,000
+  characters, the newest kept, with one line naming how many older ones were
+  left out and the `jac comments` to read them. It used to flatten each comment to one line
   and cut it at 200 characters with no sign. `focus` and `open-loops` still
   print one line per comment, but a cut ends `… (200 of 1,340 characters)`
   and one line after the list names the `jac comments <key>` to run.
 - **`open-loops --json` gives each comment's full text**, line breaks kept,
   where it gave the first 200 characters on one line.
-- **Text output drops ANSI escape sequences and control characters from
-  comments** (newlines and tabs stay); `--json` keeps the text as read.
+- **Text output drops ANSI escape sequences, control characters and bidi
+  override controls from comments** (newlines and tabs stay; NEL, U+2028 and
+  U+2029 become newlines); `--json` keeps the text as read.
+- **`link` reads the `Task read through:` cutoff only from a line at column
+  zero** of the pull/merge request body, ignores a time later than now, and
+  takes the latest of several. A comment quoted in the re-read can no longer
+  move it.
 - **`jac start` on an item in review names `jac start <item> --resume`.** It
   still writes nothing and exits 0.
 - **`jac start` refuses extra positional arguments** (`jac start TEAM-1
