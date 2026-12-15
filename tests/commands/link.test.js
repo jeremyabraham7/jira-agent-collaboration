@@ -885,6 +885,7 @@ test('--part is refused, before any read or write, without --hand-to, with --for
     assert.equal(r.code, 1, flags.join(' '));
     assert.match(r.stderr, said, flags.join(' '));
     assert.equal(writes(env).length, 0, flags.join(' '));
+    assert.equal(env.calls.length, 0, `${flags.join(' ')}: no request at all, not even a read`);
   }
 });
 
@@ -894,4 +895,43 @@ test('--part on a closed item is refused like any hand-off', async () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /TEAM-16 is closed/);
   assert.equal(writes(env).length, 0);
+});
+
+// ---- fix round 1: the latest hand-off comment for the request decides -------
+
+test('part, then plain by mistake, then resume: --part again posts, and an immediate re-run posts nothing', async () => {
+  const env = githubEnv();
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'])).code, 0);
+  assert.equal((await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo'])).code, 0);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  assert.equal((await env.jac(['start', 'TEAM-10', '--resume'])).code, 0);
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /already handed/);
+  let texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 3);
+  assert.ok(texts[2].endsWith(PART_NOTE));
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+  const rerun = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part']);
+  assert.equal(rerun.code, 0, rerun.stderr);
+  assert.match(rerun.stdout, /already handed to Jo Lindqvist \(one part\)/);
+  texts = commentTexts(env, 'TEAM-10');
+  assert.equal(texts.length, 3);
+});
+
+test('in review: plain, then part, then plain posts again; an immediate re-run of the plain one posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete' })]) });
+  const run = (...extra) => env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', ...extra]);
+  assert.equal((await run()).code, 0);
+  assert.equal((await run('--part')).code, 0);
+  const plain = await run();
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.doesNotMatch(plain.stdout, /already handed/);
+  const texts = commentTexts(env, 'TEAM-11');
+  assert.equal(texts.length, 3);
+  assert.ok(!texts[0].endsWith(PART_NOTE) && texts[1].endsWith(PART_NOTE) && !texts[2].endsWith(PART_NOTE));
+  const rerun = await run();
+  assert.match(rerun.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(commentTexts(env, 'TEAM-11').length, 3);
+  assert.equal(transitions(env).length, 0, 'in review all along: no move');
 });
