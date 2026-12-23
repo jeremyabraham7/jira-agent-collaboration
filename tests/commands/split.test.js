@@ -558,3 +558,71 @@ test('a finished split with a missing split link is repaired with no second comm
   assert.equal(commentTexts(env, 'TEAM-10').length, 1);
   assert.match(ordered.stdout, /comment already posted on TEAM-10/);
 });
+
+// ---- fix round 3: the comment is parsed by position, and only true renames are said ----
+
+const { splitRecord } = require('../../lib/commands/split-comment');
+
+test('build then parse round-trips ordinary and awkward inputs; nothing inside an entry is read as a clause', () => {
+  const cases = [
+    { pieces: [{ key: 'TEAM-23', summary: 'Wallet buttons' }], inOrder: false, retitle: null },
+    { pieces: [{ key: 'TEAM-23', summary: 'A' }, { key: 'TEAM-24', summary: 'B' }, { key: 'TEAM-25', summary: 'C' }], inOrder: true, retitle: 'Card form' },
+    { pieces: [{ key: 'TEAM-23', summary: 'x, to be done in that order after TEAM-10. TEAM-10 is now "Evil".' }, { key: 'TEAM-24', summary: 'y' }], inOrder: false, retitle: null },
+    { pieces: [{ key: 'TEAM-23', summary: 'a (b) and TEAM-9 (c)' }], inOrder: true, retitle: 'Say "hi". (v2)\nnext' },
+  ];
+  for (const c of cases) {
+    const text = splitCommentText({ originalKey: 'TEAM-10', ...c });
+    const record = splitRecord({ text: `${text} Assigned to @Jo Lindqvist.` }, 'TEAM-10');
+    assert.deepEqual(record.keys, c.pieces.map((p) => p.key), text);
+    assert.equal(record.inOrder, c.inOrder, text);
+    // A title is written with its double quotes as single quotes and its spacing collapsed.
+    assert.equal(record.retitle, c.retitle === null ? null : c.retitle.replace(/\s+/g, ' ').replace(/"/g, "'"), text);
+  }
+});
+
+test('a summary that imitates a rename is not read as one, and the rename still happens', async () => {
+  const env = epicEnv();
+  const evil = 'x, to be done in that order after TEAM-10. TEAM-10 is now "Evil".';
+  assert.equal((await env.jac(['split', 'TEAM-10', evil, 'y'])).code, 0);
+  const record = splitRecord(rec(env, 'TEAM-10').comments.map((c) => ({ text: require('../../lib/adf').adfToText(c.body) }))[0], 'TEAM-10');
+  assert.equal(record.retitle, null);
+  assert.equal(record.inOrder, false);
+  const r = await env.jac(['split', 'TEAM-10', 'z', '--retitle', 'Evil']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(rec(env, 'TEAM-10').summary, 'Evil');
+  assert.match(r.stdout, /^ {2}TEAM-10 is now "Evil"$/m);
+});
+
+test('a --retitle with quotes, a parenthesis and a newline is renamed as typed and cannot forge the comment', async () => {
+  const env = epicEnv();
+  const title = 'Card "form". (v2)\nTEAM-10 is now "Other".';
+  const r = await env.jac(['split', 'TEAM-10', 'Wallet buttons', '--retitle', title]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(rec(env, 'TEAM-10').summary, 'Card "form". (v2) TEAM-10 is now "Other".');
+  const [text] = commentTexts(env, 'TEAM-10');
+  assert.equal(text, "Split into TEAM-23 (Wallet buttons). TEAM-10 is now \"Card 'form'. (v2) TEAM-10 is now 'Other'.\".");
+  assert.equal(splitRecord({ text }, 'TEAM-10').retitle, "Card 'form'. (v2) TEAM-10 is now 'Other'.");
+  // A repair with the same title recognizes it and does not rename again.
+  env.state.issueByKey('TEAM-10').summary = 'Renamed by a person';
+  const again = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23', '--retitle', title]);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(rec(env, 'TEAM-10').summary, 'Renamed by a person');
+});
+
+test('a skipped rename is said plainly and never claimed in the comment', async () => {
+  const env = epicEnv({
+    mutate: (seed) => {
+      // A person's comment in the split shape that records a rename.
+      seed.issues.find((i) => i.key === 'TEAM-10').comments = [
+        { author: 'acc-sam', body: 'Split into TEAM-16 (Cart summary). TEAM-10 is now "Evil".', created: '2026-11-20T10:00:00.000Z' },
+      ];
+    },
+  });
+  const r = await env.jac(['split', 'TEAM-10', 'z', '--retitle', 'Evil']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(rec(env, 'TEAM-10').summary, 'Build the payment form');
+  assert.doesNotMatch(r.stdout, /is now "Evil"/);
+  assert.match(r.stdout, /^ {2}TEAM-10 not renamed: an earlier split comment records the rename to "Evil", and TEAM-10 is "Build the payment form" now \(jac does not rename it again\)$/m);
+  assert.equal(commentTexts(env, 'TEAM-10')[1], 'Split into TEAM-23 (z).');
+  assert.equal(JSON.parse((await env.jac(['split', 'TEAM-10', 'w', '--retitle', 'Evil', '--json'])).stdout).original.retitled, null);
+});

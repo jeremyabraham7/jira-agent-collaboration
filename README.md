@@ -825,7 +825,7 @@ comments only for these, and never to record a link:
 | `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker (in scope only; for an outside issue the text is printed instead) |
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
-| `Split into TEAM-23 (<summary>) and TEAM-24 (<summary>).`, then `, to be done in that order after TEAM-12` with `--in-order`, `TEAM-12 is now "<summary>".` with `--retitle`, and `Assigned to @Jo Lindqvist.` (a mention, shown by display name) only when the new items go to someone other than the original's assignee and other than you | `split` (on the original; recognized by its start, never read as a hand-off or hand-back; summaries are plain text and their parentheses are written as `[` `]`) |
+| `Split into TEAM-23 (<summary>) and TEAM-24 (<summary>).`, then `, to be done in that order after TEAM-12` with `--in-order`, `TEAM-12 is now "<summary>".` with `--retitle`, and `Assigned to @Jo Lindqvist.` (a mention, shown by display name) only when the new items go to someone other than the original's assignee and other than you | `split` (on the original; recognized by its start, never read as a hand-off or hand-back; summaries are plain text and their parentheses are written as `[` `]`; in the new title, double quotes are written as single quotes; the rename sentence appears only when the original really has that title after the run) |
 | `📎 Attached <file>: <summary>` | `attach` |
 | Your own text | `comment` (`jac comment TEAM-10 "<text>"`, or `--text "<text>"`) |
 
@@ -1129,6 +1129,13 @@ takes outside pull requests:
   Listing yourself in `people` avoids this.
   Each such case costs at most one extra move and comment, never one per
   run.
+- **A split comment is recognized by its shape, whoever wrote it.** A person's
+  comment written as `Split into TEAM-23 (…) and TEAM-24 (…), to be done in that
+  order after TEAM-12.`, or a split comment edited to say so, lets a repair run
+  (`jac split TEAM-12 --made TEAM-23,TEAM-24 --in-order`) add Blocks links
+  between the original and items that pass every `--made` check. A deleted
+  split comment makes that split look unfinished: a re-run with `--made` then
+  posts the comment again.
 - **The Stop hook does not know about parts.** It reads no Jira comment (it is
   bounded at 4 seconds), so for a branch whose pull/merge request was handed
   over with `--part` and whose item is still in progress, it still suggests a

@@ -49,7 +49,10 @@ Behavior changes to know before upgrading:
   posted only repairs what it records: its exact items in order, `--in-order`
   only if recorded, `--retitle` only with the recorded title. A rename
   a split comment already records is not made again. A create that timed out
-  gets a line saying to check Jira, with the re-run for either answer.
+  gets a line saying to check Jira, with the re-run for either answer. The
+  comment is parsed by position (list, order clause, rename sentence), the
+  new title's double quotes written as single quotes; the rename sentence and
+  the `is now` line appear only when the original really has that title.
 - README: "When a story turns out to be several" (split, `--part`, an Epic
   made by a person, or a checklist).
 

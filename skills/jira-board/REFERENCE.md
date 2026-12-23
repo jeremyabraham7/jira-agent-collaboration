@@ -470,7 +470,19 @@ same Epic. Stories never nest.
   the new items go to someone other than the original's assignee and other
   than you. Summaries and notes are plain text:
   nothing typed there becomes a mention or a link, and a summary's own
-  parentheses are written as `[` `]` inside the comment.
+  parentheses are written as `[` `]` inside the comment, and the new title's
+  double quotes as single quotes (spacing collapsed), so neither can end its
+  part early. The comment is read back by position: the list, then the order
+  clause, then the rename sentence; nothing inside a summary or a title is
+  read as a clause. The rename sentence (and the printed `is now` line)
+  appears only when the original has that title after the run: renamed now,
+  or already so. A rename a split comment records is not made again; the
+  output then says `<item> not renamed: …` with the reason.
+  A split comment is recognized by its shape, whoever wrote it: a person's
+  comment in that shape, or an edited one, can let a repair run with
+  `--in-order` add Blocks links between the original and items that pass
+  every `--made` check, and a deleted split comment makes the split look
+  unfinished (a re-run posts it again).
 - **`--retitle`** renames the original to what is left of it: jac's only edit
   of an existing summary. Checked against the edit screen first. Nothing else
   of the original changes: status, assignee, description, steps, existing
