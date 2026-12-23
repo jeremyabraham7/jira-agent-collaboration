@@ -3,6 +3,57 @@
 Newest first. Versions follow semver; before 1.0, a change to default behavior
 is a minor bump. See "Releasing" in the README.
 
+## 0.6.0 - 2026-12-23
+
+Behavior changes to know before upgrading:
+
+- **A comment that starts with `Split into <KEY> (` is never read as a
+  code-review hand-off, part or hand-back**, whatever else it says. `jac split`
+  posts these; a person's comment that starts the same way is treated the same.
+- **`link --hand-to --part` may print one `advice:` line** suggesting
+  `jac split` when the item's comments already hand off parts for two or more
+  different pull/merge requests. Advice only: the hand-off is written as
+  before and no request is added.
+
+### Added
+
+- **`jac split <item> "<summary>" ["<summary>" ...]`** for a story that turns
+  out to be several. The original keeps the first piece; each summary becomes
+  a sibling work item under the same Epic, created through `add`'s path (scope
+  label, `createDefaults`, dating, create-screen checks), with the original's
+  issue type, assignee and unreleased fix versions by default (`--type`,
+  `--assignee <person|none>`). Each description begins `Split from TEAM-12
+  (<original summary>).`, then `--notes`. One plain-text comment on the
+  original lists the new items (`Split into TEAM-23 (…) and TEAM-24 (…).`),
+  mentioning someone only when the new items go to a person other than the
+  original's assignee. At most 10 pieces.
+- **`links.split`**: the site's "Issue split" link type. With it, the original
+  "split to" each new item; without it, no link, said once. `workflow
+  discover` proposes it by that exact name, `--write` fills it only when
+  unset, and `doctor` fails an id the site does not have. A name without an
+  id is refused. jac never creates a link type.
+- **`split --in-order`** chains the original and the new items with Blocks
+  links. Nothing is flagged: flagging every later piece would post a
+  `Flagged by jac` comment on each.
+- **`split --retitle "<new summary>"`** renames the original to what is left
+  of it, the first time jac edits an existing issue's summary (only with this
+  flag, only on the item being split, checked against the edit screen first).
+- **Repeats and partial runs:** a summary that an open item under the Epic
+  already has, or that a split comment on the original already names, is
+  refused naming that item (`--force` creates anyway). A split that stops
+  partway prints `written:` and one shell-quoted `to finish:` line with
+  `--made <keys>`, which creates only what is missing and posts the comment
+  once.
+- README: "When a story turns out to be several" (split, `--part`, an Epic
+  made by a person, or a checklist).
+
+### Changed
+
+- `add` and `split` share one creation path (`planCreate` in
+  `lib/commands/add.js`); `add`'s behavior is unchanged.
+- `jira.createIssue` takes a ready ADF `description`, and `jira.addComment`
+  a ready ADF document, besides markdown.
+
 ## 0.5.0 - 2026-12-15
 
 Behavior changes to know before upgrading:

@@ -1,6 +1,6 @@
 ---
 name: jira-board
-description: Use when working in a repo with a .jira-agent.json, or when asked what to do next, to hand a pull/merge request to a reviewer, record a decision, ask someone for something, add work under an Epic, block or unblock work, or keep the Jira board current. Reads and writes the team's Jira board through the jac CLI.
+description: Use when working in a repo with a .jira-agent.json, or when asked what to do next, to hand a pull/merge request to a reviewer, record a decision, ask someone for something, add work under an Epic, split an item that turned out to be several, block or unblock work, or keep the Jira board current. Reads and writes the team's Jira board through the jac CLI.
 ---
 
 # Jira board (jac)
@@ -17,11 +17,9 @@ credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
 - You begin work on your own or unassigned item or step: `jac start <key>`
   (moves it to its start status; takes it when unassigned). Ask before
   starting an item assigned to someone else. Already started: writes nothing.
-- You open a pull/merge request, finish a review or verification, need an
-  answer, record a decision, or depend on someone: record it with the commands
-  below.
-- "What is waiting on sam?": `jac next --for sam`. Not for planning: people
-  create Epics in Jira.
+- You open a pull/merge request, finish a review or verification, need an answer,
+  record a decision, or depend on someone: record it with the commands below.
+- "What is waiting on sam?": `jac next --for sam`. Not for planning.
 
 ## The board
 
@@ -47,10 +45,12 @@ credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
 
 - The same work moves to the next person: change status (`link --hand-to`).
 - New work gets a new item: a `work` item, a `need`, a `decision`.
-- Information is a comment: `jac comment`, or `jac note <focus>` for your own
-  dated update line.
-
-Never create an item just to say something happened.
+- Information is a comment (`jac comment`; `jac note <focus>` for your own
+  dated update line), never an item created just to say something happened.
+- An item that turns out to be pieces that could each ship: `jac split TEAM-14 "<summary>" ...`
+  (siblings under its Epic; `--in-order` when order matters, `--retitle "<what is left>"`).
+  One deliverable with several pull/merge requests stays one item (`--part`). Much
+  bigger: a person makes it an Epic in Jira. Small ordered chores: a checklist in its description.
 
 ## Team rules
 
@@ -129,8 +129,8 @@ command) reports open pull/merge requests against the board.
 
 ## What jac never does
 
-- Move an Epic. People or a Jira Automation rule do that; `drift` reports an
-  Epic out of step with its items.
+- Create or move an Epic. People (or a Jira Automation rule) do that; `drift`
+  reports an Epic out of step with its items.
 - Write to the code host: no review requests, title edits or merges. It prints
   the command for you.
 - Comment to record a link: the development panel (or one remote link) is it.
@@ -154,7 +154,7 @@ command) reports open pull/merge requests against the board.
   use `--allow-stale` unless they say the write is safe.
 - Nudges (one stderr line starting `advice:`) never block: long text, a
   repeated comment, a decision with no `--with`, a need that reads like a
-  handover or a small call. Heed them.
+  handover or a small call, `--part` on several requests. Heed them.
 
 ## Daily commands
 

@@ -286,9 +286,12 @@ Facts live in fields, links and statuses, never in prose:
 | Change request | the development panel; a remote link when `codeHost.devPanel` is `false` |
 | Decided | the Done status category plus a resolution |
 | Release | fix versions; `release` adds one and keeps the others |
+| Split from another item | an "Issue split" link from the original (`links.split`), plus the one split comment on it |
 
 Descriptions are human prose. jac writes `--notes` into a new issue's
-description and never reads a fact back from a description or a comment.
+description and never reads a fact back from a description or a comment,
+with one guard: `split --made` takes only items whose description begins with
+the `Split from <key> (` line `split` itself wrote.
 
 ## Scope: teams sharing a Jira project
 
@@ -579,6 +582,11 @@ with a review requested, still moves it as usual. `--part` goes only with
 `--hand-to` for a code review (not `--for verify`/`ux-check`, `--self-review`
 or `--reviewed`).
 
+When an item collects part hand-offs for several requests that could ship on
+their own, they are separate stories: after the third `--part` on such an
+item, `link` prints one line of advice suggesting `jac split` (see "When a
+story turns out to be several"). It is advice only and reads nothing extra.
+
 If an earlier request already moved the item to review and then merged, the
 owner takes it back with `jac start TEAM-12 --resume`: the item moves to the
 start status with no comment (and is taken when unassigned, as `start` does).
@@ -592,6 +600,49 @@ rule as for a hand-back): hand over the request that finishes it with
 `jac link TEAM-12 <ref> --hand-to sam`, which moves it to review. Do not use
 `jac done TEAM-12 --changes` for this: that posts a "Changes requested by"
 comment nobody made.
+
+## When a story turns out to be several
+
+Once a story is specified it often turns out to be more than one. Pick the
+shape by what can ship on its own:
+
+| What you found | What to do |
+|---|---|
+| Separate pieces that could each ship on their own | `jac split TEAM-12 "<summary>" ["<summary>" ...]` |
+| One deliverable that needs several pull/merge requests | keep one item; hand each request over with `link --hand-to <person> --part` |
+| Much bigger: a set of stories of its own | a person makes it an Epic in Jira (jac never creates or moves an Epic) |
+| Small ordered chores inside one deliverable | a checklist in the item's description |
+
+`split` keeps the original for the first piece and creates each other one as a
+sibling work item under the same Epic (stories never nest):
+
+```sh
+jac split TEAM-12 "Wallet buttons" "Saved cards" --in-order --retitle "Card form"
+```
+
+- The new items take the original's issue type, assignee and unreleased fix
+  versions (`--type`, `--assignee <person|none>` override), and the dates and
+  labels `add` would give them. Each description begins `Split from TEAM-12
+  (<original summary>).`, then `--notes`.
+- With `links.split` set (the site's "Issue split" link type, found by `jac
+  workflow discover`), the original "split to" each new item. Without it, no
+  link; jac never creates a link type.
+- `--in-order` chains the original and the new items, in the order given, with
+  Blocks links. Nothing is flagged: a flag on every later piece would post a
+  `Flagged by jac` comment on each and page their watchers about a wait that is
+  just the plan. When a piece closes, `done` still pings the next one's
+  assignee with `Unblocked: …`.
+- One comment on the original lists the new items: `Split into TEAM-23 (Wallet
+  buttons) and TEAM-24 (Saved cards), to be done in that order after TEAM-12.
+  TEAM-12 is now "Card form".` It mentions someone only when the new items go
+  to a person other than the original's assignee.
+- `--retitle` is the only time jac changes an existing issue's summary, and
+  only the original's. Its status, assignee, description, steps, existing links
+  and pull/merge requests stay as they are.
+- Running the same split again creates nothing: a summary already on an open
+  item under the Epic, or already named by a split comment, is refused
+  (`--force` creates anyway). A split that stops partway prints the command
+  that finishes it, with `--made` naming the items already created.
 
 ## Epics: jac never moves one
 
@@ -771,6 +822,7 @@ comments only for these, and never to record a link:
 | `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker (in scope only; for an outside issue the text is printed instead) |
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
+| `Split into TEAM-23 (<summary>) and TEAM-24 (<summary>).`, then `, to be done in that order after TEAM-12` with `--in-order`, `TEAM-12 is now "<summary>".` with `--retitle`, and `Assigned to @jo.` only when the new items go to someone other than the original's assignee | `split` (on the original; recognized by its start, never read as a hand-off or hand-back; summaries are plain text and their parentheses are written as `[` `]`) |
 | `📎 Attached <file>: <summary>` | `attach` |
 | Your own text | `comment` (`jac comment TEAM-10 "<text>"`, or `--text "<text>"`) |
 
@@ -796,12 +848,13 @@ without the nudge.
 | Nudge | When | Config (default) |
 | --- | --- | --- |
 | `long comment (<n> chars)` | `comment` or `note` text longer than the limit | `nudges.commentChars` (700) |
-| `long description (<n> chars)` | `add --notes` longer than the limit | `nudges.descriptionChars` (1500) |
+| `long description (<n> chars)` | `add --notes` or `split --notes` longer than the limit | `nudges.descriptionChars` (1500) |
 | `same text posted on <key> within the last <n> minutes` | `comment` with the same text you posted on another issue recently (a dry run does not count) | `nudges.duplicateMinutes` (30), `nudges.duplicateMinChars` (80: shorter text is not checked) |
 | `this need reads like a handover` | `add … need` whose summary starts with Deliver, Implement, Build, Own, Design and implement, Finish or Ship | none |
 | `decision without --with` | `add … decision` with nobody else in `--with` | none |
 | `this need reads like a small call` | `add … need` whose summary has a `?` or ` or ` (decisions are questions by nature and are not checked) | `nudges.smallCall` (true; false turns it off) |
 | `due <n> working days out on a focus in motion` | `add --due` further out than the limit under an Epic in progress | `nudges.farOutWorkingDays` (5) |
+| `<key> already has part hand-offs for <n> pull requests: … jac split` | `link --hand-to --part` on an item whose comments already hand off parts for two or more different requests | none |
 
 `nudges.smallCall` must be `true` or `false`. The other `nudges` keys are
 numbers; an unknown key under `nudges` is kept and ignored.

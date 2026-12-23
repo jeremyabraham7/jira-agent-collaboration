@@ -441,7 +441,7 @@ chose and why.
   metadata is cached per type for 24 hours.
 
 ### split
-`jac split <item> "<summary>" ["<summary>" ...] [--in-order] [--retitle "<new summary>"] [--type <name>] [--assignee <person|none>] [--notes "<md>"] [--made <key>[,<key>...]] [--force] [--allow-outside]`
+`jac split <item> "<summary>" ["<summary>" ...] [--in-order] [--retitle "<new summary>"] [--type <name>] [--assignee <person|none>] [--notes "<md>"] [--made <key>[,<key>...]] [--force] [--json] [--allow-outside]`
 
 A work item that turns out to be several shippable pieces: the original keeps
 the first piece, and each summary becomes a new work item beside it under the
@@ -693,7 +693,10 @@ the new form.
   (`already handed to <person> (one part)`); a later plain `--hand-to` of the
   same request posts the plain comment and moves the item. Refused before any
   read without `--hand-to`, with `--for verify` or `--for ux-check`, with
-  `--self-review` or `--reviewed`, and with a value (`--part=…`).
+  `--self-review` or `--reviewed`, and with a value (`--part=…`). When the
+  item's comments (already read before the write) hand off parts for two or
+  more different requests, one `advice:` line after the write suggests `jac
+  split` if the pieces could ship separately.
 - **Verify or UX check** (`--for verify`, `--for ux-check`): a Verify step
   under the item (`Verify: <summary>` or `UX check: <summary>`), assigned to
   the verifier, labeled `labels.verify`, due the next working day, its
@@ -855,7 +858,7 @@ the property are cleared, with no comment, only when the flag is jac's and no
 open blocker and no wait remains. `done` and `decide` clear a blocked item's
 flag by the same rule.
 
-## Dating (`add`, `link`)
+## Dating (`add`, `split`, `link`)
 
 Working days skip weekends and `holidays`.
 
@@ -890,8 +893,10 @@ done its work. A comment over `nudges.commentChars` or a description over
 reads like a handover (Deliver, Implement, Build, Own, Finish, Ship); a
 decision without `--with`; a need that reads like a small call (a question or
 an "or"; not checked on decisions, and off with `nudges.smallCall: false`); a
-`--due` more than `nudges.farOutWorkingDays` out on an Epic in progress. The
-README's Nudges section lists the defaults.
+`--due` more than `nudges.farOutWorkingDays` out on an Epic in progress; a
+`link --part` on an item that already hands off parts for two or more
+requests (suggests `jac split`). The README's Nudges section lists the
+defaults.
 
 ## Configuration (`.jira-agent.json`)
 
