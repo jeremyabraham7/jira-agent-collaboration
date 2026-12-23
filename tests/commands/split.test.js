@@ -273,7 +273,7 @@ test('a split that stops partway prints written and one shell-quoted re-run line
   ]);
   // Once more: everything is there, nothing is written.
   const n = writes(env).length;
-  const third = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23,TEAM-24', '--in-order', '--notes', 'see $total']);
+  const third = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23,TEAM-24', '--in-order']);
   assert.equal(third.code, 0, third.stderr);
   assert.equal(writes(env).length, n);
   assert.match(third.stdout, /comment already posted on TEAM-10/);
@@ -366,4 +366,23 @@ test('next and drift show the new items and report nothing new about the split',
   const drift = await env.jac(['drift']);
   assert.equal(drift.code, driftBefore.code);
   assert.equal(drift.stdout.replace(/TEAM-23[^\n]*\n/g, ''), driftBefore.stdout);
+});
+
+test('with nothing left to create, --type, --notes and --force are refused, and the re-run line leaves them out', async () => {
+  for (const extra of [['--type', 'bug'], ['--notes', 'x'], ['--force']]) {
+    const env = epicEnv();
+    const r = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23', ...extra]);
+    assert.equal(r.code, 1, extra.join(' '));
+    assert.match(r.stderr, new RegExp(`${extra[0]} goes with a summary to create`), extra.join(' '));
+    assert.deepEqual(writes(env), []);
+  }
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-10/comment'));
+  const broken = await env.jac(['split', 'TEAM-10', 'Wallet buttons', '--type', 'bug', '--notes', 'n', '--force', '--assignee', 'jo']);
+  assert.equal(broken.code, 1);
+  const [line] = toFinish(broken.stdout);
+  assert.equal(line, 'jac split TEAM-10 --made TEAM-23 --assignee jo');
+  const again = await env.jac(argvOf(line));
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Split into TEAM-23 (Wallet buttons). Assigned to @Jo Lindqvist.']);
 });

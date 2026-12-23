@@ -485,6 +485,8 @@ same Epic. Stories never nest.
   `--made <keys>` for those that were. Running it creates only the rest, adds
   only missing links and posts the comment once. `--made` takes only open
   items under the same Epic whose description begins `Split from <item> (`.
+  With no summary left to create, `--type`, `--notes` and `--force` are
+  refused (they would do nothing), and the printed line leaves them out.
 - `--dry-run` prints every write (new items as `DRY-RUN-1`, …); `--json`
   prints `{ original, epic, items, splitLink, inOrder, comment }` on stdout
   and the rest on stderr.
