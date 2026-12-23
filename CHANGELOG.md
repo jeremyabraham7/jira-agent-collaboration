@@ -45,7 +45,9 @@ Behavior changes to know before upgrading:
   partway prints `written:` and one shell-quoted `to finish:` line with
   `--made <keys>`, which creates only what is missing and posts the comment
   once. `--made` items must be open work items under the original's Epic, in
-  scope (`--allow-outside`), and not from an earlier, recorded split. A rename
+  scope (`--allow-outside`). A re-run against a split whose comment is
+  posted only repairs what it records: its exact items in order, `--in-order`
+  only if recorded, `--retitle` only with the recorded title. A rename
   a split comment already records is not made again. A create that timed out
   gets a line saying to check Jira, with the re-run for either answer.
 - README: "When a story turns out to be several" (split, `--part`, an Epic

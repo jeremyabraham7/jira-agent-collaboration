@@ -429,7 +429,7 @@ test('--made refuses an item an earlier, completed split already named', async (
   const n = writes(env).length;
   const r = await env.jac(['split', 'TEAM-10', 'New piece', '--made', 'TEAM-23']);
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /--made TEAM-23 belongs to an earlier split of TEAM-10, already recorded in its comment/);
+  assert.match(r.stderr, /--made TEAM-23 belongs to an earlier split of TEAM-10, which recorded TEAM-23; new pieces need a split of their own/);
   assert.equal(writes(env).length, n);
   assert.equal(commentTexts(env, 'TEAM-10').length, 1);
 });
@@ -493,4 +493,68 @@ test('a create whose outcome is unknown says to check Jira and how to re-run eit
     'check Jira for "Saved cards" under TEAM-1: if it was created, run jac split TEAM-10 \'Gift cards\' --made \'TEAM-23,<its key>\';'
       + ' if not, run jac split TEAM-10 \'Saved cards\' \'Gift cards\' --made TEAM-23',
   ]);
+});
+
+// ---- fix round 2: a re-run against a finished split only repairs what its comment records ----
+
+async function finished(extra = [], mutate = splitLink) {
+  const env = epicEnv({ mutate });
+  const r = await env.jac(['split', 'TEAM-10', 'Wallet buttons', 'Saved cards', ...extra]);
+  assert.equal(r.code, 0, r.stderr);
+  return env;
+}
+const refusedNoWrite = async (env, argv, re) => {
+  const n = writes(env).length;
+  const r = await env.jac(['split', 'TEAM-10', ...argv]);
+  assert.equal(r.code, 1, `${argv.join(' ')}: ${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, re, argv.join(' '));
+  assert.equal(writes(env).length, n, argv.join(' '));
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+};
+
+test('a re-run naming only part of a finished split is refused, saying what it recorded', async () => {
+  const env = await finished();
+  await refusedNoWrite(env, ['--made', 'TEAM-24'], /the earlier split of TEAM-10 recorded TEAM-23, TEAM-24 \(not in order, no rename\); --made must name exactly those, in that order/);
+});
+
+test('a re-run naming a finished split in another order is refused', async () => {
+  const env = await finished();
+  await refusedNoWrite(env, ['--made', 'TEAM-24,TEAM-23'], /recorded TEAM-23, TEAM-24 .*in that order/);
+});
+
+test('--in-order on a re-run of a split not recorded in order is refused', async () => {
+  const env = await finished();
+  await refusedNoWrite(env, ['--made', 'TEAM-23,TEAM-24', '--in-order'], /--in-order: the earlier split of TEAM-10 was not recorded in order/);
+});
+
+test('--retitle on a re-run must equal the title the split recorded', async () => {
+  const plain = await finished();
+  await refusedNoWrite(plain, ['--made', 'TEAM-23,TEAM-24', '--retitle', 'X'], /--retitle: the earlier split of TEAM-10 recorded no rename/);
+  const renamed = await finished(['--retitle', 'Card form']);
+  await refusedNoWrite(renamed, ['--made', 'TEAM-23,TEAM-24', '--retitle', 'Other'], /--retitle: the earlier split of TEAM-10 recorded "Card form"/);
+});
+
+test('new summaries and --assignee on a re-run of a finished split are refused', async () => {
+  const env = await finished();
+  await refusedNoWrite(env, ['New piece', '--made', 'TEAM-23,TEAM-24'], /--made TEAM-23 belongs to an earlier split of TEAM-10, which recorded TEAM-23, TEAM-24/);
+  await refusedNoWrite(env, ['--made', 'TEAM-23,TEAM-24', '--assignee', 'jo'], /--assignee: the earlier split of TEAM-10 is recorded/);
+});
+
+test('a finished split with a missing split link is repaired with no second comment; Blocks only with --in-order', async () => {
+  const env = await finished(['--in-order']);
+  const drop = (from, to, typeId) => {
+    const i = env.state.links.findIndex((l) => l.from === from && l.to === to && l.typeId === typeId);
+    assert.ok(i >= 0); env.state.links.splice(i, 1);
+  };
+  drop('TEAM-10', 'TEAM-24', '10002');
+  drop('TEAM-23', 'TEAM-24', '10000');
+  const plain = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23,TEAM-24']);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.deepEqual(linksFrom(env, 'TEAM-10', '10002'), ['TEAM-23', 'TEAM-24']);
+  assert.deepEqual(linksFrom(env, 'TEAM-23', '10000'), []);
+  const ordered = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23,TEAM-24', '--in-order']);
+  assert.equal(ordered.code, 0, ordered.stderr);
+  assert.deepEqual(linksFrom(env, 'TEAM-23', '10000'), ['TEAM-24']);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.match(ordered.stdout, /comment already posted on TEAM-10/);
 });

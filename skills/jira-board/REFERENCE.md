@@ -487,9 +487,13 @@ same Epic. Stories never nest.
   `--made <keys>` for those that were. Running it creates only the rest, adds
   only missing links and posts the comment once. `--made` takes only open
   work items under the same Epic whose description begins `Split from <item>
-  (`, in scope like the original (`--allow-outside`), and not named by an
-  earlier split's comment (a re-run whose comment already names every piece
-  only finishes links). A rename a split comment already records is not made
+  (`, in scope like the original (`--allow-outside`). A re-run against a
+  split whose comment is already posted may only repair what that comment
+  records: `--made` must name exactly its items in its order, with no new
+  summary or `--assignee`; `--in-order` only when the comment has the order
+  clause (and only then are missing Blocks links repaired; without it, only
+  split links); `--retitle` only with the title the comment records. Anything
+  else is refused before any write, naming what the earlier split recorded. A rename a split comment already records is not made
   again, so a later rename by a person stays. When a create times out, the
   `to finish:` line says to check Jira for it and gives the re-run for each
   answer: with it in `--made` and its summary removed, or as is. Two agents
