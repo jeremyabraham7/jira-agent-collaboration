@@ -4,7 +4,8 @@
 // ./write-entries.js (add x3 kinds, start and start --resume, done, decide,
 // assign, comment, note, attach, release, link plain / --hand-to / --part /
 // --for verify / --notify / --hold, block, unblock, drift --fix,
-// sync-reviews --apply); a new writing command adds its own there.
+// sync-reviews --apply, split plain / --in-order / --retitle); a new writing
+// command adds its own there.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { epicEnv } = require('../helpers');
@@ -63,6 +64,7 @@ test('the table covers every writing command and link form', () => {
     ['add', 'work'], ['add', 'need'], ['add', 'decision'], ['start'], ['done'], ['decide'], ['assign'], ['comment'], ['note'],
     ['attach'], ['release'], ['link'], ['link', '--hand-to'], ['link', '--part'], ['start', '--resume'], ['link', '--for verify'], ['link', '--notify'], ['link', '--hold'],
     ['block'], ['unblock'], ['drift', '--fix'], ['sync-reviews', '--apply'],
+    ['split'], ['split', '--in-order'], ['split', '--retitle'],
   ];
   for (const [command, ...parts] of REQUIRED) {
     const hit = ENTRIES.some(({ argv }) => argv[0] === command && parts.every((p) => ` ${argv.join(' ')} `.includes(` ${p} `)));

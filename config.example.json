@@ -27,7 +27,7 @@
     "sam": { "accountId": "replace-with-account-id", "name": "Sam Roe", "login": "samr" }
   },
   "labels": { "need": "jac-need", "decision": "jac-decision", "verify": "jac-verify", "later": "later" },
-  "links": { "blocks": { "id": "10000", "name": "Blocks" }, "swapDirection": false },
+  "links": { "blocks": { "id": "10000", "name": "Blocks" }, "split": null, "swapDirection": false },
   "fields": { "startDate": "customfield_10015", "flagged": "customfield_10021", "sprint": null, "reviewer": null },
   "dating": { "mode": "dates" },
   "verify": { "mode": "subtask" },

@@ -123,6 +123,10 @@ level, then prints a proposal as JSON with `// notes`:
 - `resolutions.done` and `resolutions.wontDo`, matched by the names Done and
   Won't Do and marked guessed, with every choice listed.
 - `links.blocks`: `{ id, name }` of the Blocks link type.
+- `links.split`: `{ id, name }` of the link type named exactly "Issue split"
+  (Jira Cloud's own), or `null` with a note when the site has none; `split`
+  then makes no link. `--write` fills it only when absent or `null`; `false`
+  (never link) is kept. jac never creates a link type.
 - `fields.flagged`, `fields.startDate`, `fields.sprint`: found by field schema
   (multi-checkbox, date picker, sprint). One candidate is proposed; several are
   listed as guessed and none is proposed. `fields.reviewer` is never proposed:
@@ -184,7 +188,9 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   otherwise); a screen with no resolution field is `ok … Jira sets it`.
 - **Link type:** the Blocks id exists, and for an existing Blocks link (found
   with `issueLinkType = "<outward description>"`) which side Jira shows as the
-  blocker.
+  blocker. `links.split`, when set, must be a link type of the site (`fail`
+  otherwise: `split` would be refused); unset is an `ok` line saying `split`
+  makes no link.
 - **Fields and screens:** field ids exist (unset `flagged` or `startDate`
   warns; unset sprint fails in sprint mode; unset reviewer fails in status
   mode); the start date on each item type's create screen; Flagged on each
@@ -435,6 +441,82 @@ chose and why.
   requires a field with no value and no default (`reporter` excepted). Create
   metadata is cached per type for 24 hours.
 
+### split
+`jac split <item> "<summary>" ["<summary>" ...] [--in-order] [--retitle "<new summary>"] [--type <name>] [--assignee <person|none>] [--notes "<md>"] [--made <key>[,<key>...]] [--force] [--json] [--allow-outside]`
+
+A work item that turns out to be several shippable pieces: the original keeps
+the first piece, and each summary becomes a new work item beside it under the
+same Epic. Stories never nest.
+
+- **Creation:** the same path as `add` (scope label, `createDefaults`, dating,
+  create-screen checks). Defaults: the original's issue type (`--type`
+  overrides), its assignee (`--assignee <person|none>` overrides) and its
+  unreleased fix versions (left off with a warning when Fix versions is not
+  on the create screen). Each description begins `Split from TEAM-12
+  (<original summary>).`, then `--notes` (the same on each). At most 10
+  pieces.
+- **Link:** with `links.split` set (an "Issue split" link type; `workflow
+  discover` finds it), the original "split to" each new item. Without it, no
+  link, and the output says so once. The type is read from the site first;
+  jac never creates a link type.
+- **`--in-order`:** the original, then the new items in the order given,
+  chained with Blocks links. Nothing is flagged: `block` would flag every
+  later piece and post a `Flagged by jac` comment on each. When a piece
+  closes, `done` still pings the next one's assignee (`Unblocked: …`).
+- **Comment:** one, on the original: `Split into TEAM-23 (Wallet buttons) and
+  TEAM-24 (Saved cards).`, then `, to be done in that order after TEAM-12`
+  with `--in-order`, `TEAM-12 is now "<new summary>".` with `--retitle`, and
+  `Assigned to @Jo Lindqvist.` (a mention, shown by display name) only when
+  the new items go to someone other than the original's assignee and other
+  than you. Summaries and notes are plain text:
+  nothing typed there becomes a mention or a link, and a summary's own
+  parentheses are written as `[` `]` inside the comment, and the new title's
+  double quotes as single quotes (spacing collapsed), so neither can end its
+  part early. The comment is read back by position: the list, then the order
+  clause, then the rename sentence; nothing inside a summary or a title is
+  read as a clause. The rename sentence (and the printed `is now` line)
+  appears only when the original has that title after the run: renamed now,
+  or already so. A rename a split comment records is not made again; the
+  output then says `<item> not renamed: …` with the reason.
+  A split comment is recognized by its shape, whoever wrote it: a person's
+  comment in that shape, or an edited one, can let a repair run with
+  `--in-order` add Blocks links between the original and items that pass
+  every `--made` check, and a deleted split comment makes the split look
+  unfinished (a re-run posts it again).
+- **`--retitle`** renames the original to what is left of it: jac's only edit
+  of an existing summary. Checked against the edit screen first. Nothing else
+  of the original changes: status, assignee, description, steps, existing
+  links, pull/merge requests.
+- **Refused before any write:** an Epic (a person turns a story into an Epic
+  in Jira; jac never creates or moves one), a need, a decision, a step, a
+  closed item, an item outside scope (`--allow-outside`), no summaries, an
+  empty or repeated summary (case and spacing ignored), the original's own
+  summary, a summary over 255 characters, and more than 10 pieces.
+- **Repeats:** a summary that an open item under the Epic already has, or that
+  a split comment on the original already names, is refused naming that item
+  (exit 3; `--force` creates anyway). A split that stops partway prints
+  `written:` and one `to finish:` line: the summaries not created yet plus
+  `--made <keys>` for those that were. Running it creates only the rest, adds
+  only missing links and posts the comment once. `--made` takes only open
+  work items under the same Epic whose description begins `Split from <item>
+  (`, in scope like the original (`--allow-outside`). A re-run against a
+  split whose comment is already posted may only repair what that comment
+  records: `--made` must name exactly its items in its order, with no new
+  summary or `--assignee`; `--in-order` only when the comment has the order
+  clause (and only then are missing Blocks links repaired; without it, only
+  split links); `--retitle` only with the title the comment records. Anything
+  else is refused before any write, naming what the earlier split recorded. A rename a split comment already records is not made
+  again, so a later rename by a person stays. When a create times out, the
+  `to finish:` line says to check Jira for it and gives the re-run for each
+  answer: with it in `--made` and its summary removed, or as is. Two agents
+  splitting the same item at once can each create the same pieces; the checks
+  read before either writes, so remove the duplicates by hand.
+  With no summary left to create, `--type`, `--notes` and `--force` are
+  refused (they would do nothing), and the printed line leaves them out.
+- `--dry-run` prints every write (new items as `DRY-RUN-1`, …); `--json`
+  prints `{ original, epic, items, splitLink, inOrder, comment }` on stdout
+  and the rest on stderr.
+
 ### start
 `jac start <key> [--resume] [--allow-outside]` begins work on an item (`actions.work.start`)
 or a step (`actions.step.start`): run it when you begin working on one that
@@ -639,7 +721,10 @@ the new form.
   (`already handed to <person> (one part)`); a later plain `--hand-to` of the
   same request posts the plain comment and moves the item. Refused before any
   read without `--hand-to`, with `--for verify` or `--for ux-check`, with
-  `--self-review` or `--reviewed`, and with a value (`--part=…`).
+  `--self-review` or `--reviewed`, and with a value (`--part=…`). When the
+  item's comments (already read before the write) hand off parts for two or
+  more different requests, one `advice:` line after the write suggests `jac
+  split` if the pieces could ship separately.
 - **Verify or UX check** (`--for verify`, `--for ux-check`): a Verify step
   under the item (`Verify: <summary>` or `UX check: <summary>`), assigned to
   the verifier, labeled `labels.verify`, due the next working day, its
@@ -801,7 +886,7 @@ the property are cleared, with no comment, only when the flag is jac's and no
 open blocker and no wait remains. `done` and `decide` clear a blocked item's
 flag by the same rule.
 
-## Dating (`add`, `link`)
+## Dating (`add`, `split`, `link`)
 
 Working days skip weekends and `holidays`.
 
@@ -836,8 +921,10 @@ done its work. A comment over `nudges.commentChars` or a description over
 reads like a handover (Deliver, Implement, Build, Own, Finish, Ship); a
 decision without `--with`; a need that reads like a small call (a question or
 an "or"; not checked on decisions, and off with `nudges.smallCall: false`); a
-`--due` more than `nudges.farOutWorkingDays` out on an Epic in progress. The
-README's Nudges section lists the defaults.
+`--due` more than `nudges.farOutWorkingDays` out on an Epic in progress; a
+`link --part` on an item that already hands off parts for two or more
+requests (suggests `jac split`). The README's Nudges section lists the
+defaults.
 
 ## Configuration (`.jira-agent.json`)
 
@@ -862,6 +949,7 @@ ids; names are for display only.
 | `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`); rename them to a team prefix (`team-a-need`) in a shared project |
 | `scope.label` | a label (one word, unlike every kind label) or `null` (default). An issue of `project.key` carrying it is in scope, and jac adds it to every issue it creates. Never removed or edited on an existing issue |
 | `links.blocks` | `{ id, name }` of the Blocks link type |
+| `links.split` | optional: `{ id, name }` of the "Issue split" link type `split` uses (the original "split to" each new item); absent or `null`: not set, no link (`workflow discover --write` fills it); `false`: never link (discover keeps it). A name without an id is refused. Other keys under `links` are kept and ignored |
 | `links.swapDirection` | `true` when `block` warns that link direction is reversed on your site; skips the read-back on each link |
 | `fields.startDate`, `fields.flagged`, `fields.sprint`, `fields.reviewer` | custom field ids (`customfield_10015`) or `null` |
 | `dating.mode` | `sprint` or `dates` (default `dates`) |

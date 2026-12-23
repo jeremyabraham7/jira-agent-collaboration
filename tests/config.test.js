@@ -143,6 +143,22 @@ test('links.blocks accepts a string or { id, name }, and blocksName reads either
   }
 });
 
+test('links.split is optional: null or { id, name } of a link type; other keys under links pass through as before', () => {
+  assert.equal(normalizeConfig({}).links.split, undefined);
+  assert.equal(normalizeConfig({ links: { split: null } }).links.split, null);
+  // false opts out: split never links, and discover leaves it.
+  assert.equal(normalizeConfig({ links: { split: false } }).links.split, false);
+  assert.deepEqual(normalizeConfig({ links: { split: { id: 10002, name: 'Issue split' } } }).links.split, { id: '10002', name: 'Issue split' });
+  assert.deepEqual(normalizeConfig({ links: { split: { id: '10002' } } }).links.split, { id: '10002', name: 'Issue split' });
+  // A name alone is not enough: jac links by id and never looks a type up by name.
+  for (const split of ['Issue split', { name: 'Issue split' }, { id: '' }, { id: '10002', name: 7 }, 5, true]) {
+    assert.throws(() => normalizeConfig({ links: { split } }),
+      (e) => e instanceof ConfigError && /links\.split/.test(e.message) && /workflow discover/.test(e.hint || ''), JSON.stringify(split));
+  }
+  // The existing rule for keys jac does not know: kept and ignored.
+  assert.equal(normalizeConfig({ links: { mine: 'x' } }).links.mine, 'x');
+});
+
 test('an invalid dating.mode, verify.mode, codeHost.provider or stage is a ConfigError naming the key', () => {
   assert.throws(() => normalizeConfig({ dating: { mode: 'weekly' } }), /dating\.mode/);
   assert.throws(() => normalizeConfig({ dating: { mode: 'weekly' } }), ConfigError);

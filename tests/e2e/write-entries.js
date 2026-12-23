@@ -67,6 +67,11 @@ const orphan17 = (seed) => {
 const pr41Requested = () => fakeHost([cr({ id: 41, title: 'TEAM-10 build the form', reviewers: [{ login: 'jo-l', state: 'requested' }] })]);
 // sync-reviews --apply hand-back: PR #44 asks for changes while TEAM-11 is In Review.
 const pr44Changes = () => fakeHost([cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: [{ login: 'jo-l', state: 'changes_requested' }] })]);
+// split links each new item from the original with the site's "Issue split" type.
+const splitLink = (seed, config) => {
+  seed.linkTypes.push({ id: '10002', name: 'Issue split', inward: 'split from', outward: 'split to' });
+  config.links.split = { id: '10002', name: 'Issue split' };
+};
 const BRIEF = 'Options\n- A: send on signup\n- B: send after a day\nRecommendation: B';
 
 const ENTRIES = [
@@ -122,6 +127,10 @@ const ENTRIES = [
   { argv: ['done', 'TEAM-11', '--changes', 'rename the field'], codeHost: pr44(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/] },
   { argv: ['sync-reviews', '--apply'], codeHost: pr44Changes(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/, /Changes requested by Jo Lindqvist on /] },
   { argv: ['done', 'TEAM-11', '--changes', 'the total is wrong'], mutate: (seed, config) => { statusMode(seed, config); seed.issues.find((i) => i.key === 'TEAM-11').status = 'Verifying'; } },
+  // split: the new items, the split links, the order (Blocks links, no flag) and the rename.
+  { argv: ['split', 'TEAM-10', 'Wallet buttons', 'Saved cards'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/] },
+  { argv: ['split', 'TEAM-12', 'Round per line', '--in-order', '--assignee', 'jo'], mutate: splitLink, expect: [/DRY RUN POST \/rest\/api\/3\/issueLink/], reject: [/properties\/jac\.flag/] },
+  { argv: ['split', 'TEAM-10', 'Wallet buttons', '--retitle', 'Card form'], expect: [/DRY RUN PUT \/rest\/api\/3\/issue\/TEAM-10\n/] },
 ];
 
 module.exports = { ENTRIES, READ_POSTS };
