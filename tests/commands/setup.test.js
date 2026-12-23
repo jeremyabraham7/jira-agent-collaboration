@@ -786,6 +786,16 @@ test('discover proposes links.split from a link type named "Issue split", and --
   assert.deepEqual(readConfig(env).links.split, { id: '10002', name: 'Issue split' });
   assert.match(r.stdout, /written: .*links\.split = Issue split \(10002\)/);
 
+  // null means "not set": discover fills it. false is the opt-out: kept.
+  const nulled = epicEnv({ mutate: (seed, config) => { seed.linkTypes.push(SPLIT_TYPE); config.links.split = null; } });
+  assert.equal((await nulled.jac(['workflow', 'discover', '--write'])).code, 0);
+  assert.deepEqual(readConfig(nulled).links.split, { id: '10002', name: 'Issue split' });
+  const off = epicEnv({ mutate: (seed, config) => { seed.linkTypes.push(SPLIT_TYPE); config.links.split = false; } });
+  const o = await off.jac(['workflow', 'discover', '--write']);
+  assert.equal(o.code, 0, o.stderr);
+  assert.equal(readConfig(off).links.split, false);
+  assert.match(o.stdout, /kept \(already set\): .*links\.split/);
+
   // A value set by hand is kept.
   const kept = epicEnv({ mutate: (seed, config) => { seed.linkTypes.push(SPLIT_TYPE); config.links.split = { id: '10001', name: 'Relates' }; } });
   const k = await kept.jac(['workflow', 'discover', '--write']);
@@ -800,6 +810,9 @@ test('doctor checks links.split when set and says what split does when it is not
 
   const set = await doctor(epicEnv({ mutate: (seed, config) => { seed.linkTypes.push(SPLIT_TYPE); config.links.split = { id: '10002', name: 'Issue split' }; } }));
   assert.ok(lineFor(set.lines, /^ok {3}link type Issue split \(10002\): the original "split to" each new item$/), set.stdout);
+
+  const off = await doctor(epicEnv({ mutate: (seed, config) => { config.links.split = false; } }));
+  assert.ok(lineFor(off.lines, /^ok {3}links\.split is false: split never makes a link$/), off.stdout);
 
   const gone = await doctor(epicEnv({ mutate: (seed, config) => { config.links.split = { id: '10999', name: 'Issue split' }; } }));
   assert.equal(gone.code, 1);

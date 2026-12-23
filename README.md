@@ -582,10 +582,12 @@ with a review requested, still moves it as usual. `--part` goes only with
 `--hand-to` for a code review (not `--for verify`/`ux-check`, `--self-review`
 or `--reviewed`).
 
-When an item collects part hand-offs for several requests that could ship on
-their own, they are separate stories: after the third `--part` on such an
-item, `link` prints one line of advice suggesting `jac split` (see "When a
-story turns out to be several"). It is advice only and reads nothing extra.
+When an item collects part hand-offs for several pull/merge requests that
+could ship on their own, they are separate stories. When the item's comments
+(already read before the write) hand off parts for two or more different
+pull/merge requests, `link --part` prints one `advice:` line after the write
+suggesting `jac split` (see "When a story turns out to be several"). It is
+advice only and reads nothing extra.
 
 If an earlier request already moved the item to review and then merged, the
 owner takes it back with `jac start TEAM-12 --resume`: the item moves to the
@@ -634,8 +636,9 @@ jac split TEAM-12 "Wallet buttons" "Saved cards" --in-order --retitle "Card form
   assignee with `Unblocked: …`.
 - One comment on the original lists the new items: `Split into TEAM-23 (Wallet
   buttons) and TEAM-24 (Saved cards), to be done in that order after TEAM-12.
-  TEAM-12 is now "Card form".` It mentions someone only when the new items go
-  to a person other than the original's assignee.
+  TEAM-12 is now "Card form".` With `--assignee jo` it ends `Assigned to @Jo
+  Lindqvist.` (a mention, shown by display name). There is no mention when the
+  new items go to the original's assignee, to you, or to nobody.
 - `--retitle` is the only time jac changes an existing issue's summary, and
   only the original's. Its status, assignee, description, steps, existing links
   and pull/merge requests stay as they are.
@@ -822,7 +825,7 @@ comments only for these, and never to record a link:
 | `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker (in scope only; for an outside issue the text is printed instead) |
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
-| `Split into TEAM-23 (<summary>) and TEAM-24 (<summary>).`, then `, to be done in that order after TEAM-12` with `--in-order`, `TEAM-12 is now "<summary>".` with `--retitle`, and `Assigned to @jo.` only when the new items go to someone other than the original's assignee | `split` (on the original; recognized by its start, never read as a hand-off or hand-back; summaries are plain text and their parentheses are written as `[` `]`) |
+| `Split into TEAM-23 (<summary>) and TEAM-24 (<summary>).`, then `, to be done in that order after TEAM-12` with `--in-order`, `TEAM-12 is now "<summary>".` with `--retitle`, and `Assigned to @Jo Lindqvist.` (a mention, shown by display name) only when the new items go to someone other than the original's assignee and other than you | `split` (on the original; recognized by its start, never read as a hand-off or hand-back; summaries are plain text and their parentheses are written as `[` `]`) |
 | `📎 Attached <file>: <summary>` | `attach` |
 | Your own text | `comment` (`jac comment TEAM-10 "<text>"`, or `--text "<text>"`) |
 

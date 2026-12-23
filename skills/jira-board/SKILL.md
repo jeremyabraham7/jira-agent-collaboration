@@ -19,7 +19,7 @@ credentials and every flag: `README.md` and `REFERENCE.md` next to this skill.
   starting an item assigned to someone else. Already started: writes nothing.
 - You open a pull/merge request, finish a review or verification, need an answer,
   record a decision, or depend on someone: record it with the commands below.
-- "What is waiting on sam?": `jac next --for sam`. Not for planning.
+- "What is waiting on sam?": `jac next --for sam`. Not for planning: people create Epics in Jira.
 
 ## The board
 

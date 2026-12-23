@@ -30,8 +30,9 @@ Behavior changes to know before upgrading:
 - **`links.split`**: the site's "Issue split" link type. With it, the original
   "split to" each new item; without it, no link, said once. `workflow
   discover` proposes it by that exact name, `--write` fills it only when
-  unset, and `doctor` fails an id the site does not have. A name without an
-  id is refused. jac never creates a link type.
+  unset (absent or `null`), and `doctor` fails an id the site does not have.
+  `false` opts out: split never links and discover keeps it. A name without
+  an id is refused. jac never creates a link type.
 - **`split --in-order`** chains the original and the new items with Blocks
   links. Nothing is flagged: flagging every later piece would post a
   `Flagged by jac` comment on each.
@@ -43,7 +44,10 @@ Behavior changes to know before upgrading:
   refused naming that item (`--force` creates anyway). A split that stops
   partway prints `written:` and one shell-quoted `to finish:` line with
   `--made <keys>`, which creates only what is missing and posts the comment
-  once.
+  once. `--made` items must be open work items under the original's Epic, in
+  scope (`--allow-outside`), and not from an earlier, recorded split. A rename
+  a split comment already records is not made again. A create that timed out
+  gets a line saying to check Jira, with the re-run for either answer.
 - README: "When a story turns out to be several" (split, `--part`, an Epic
   made by a person, or a checklist).
 

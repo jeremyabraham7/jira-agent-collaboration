@@ -386,3 +386,111 @@ test('with nothing left to create, --type, --notes and --force are refused, and 
   assert.equal(again.code, 0, again.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-10'), ['Split into TEAM-23 (Wallet buttons). Assigned to @Jo Lindqvist.']);
 });
+
+// ---- fix round 1 -------------------------------------------------------------
+
+const madeDesc = (key, desc) => (seed) => { seed.issues.find((i) => i.key === key).description = desc; };
+
+test('--made refuses an item outside scope unless --allow-outside, writing nothing', async () => {
+  const base = { type: 'Task', status: 'To Do', reporter: 'acc-alex', created: '2026-11-02T10:00:00.000Z', updated: '2026-11-20T10:00:00.000Z', assignee: 'acc-pat' };
+  const mutate = (seed, config) => {
+    delete config.initiatives.Platform;
+    config.scope = { label: 'team-a' };
+    seed.issues.find((i) => i.key === 'TEAM-22').labels = ['team-a'];
+    seed.issues.push({ ...base, key: 'TEAM-31', summary: 'Other team thing', parent: 'TEAM-3', labels: [], description: 'Split from TEAM-22 (whatever)' });
+  };
+  const env = epicEnv({ mutate });
+  const r = await env.jac(['split', 'TEAM-22', 'Mine', '--made', 'TEAM-31', '--in-order']);
+  assert.equal(r.code, 3, r.stderr);
+  assert.match(r.stderr, /refused: TEAM-31 is outside this board's scope.*\(override: --allow-outside\)/);
+  assert.deepEqual(writes(env), []);
+  const ok = await env.jac(['split', 'TEAM-22', 'Mine', '--made', 'TEAM-31', '--in-order', '--allow-outside']);
+  assert.equal(ok.code, 0, ok.stderr);
+});
+
+test('--made refuses a need, a closed item and an item under another Epic', async () => {
+  const cases = [
+    ['TEAM-13', madeDesc('TEAM-13', 'Split from TEAM-10 (x)'), /--made TEAM-13 is a need, not a work item/],
+    ['TEAM-16', madeDesc('TEAM-16', 'Split from TEAM-10 (x)'), /--made TEAM-16 is not an open item under TEAM-1/],
+    ['TEAM-21', madeDesc('TEAM-21', 'Split from TEAM-10 (x)'), /--made TEAM-21 is not an open item under TEAM-1/],
+  ];
+  for (const [key, mutate, re] of cases) {
+    const env = epicEnv({ mutate });
+    const r = await env.jac(['split', 'TEAM-10', '--made', key]);
+    assert.equal(r.code, 1, key);
+    assert.match(r.stderr, re, key);
+    assert.deepEqual(writes(env), [], key);
+  }
+});
+
+test('--made refuses an item an earlier, completed split already named', async () => {
+  const env = epicEnv();
+  assert.equal((await env.jac(['split', 'TEAM-10', 'Wallet buttons'])).code, 0);
+  const n = writes(env).length;
+  const r = await env.jac(['split', 'TEAM-10', 'New piece', '--made', 'TEAM-23']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /--made TEAM-23 belongs to an earlier split of TEAM-10, already recorded in its comment/);
+  assert.equal(writes(env).length, n);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+});
+
+test('a re-run does not rename the original again: a later rename by a person stays', async () => {
+  const env = epicEnv();
+  assert.equal((await env.jac(['split', 'TEAM-10', 'Wallet buttons', '--retitle', 'Card form'])).code, 0);
+  env.state.issueByKey('TEAM-10').summary = 'Card form (web)';
+  const n = writes(env).length;
+  const again = await env.jac(['split', 'TEAM-10', '--made', 'TEAM-23', '--retitle', 'Card form']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(env.state.issueByKey('TEAM-10').summary, 'Card form (web)');
+  assert.equal(writes(env).length, n);
+});
+
+test('the caller is never mentioned, even when the new items go to them', async () => {
+  const env = epicEnv();
+  assert.equal((await env.jac(['split', 'TEAM-10', 'Wallet buttons', '--assignee', 'me'])).code, 0);
+  assert.equal(rec(env, 'TEAM-23').assignee, 'acc-alex');
+  assert.deepEqual(mentionsIn(rec(env, 'TEAM-10').comments[0].body), []);
+  assert.equal(commentTexts(env, 'TEAM-10')[0], 'Split into TEAM-23 (Wallet buttons).');
+});
+
+test('releases are left off, with a warning, when Fix versions is not on the create screen', async () => {
+  const env = epicEnv({ mutate: (seed) => { seed.createmetaFields.Task = seed.createmetaFields.Task.filter((f) => f !== 'fixVersions'); } });
+  const r = await env.jac(['split', 'TEAM-12', 'Round per line']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(created(env).fixVersions, []);
+  assert.match(r.stderr, /^warning: left 1\.4 off the new items: Fix versions \(fixVersions\) is not on the create screen for Task$/m);
+});
+
+test('a links.split id the site does not have is refused before any write; false never links', async () => {
+  const env = epicEnv({ mutate: (seed, config) => { config.links.split = { id: '10999', name: 'Issue split' }; } });
+  const r = await env.jac(['split', 'TEAM-10', 'Wallet buttons']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /links\.split 10999 is not a link type on this site/);
+  assert.deepEqual(writes(env), []);
+
+  const off = epicEnv({ mutate: (seed, config) => { splitLink(seed, config); config.links.split = false; } });
+  const o = await off.jac(['split', 'TEAM-10', 'Wallet buttons']);
+  assert.equal(o.code, 0, o.stderr);
+  assert.ok(!writes(off).some((c) => c.path.endsWith('/issueLink')));
+  assert.match(o.stdout, /^no split link: links\.split is false \(split never links\)$/m);
+});
+
+test('a create whose outcome is unknown says to check Jira and how to re-run either way', async () => {
+  const env = epicEnv();
+  const inner = env.deps.transport;
+  let posts = 0;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      if (method === 'POST' && p === '/rest/api/3/issue' && (posts += 1) === 2) {
+        const err = new Error('timed out'); err.outcomeUnknown = true; throw err;
+      }
+      return inner.request(method, p, opts);
+    },
+  };
+  const r = await env.jac(['split', 'TEAM-10', 'Wallet buttons', 'Saved cards', 'Gift cards']);
+  assert.equal(r.code, 1);
+  assert.deepEqual(toFinish(r.stdout), [
+    'check Jira for "Saved cards" under TEAM-1: if it was created, run jac split TEAM-10 \'Gift cards\' --made \'TEAM-23,<its key>\';'
+      + ' if not, run jac split TEAM-10 \'Saved cards\' \'Gift cards\' --made TEAM-23',
+  ]);
+});

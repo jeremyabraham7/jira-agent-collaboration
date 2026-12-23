@@ -125,7 +125,8 @@ level, then prints a proposal as JSON with `// notes`:
 - `links.blocks`: `{ id, name }` of the Blocks link type.
 - `links.split`: `{ id, name }` of the link type named exactly "Issue split"
   (Jira Cloud's own), or `null` with a note when the site has none; `split`
-  then makes no link. jac never creates a link type.
+  then makes no link. `--write` fills it only when absent or `null`; `false`
+  (never link) is kept. jac never creates a link type.
 - `fields.flagged`, `fields.startDate`, `fields.sprint`: found by field schema
   (multi-checkbox, date picker, sprint). One candidate is proposed; several are
   listed as guessed and none is proposed. `fields.reviewer` is never proposed:
@@ -465,8 +466,9 @@ same Epic. Stories never nest.
 - **Comment:** one, on the original: `Split into TEAM-23 (Wallet buttons) and
   TEAM-24 (Saved cards).`, then `, to be done in that order after TEAM-12`
   with `--in-order`, `TEAM-12 is now "<new summary>".` with `--retitle`, and
-  `Assigned to @<person>.` only when the new items go to someone other than
-  the original's assignee (never to you). Summaries and notes are plain text:
+  `Assigned to @Jo Lindqvist.` (a mention, shown by display name) only when
+  the new items go to someone other than the original's assignee and other
+  than you. Summaries and notes are plain text:
   nothing typed there becomes a mention or a link, and a summary's own
   parentheses are written as `[` `]` inside the comment.
 - **`--retitle`** renames the original to what is left of it: jac's only edit
@@ -484,7 +486,15 @@ same Epic. Stories never nest.
   `written:` and one `to finish:` line: the summaries not created yet plus
   `--made <keys>` for those that were. Running it creates only the rest, adds
   only missing links and posts the comment once. `--made` takes only open
-  items under the same Epic whose description begins `Split from <item> (`.
+  work items under the same Epic whose description begins `Split from <item>
+  (`, in scope like the original (`--allow-outside`), and not named by an
+  earlier split's comment (a re-run whose comment already names every piece
+  only finishes links). A rename a split comment already records is not made
+  again, so a later rename by a person stays. When a create times out, the
+  `to finish:` line says to check Jira for it and gives the re-run for each
+  answer: with it in `--made` and its summary removed, or as is. Two agents
+  splitting the same item at once can each create the same pieces; the checks
+  read before either writes, so remove the duplicates by hand.
   With no summary left to create, `--type`, `--notes` and `--force` are
   refused (they would do nothing), and the printed line leaves them out.
 - `--dry-run` prints every write (new items as `DRY-RUN-1`, …); `--json`
@@ -923,7 +933,7 @@ ids; names are for display only.
 | `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`); rename them to a team prefix (`team-a-need`) in a shared project |
 | `scope.label` | a label (one word, unlike every kind label) or `null` (default). An issue of `project.key` carrying it is in scope, and jac adds it to every issue it creates. Never removed or edited on an existing issue |
 | `links.blocks` | `{ id, name }` of the Blocks link type |
-| `links.split` | optional: `{ id, name }` of the "Issue split" link type `split` uses (the original "split to" each new item); absent or `null`: no link. A name without an id is refused. Other keys under `links` are kept and ignored |
+| `links.split` | optional: `{ id, name }` of the "Issue split" link type `split` uses (the original "split to" each new item); absent or `null`: not set, no link (`workflow discover --write` fills it); `false`: never link (discover keeps it). A name without an id is refused. Other keys under `links` are kept and ignored |
 | `links.swapDirection` | `true` when `block` warns that link direction is reversed on your site; skips the read-back on each link |
 | `fields.startDate`, `fields.flagged`, `fields.sprint`, `fields.reviewer` | custom field ids (`customfield_10015`) or `null` |
 | `dating.mode` | `sprint` or `dates` (default `dates`) |
