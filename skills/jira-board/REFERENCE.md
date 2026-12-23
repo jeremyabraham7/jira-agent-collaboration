@@ -435,6 +435,55 @@ chose and why.
   requires a field with no value and no default (`reporter` excepted). Create
   metadata is cached per type for 24 hours.
 
+### split
+`jac split <item> "<summary>" ["<summary>" ...] [--in-order] [--retitle "<new summary>"] [--type <name>] [--assignee <person|none>] [--notes "<md>"] [--made <key>[,<key>...]] [--force] [--allow-outside]`
+
+A work item that turns out to be several shippable pieces: the original keeps
+the first piece, and each summary becomes a new work item beside it under the
+same Epic. Stories never nest.
+
+- **Creation:** the same path as `add` (scope label, `createDefaults`, dating,
+  create-screen checks). Defaults: the original's issue type (`--type`
+  overrides), its assignee (`--assignee <person|none>` overrides) and its
+  unreleased fix versions (left off with a warning when Fix versions is not
+  on the create screen). Each description begins `Split from TEAM-12
+  (<original summary>).`, then `--notes` (the same on each). At most 10
+  pieces.
+- **Link:** with `links.split` set (an "Issue split" link type; `workflow
+  discover` finds it), the original "split to" each new item. Without it, no
+  link, and the output says so once. The type is read from the site first;
+  jac never creates a link type.
+- **`--in-order`:** the original, then the new items in the order given,
+  chained with Blocks links. Nothing is flagged: `block` would flag every
+  later piece and post a `Flagged by jac` comment on each. When a piece
+  closes, `done` still pings the next one's assignee (`Unblocked: …`).
+- **Comment:** one, on the original: `Split into TEAM-23 (Wallet buttons) and
+  TEAM-24 (Saved cards).`, then `, to be done in that order after TEAM-12`
+  with `--in-order`, `TEAM-12 is now "<new summary>".` with `--retitle`, and
+  `Assigned to @<person>.` only when the new items go to someone other than
+  the original's assignee (never to you). Summaries and notes are plain text:
+  nothing typed there becomes a mention or a link, and a summary's own
+  parentheses are written as `[` `]` inside the comment.
+- **`--retitle`** renames the original to what is left of it: jac's only edit
+  of an existing summary. Checked against the edit screen first. Nothing else
+  of the original changes: status, assignee, description, steps, existing
+  links, pull/merge requests.
+- **Refused before any write:** an Epic (a person turns a story into an Epic
+  in Jira; jac never creates or moves one), a need, a decision, a step, a
+  closed item, an item outside scope (`--allow-outside`), no summaries, an
+  empty or repeated summary (case and spacing ignored), the original's own
+  summary, a summary over 255 characters, and more than 10 pieces.
+- **Repeats:** a summary that an open item under the Epic already has, or that
+  a split comment on the original already names, is refused naming that item
+  (exit 3; `--force` creates anyway). A split that stops partway prints
+  `written:` and one `to finish:` line: the summaries not created yet plus
+  `--made <keys>` for those that were. Running it creates only the rest, adds
+  only missing links and posts the comment once. `--made` takes only open
+  items under the same Epic whose description begins `Split from <item> (`.
+- `--dry-run` prints every write (new items as `DRY-RUN-1`, …); `--json`
+  prints `{ original, epic, items, splitLink, inOrder, comment }` on stdout
+  and the rest on stderr.
+
 ### start
 `jac start <key> [--resume] [--allow-outside]` begins work on an item (`actions.work.start`)
 or a step (`actions.step.start`): run it when you begin working on one that
