@@ -123,6 +123,9 @@ level, then prints a proposal as JSON with `// notes`:
 - `resolutions.done` and `resolutions.wontDo`, matched by the names Done and
   Won't Do and marked guessed, with every choice listed.
 - `links.blocks`: `{ id, name }` of the Blocks link type.
+- `links.split`: `{ id, name }` of the link type named exactly "Issue split"
+  (Jira Cloud's own), or `null` with a note when the site has none; `split`
+  then makes no link. jac never creates a link type.
 - `fields.flagged`, `fields.startDate`, `fields.sprint`: found by field schema
   (multi-checkbox, date picker, sprint). One candidate is proposed; several are
   listed as guessed and none is proposed. `fields.reviewer` is never proposed:
@@ -184,7 +187,9 @@ fixes a screen, `doctor`, `add` and `link` all see the fix.
   otherwise); a screen with no resolution field is `ok … Jira sets it`.
 - **Link type:** the Blocks id exists, and for an existing Blocks link (found
   with `issueLinkType = "<outward description>"`) which side Jira shows as the
-  blocker.
+  blocker. `links.split`, when set, must be a link type of the site (`fail`
+  otherwise: `split` would be refused); unset is an `ok` line saying `split`
+  makes no link.
 - **Fields and screens:** field ids exist (unset `flagged` or `startDate`
   warns; unset sprint fails in sprint mode; unset reviewer fails in status
   mode); the start date on each item type's create screen; Flagged on each
@@ -911,6 +916,7 @@ ids; names are for display only.
 | `labels` | `need` (`jac-need`), `decision` (`jac-decision`), `verify` (`jac-verify`), `later` (`later`); rename them to a team prefix (`team-a-need`) in a shared project |
 | `scope.label` | a label (one word, unlike every kind label) or `null` (default). An issue of `project.key` carrying it is in scope, and jac adds it to every issue it creates. Never removed or edited on an existing issue |
 | `links.blocks` | `{ id, name }` of the Blocks link type |
+| `links.split` | optional: `{ id, name }` of the "Issue split" link type `split` uses (the original "split to" each new item); absent or `null`: no link. A name without an id is refused. Other keys under `links` are kept and ignored |
 | `links.swapDirection` | `true` when `block` warns that link direction is reversed on your site; skips the read-back on each link |
 | `fields.startDate`, `fields.flagged`, `fields.sprint`, `fields.reviewer` | custom field ids (`customfield_10015`) or `null` |
 | `dating.mode` | `sprint` or `dates` (default `dates`) |
