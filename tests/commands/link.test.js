@@ -1082,3 +1082,32 @@ test('part(jo), plain(jo), part(sam), part(jo) posts all four; re-running either
   }
   assert.equal(commentTexts(env, 'TEAM-10').length, 4);
 });
+
+test('--part on an item that already has part hand-offs for two requests advises split, after the write and with no extra read', async () => {
+  const prs = [41, 42, 43].map((id) => cr({ id, title: `TEAM-10 piece ${id}` }));
+  const env = epicEnv({ codeHost: fakeHost(prs) });
+  for (const id of ['41', '42']) {
+    const r = await env.jac(['link', 'TEAM-10', id, '--hand-to', 'jo', '--part']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /advice:/, `after ${id}`);
+  }
+  const seen = env.calls.length;
+  const third = await env.jac(['link', 'TEAM-10', '43', '--hand-to', 'jo', '--part']);
+  assert.equal(third.code, 0, third.stderr);
+  const advice = third.stderr.split('\n').filter((l) => l.startsWith('advice:'));
+  assert.deepEqual(advice, [
+    "advice: TEAM-10 already has part hand-offs for 2 pull requests: if the pieces could ship separately, make them items of their own with jac split TEAM-10 '<summary>' …",
+  ]);
+  // The comment was still posted, and the advice read nothing more than a plain --part does.
+  assert.equal(commentTexts(env, 'TEAM-10').length, 3);
+  const reads = env.calls.slice(seen).filter((c) => c.method === 'GET').map((c) => c.path);
+  const plain = epicEnv({ codeHost: fakeHost(prs) });
+  const base = plain.calls.length;
+  assert.equal((await plain.jac(['link', 'TEAM-10', '43', '--hand-to', 'jo', '--part'])).code, 0);
+  assert.deepEqual(reads, plain.calls.slice(base).filter((c) => c.method === 'GET').map((c) => c.path));
+
+  // A plain hand-off gets no such advice.
+  const full = await env.jac(['link', 'TEAM-10', '43', '--hand-to', 'jo']);
+  assert.equal(full.code, 0, full.stderr);
+  assert.doesNotMatch(full.stderr, /jac split/);
+});
