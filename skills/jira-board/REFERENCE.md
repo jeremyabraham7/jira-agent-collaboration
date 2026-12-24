@@ -552,24 +552,37 @@ is yours or unassigned. Ask before starting an item assigned to someone else.
 
 ### done
 `jac done <key> [--note "…"] [--changes "<what>"] [--force] [--allow-outside]` closes a work item,
-need, step or other issue in one transition carrying the resolution (when the
-screen has the field) and the note as its comment.
+need, step or other issue with one transition carrying the resolution (when
+the screen has the field), then posts the note as its own comment (the request
+`jac comment` makes; Jira drops a comment sent inside a transition that has no
+screen). Every comment below that goes with a move is posted the same way,
+after the move.
 
+- When the close lands and the note fails: `written: closed TEAM-12`, `to
+  finish: jac comment TEAM-12 --text '<note>'`, exit 1 (a timeout adds the
+  `outcome unknown` line).
 - Already in the Done category: prints "already closed" (and any open step)
-  and exits 0.
+  and exits 0. With `--note`, when that comment from you is not on the issue,
+  the line adds `; the note was not posted: jac comment …`. A Verify step
+  always checks its hand-back on the item (`Verified by <you>.` with no
+  flags) and says `the hand-back was not posted`; with `--changes` and the item
+  never moved back, the line gives the move first: `TEAM-11 was not moved back
+  and the hand-back was not posted: move TEAM-11 to In Progress in Jira, then
+  jac comment …`. jac never posts on a closed issue by itself.
 - A work item with an open step is refused (exit 3) unless `--force`, which
   closes the steps first. Every transition is resolved before the first write.
 - A Verify step closes and one comment on its item mentions the owner:
   `Verified by <you>.`. With `--changes "<what>"` the item also moves back with
-  `request-changes` and the comment is `Changes requested by <you>: <what>`.
+  `request-changes`, then the comment `Changes requested by <you>: <what>` is
+  posted.
   When the item is already in the `request-changes` target status, only the
   comment is posted.
 - In `verify.mode: "status"`, `done <item> --changes "<what>"` on an item in a
-  verifying status moves it back with the same comment.
+  verifying status moves it back, then posts the same comment.
 - **Code-review hand-back:** `done <item> --changes "<what>"` on an item in
   review (a status `statuses` maps to the `in-review` stage; an unmapped status
-  never is) moves it back with `request-changes`, and the transition carries
-  one comment mentioning the owner (the assignee):
+  never is) moves it back with `request-changes`, then posts one comment
+  mentioning the owner (the assignee):
   `Changes requested by <you> on PR #41: <what>`. The pull/merge request is
   named when the item has exactly one open one that jac can read; when there
   are several, or the code host cannot be read, the comment leaves it out
@@ -581,13 +594,16 @@ screen has the field) and the note as its comment.
   Use it as a reviewer who requested changes on the pull/merge request, when
   the team does not run `sync-reviews --apply`; write one line in Jira and keep
   the review itself on the pull/merge request.
-- `--changes` on anything else is refused with the issue's status and stage. In
+- `--changes` on anything else is refused with the issue's status and stage.
+  When the item already sits in the `request-changes` target status (a
+  hand-back whose move landed and whose comment failed) and your hand-back is
+  not on it, the hint adds the `jac comment` that posts it. In
   `verify.mode: "subtask"` an item in a verifying status is refused too: its
   Verify step hands back.
 - An Epic is refused (jac never moves one); a decision goes to `decide`.
 - **A need whose workflow closes only from review** (Done reachable only from
-  In Review, as in many code workflows): when `close` is available, one
-  request as above, with no extra read. When it is not available from the
+  In Review, as in many code workflows): when `close` is available, the close
+  and the note as above, with no extra read. When it is not available from the
   current status, jac goes round through the configured actions only: after
   each status it tries `close`, then `actions.work.submit-review`, then
   `actions.work.start`, each at most once (To Do → In Progress → In Review →
@@ -620,8 +636,10 @@ screen has the field) and the note as its comment.
     way (by someone else, or a close that timed out but went through) prints
     `TEAM-13 is already closed (Done)` and exits 0, adding `the note was not
     posted: jac comment …` when the note is not on the issue.
-  - The note and the resolution ride only on the final close; the moves before
-    it carry nothing (no comment, no reassignment), and the Unblocked ping and
+  - The resolution rides only on the final close and the note is posted after
+    it; the moves before it carry nothing (no comment, no reassignment). When
+    the close lands and the note fails: `written:` names every move and the
+    close, `to finish:` is the `jac comment`, exit 1. The Unblocked ping and
     the Epic suggestion come once, after the close. The output names the
     statuses passed through: `done TEAM-13 (by way of In Progress, In
     Review)`. Under `--dry-run` only the first move prints (after the steps
@@ -647,14 +665,18 @@ screen has the field) and the note as its comment.
 ### decide
 `jac decide <key> --by <person> --answer "…" [--wont-do] [--allow-outside]` is for decisions
 only. It closes the decision with `resolutions.done` (`resolutions.wontDo` with
-`--wont-do`) and the comment `Decided by <name>: <answer>` in one transition.
-An already closed decision prints "already decided". Decisions are human:
+`--wont-do`) on the transition, then posts the comment `Decided by <name>:
+<answer>` (two requests, the close first; when the comment fails, `to finish:`
+is its `jac comment`, exit 1). An already closed decision prints "already
+decided", adding `; the answer was not posted: jac comment …` when no
+`Decided by` comment is on it, or `by <name>, per its Decided by comment;
+this answer was not recorded` when one with another answer is. Decisions are human:
 `--by` names the person who decided. The Unblocked ping follows `done`'s scope
 rule. A decision whose workflow closes only from review goes round as a need
 does under `done` (same checks before any write, same moves, same partial-run,
 dead-end and dry-run output; found closed, it prints `TEAM-14 already
-decided (…)` and, when the answer is missing, the `jac comment` to post it): `Decided by …` and the resolution (`--wont-do` included) ride only on
-the final close, so nothing says decided before it is closed, and the output is
+decided (…)` and, when the answer is missing, the `jac comment` to post it): the resolution (`--wont-do` included) rides only on
+the final close and `Decided by …` is posted after it, so nothing says decided before it is closed, and the output is
 `decided TEAM-14 (Won't Do; by way of In Progress, In Review)`.
 
 ### assign / comment / attach / note
@@ -703,8 +725,16 @@ the new form.
   `PR #41: <title>`; with `true`, nothing (the development panel shows it). No
   comment records a link.
 - **Code review** (`--hand-to <person>`, `--for review` is the default): the
-  item moves with `submit-review` (the owner stays assignee) and the
-  transition carries one comment, `@sam please review PR #41: <title> (<url>)`.
+  item moves with `submit-review` (the owner stays assignee), then one comment
+  is posted, `@sam please review PR #41: <title> (<url>)` (its own request
+  after the move: Jira drops a comment sent inside a transition with no
+  screen). When the move lands and the comment fails as the last write, `to
+  finish:` is the `jac comment` that posts it; with writes still to do after
+  it, or when it timed out (it may have been posted), the same `jac link`
+  again, which finds the item in review, checks, and posts the comment once (a
+  second re-run posts nothing). An item already in review whose
+  hand-off comment is missing (for example from a release before 0.6.1) gets
+  it the same way: re-run `jac link <item> <ref> --hand-to <person>`.
   jac then says whether sam is a reviewer on the code host, and when not,
   prints the command to request one (`gh pr edit 41 --repo example/app
   --add-reviewer samr`, `glab mr update 12 --repo group/sub/app --reviewer
@@ -753,9 +783,16 @@ the new form.
   hand-off with no move due (`--part`, or an item already in review) is
   skipped when you already posted the same text in the latest run of hand-offs
   of that kind for that pull/merge request (its hand-off comments from the
-  newest back to the newest of the other kind). So re-running the hand-offs to
-  two reviewers posts nothing, while plain, then `--part`, then plain posts
-  each time, and the latest one says whether the request is a part.
+  newest back to the newest of the other kind, or to the newest hand-back
+  naming the request). On an item in review, a plain hand-off also counts
+  only when posted at or after the item's latest move into a status mapped
+  `in-review` (one status-history read; when it cannot be read, the comment
+  is posted with a warning). So a round-two hand-off whose comment failed or
+  was lost is posted by the re-run even when round one's identical text is on
+  the item. A `--part` hand-off reads no history (it never moves the item):
+  its round ends only at a hand-back. Re-running the hand-offs to two
+  reviewers posts nothing, while plain, then `--part`, then plain posts each
+  time, and the latest one says whether the request is a part.
 - Prints comments by others since your last read (or since the
   `Task read through:` time in the pull/merge request body, when later: a
   column-zero line, not in the future, the latest of several).
@@ -811,10 +848,14 @@ which only means no move (the printed command), never a repeated one.
 `--apply` moves an item named by exactly one key: each needs-hand-off item into
 review with `work.submit-review`, writing nothing else (no comment, no step,
 never the code host), and each needs-hand-back item back with
-`work.request-changes`. A hand-back is the one write with a comment: the
-transition carries `@<owner> Changes requested by <reviewer> on PR #41 (<url>)`
+`work.request-changes`. A hand-back is the one write with a comment: after the
+move, jac posts `@<owner> Changes requested by <reviewer> on PR #41 (<url>)`
 (every pull/merge request asking changes on the item, in one comment; the
-name links to the URL). It is a pointer: the review stays on the pull/merge
+name links to the URL). When the move lands and the comment fails, the item's
+line says `the comment for <owner> was not posted (<why>): jac comment …`,
+`written:` and `to finish:` name it, and the run exits 1; a later run does not
+move the item again (it has left review, and its status history shows the
+hand-back) and posts nothing: only the printed `jac comment` does. It is a pointer: the review stays on the pull/merge
 request, and nobody is reassigned. Only changes requested by a configured
 person (`people.<alias>.login`) hand back automatically, even while another
 configured reviewer approved. Changes requested only by a login not in

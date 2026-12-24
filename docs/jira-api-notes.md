@@ -232,6 +232,11 @@ Source: `RG`issues/ (OAS `getTransitions` and `doTransition`).
   - 413 if a per-issue limit is breached (comments, worklogs, attachments, links).
   - 422.
 - Permissions: *Browse projects* and *Transition issues*.
+- Observed on Jira Cloud: on a transition with no screen (`hasScreen: false`,
+  no fields), the move is made, the answer is 204, and the comment in
+  `update.comment` is silently dropped. The documentation does not say so.
+  jac never sends `update.comment`: a move with a comment is the transition,
+  then `POST /issue/{key}/comment`.
 
 ---
 
@@ -490,8 +495,10 @@ README's "Not yet verified against a live site" list.
   id; names are never matched.
 - When the closing transition's `fields` has `resolution`, jac sends
   `fields.resolution = { id }` from `resolutions.done` or `resolutions.wontDo`
-  in the same POST as the closing comment (`update.comment[].add.body`). When
-  the screen has no resolution field, jac sends none.
+  in the transition POST. The closing comment is a separate
+  `POST /issue/{key}/comment` after it (never `update.comment`: see the
+  transitions endpoint above). When the screen has no resolution field, jac
+  sends none.
 - A 4xx on the transition POST (validator, condition, required screen field)
   is reported with the transition name, the issue and Jira's messages; an
   `errors.resolution` entry adds a hint naming `resolutions.done`.

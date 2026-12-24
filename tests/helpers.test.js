@@ -133,3 +133,14 @@ test('writes, commentTexts, descriptionText and failOnce read the epic env', asy
   assert.deepEqual(commentTexts(env, 'TEAM-10'), ['kept']);
   assert.equal(descriptionText(env, 'TEAM-13'), 'Send the final logo files as SVG.');
 });
+
+test('epicEnv fails any transition request that carries update.comment', async () => {
+  const env = epicEnv();
+  await assert.rejects(
+    env.deps.transport.request('POST', '/rest/api/3/issue/TEAM-10/transitions', {
+      body: { transition: { id: '21' }, update: { comment: [{ add: { body: { type: 'doc', version: 1, content: [] } } }] } },
+    }),
+    /update\.comment sent on POST/,
+  );
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Progress');
+});

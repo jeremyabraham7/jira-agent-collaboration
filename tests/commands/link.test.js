@@ -168,12 +168,78 @@ test('--hand-to moves the item to In Review, posts one mention, and prints the r
   assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41 (https://github.com/example/app/pull/41): TEAM-10 build the form (${URL41})`]);
   assert.match(r.stdout, /gh pr edit 41 --repo example\/app --add-reviewer jo-l/);
   assert.equal(stepsOf(env, 'TEAM-10').filter(isVerify).length, 0);
-  // The comment rides on the transition (one request), the first write; then
-  // the remote link (devPanel false).
+  // The transition is the first write and carries no comment; then the remote
+  // link (devPanel false); then the hand-off comment as its own request.
   assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
   const order = writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
-  assert.deepEqual(order, ['POST /issue/TEAM-10/transitions', 'POST /issue/TEAM-10/remotelink']);
+  assert.deepEqual(order, ['POST /issue/TEAM-10/transitions', 'POST /issue/TEAM-10/remotelink', 'POST /issue/TEAM-10/comment']);
+  assert.deepEqual(writes(env)[0].body, { transition: { id: '21' } });
+  // The mention renders in the separately posted comment as before.
+  const posted = writes(env)[2].body.body;
+  assert.deepEqual(posted.content[0].content[0], { type: 'mention', attrs: { id: 'acc-jo', text: '@Jo Lindqvist' } });
+  assert.match(r.stdout, /^TEAM-10 → In Review$/m);
+  assert.match(r.stdout, /^asked Jo Lindqvist on TEAM-10$/m);
   assert.doesNotMatch(r.stdout, /merge and notify:/);
+});
+
+test('--hand-to: the move lands and the comment fails: written names the move, to finish is the jac comment; a re-run posts it once', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/comment'));
+  const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(broken.code, 1);
+  assert.match(broken.stdout, /^written: TEAM-10 → In Review; linked PR #41 to TEAM-10$/m);
+  const text = `@jo please review PR #41: TEAM-10 build the form (${URL41})`;
+  assert.deepEqual(toFinish(broken.stdout), [`jac comment TEAM-10 --text '${text}'`]);
+  assert.deepEqual(argvOf(toFinish(broken.stdout)[0]), ['comment', 'TEAM-10', '--text', text]);
+  assert.equal(env.state.issueByKey('TEAM-10').status, 'In Review');
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
+
+  // The same link again: the item is in review, so the comment alone, once.
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^asked Jo Lindqvist on TEAM-10$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), [`@Jo Lindqvist please review PR #41 (${URL41}): TEAM-10 build the form (${URL41})`]);
+  // And once more: nothing.
+  const third = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(third.code, 0, third.stderr);
+  assert.match(third.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+  assert.equal(writes(env).filter((c) => c.path.endsWith('/transitions')).length, 1);
+});
+
+test('--hand-to: posting the printed jac comment and then re-running link posts nothing more', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/comment'));
+  const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(broken.code, 1);
+  assert.equal((await env.jac(argvOf(toFinish(broken.stdout)[0]))).code, 0);
+  const again = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
+});
+
+test('--hand-to with a hold: a failed hand-off comment with writes after it says the re-run, which posts it once', async () => {
+  const env = githubEnv();
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/comment'));
+  const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--hold', 'wait for the copy']);
+  assert.equal(broken.code, 1);
+  assert.deepEqual(toFinish(broken.stdout), ["jac link TEAM-10 'example/app#41' --hand-to jo --hold 'wait for the copy'"]);
+  const again = await env.jac(argvOf(toFinish(broken.stdout)[0]));
+  assert.equal(again.code, 0, again.stderr);
+  const handOffs = commentTexts(env, 'TEAM-10').filter((t) => t.includes('please review'));
+  assert.equal(handOffs.length, 1);
+});
+
+test('--hand-to --dry-run lists both writes: the move, then the comment', async () => {
+  const env = githubEnv();
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  const move = r.stdout.indexOf('DRY RUN POST /rest/api/3/issue/TEAM-10/transitions');
+  const comment = r.stdout.indexOf('DRY RUN POST /rest/api/3/issue/TEAM-10/comment');
+  assert.ok(move >= 0 && comment > move, r.stdout);
+  assert.doesNotMatch(r.stdout, /"update"/);
+  assert.equal(writes(env).length, 0);
 });
 
 test('--hand-to says so when the reviewer is already requested on the code host', async () => {
@@ -217,11 +283,13 @@ test('--hand-to that stops partway prints one re-run line; following it converge
   failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-10/remotelink'));
   const broken = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
   assert.equal(broken.code, 1);
-  assert.match(broken.stdout, /^written: TEAM-10 → In Review, asked Jo Lindqvist$/m);
+  assert.match(broken.stdout, /^written: TEAM-10 → In Review$/m);
   assert.deepEqual(toFinish(broken.stdout), ["jac link TEAM-10 'example/app#41' --hand-to jo"]);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), []);
   const again = await env.jac(argvOf(toFinish(broken.stdout)[0]));
   assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stdout, /already handed to Jo Lindqvist/);
+  // The item is in review: the re-run posts the hand-off comment, once.
+  assert.match(again.stdout, /^asked Jo Lindqvist on TEAM-10$/m);
   assert.equal(remoteLinks(env, 'TEAM-10').length, 1);
   assert.equal(commentTexts(env, 'TEAM-10').length, 1);
   assert.equal(writes(env).filter((c) => c.path.endsWith('/transitions')).length, 1);
@@ -1110,4 +1178,128 @@ test('--part on an item that already has part hand-offs for two requests advises
   const full = await env.jac(['link', 'TEAM-10', '43', '--hand-to', 'jo']);
   assert.equal(full.code, 0, full.stderr);
   assert.doesNotMatch(full.stderr, /jac split/);
+});
+
+// ---- a round-two hand-off whose comment failed -------------------------------
+// The fake's clock is fixed unless a test moves it (env.state.now): each step
+// below runs a minute later, as on a real site.
+
+const PR44_URL = 'https://github.com/example/app/pull/44';
+const pr44With = (reviewers) => cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers });
+const minute = (env, n) => { env.state.now = `2026-11-23T12:${String(n).padStart(2, '0')}:00.000Z`; };
+const handOffs = (env, key) => commentTexts(env, key).filter((t) => t.includes(' please review '));
+
+test('round two: after a hand-back, a re-run of a hand-off whose comment failed posts it once; a second re-run posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44With([{ login: 'jo-l', state: 'requested' }])]) });
+  minute(env, 1);
+  assert.equal((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo'])).code, 0); // round one: in review, comment only
+  minute(env, 2);
+  env.deps.codeHost = fakeHost([pr44With([{ login: 'jo-l', state: 'changes_requested' }])]);
+  assert.equal((await env.jac(['sync-reviews', '--apply'])).code, 0); // handed back, with its comment
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+
+  minute(env, 3);
+  env.deps.codeHost = fakeHost([pr44With([{ login: 'jo-l', state: 'requested' }])]);
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-11/comment'));
+  const broken = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo']);
+  assert.equal(broken.code, 1);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.equal(handOffs(env, 'TEAM-11').length, 1);
+
+  minute(env, 4);
+  const again = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^asked Jo Lindqvist on TEAM-11$/m);
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+  minute(env, 5);
+  const third = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo']);
+  assert.match(third.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+
+  // Changes requested again: a second hand-back, not "already handed back".
+  minute(env, 6);
+  env.deps.codeHost = fakeHost([pr44With([{ login: 'jo-l', state: 'changes_requested' }])]);
+  const sync = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(sync.code, 0, sync.stderr);
+  assert.match(sync.stdout, /moved TEAM-11 back to In Progress/);
+});
+
+test('an item affected before 0.6.1 (hand-back and round-two hand-off both lost): the documented re-run posts one hand-off', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44With([{ login: 'jo-l', state: 'requested' }])]) });
+  minute(env, 1);
+  assert.equal((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo'])).code, 0); // round one, posted
+  // The hand-back moved the item and lost its comment.
+  minute(env, 2);
+  env.deps.codeHost = fakeHost([pr44With([{ login: 'jo-l', state: 'changes_requested' }])]);
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-11/comment'));
+  assert.equal((await env.jac(['sync-reviews', '--apply'])).code, 1);
+  // Round two moved the item into review and lost its comment.
+  minute(env, 3);
+  env.deps.codeHost = fakeHost([pr44With([{ login: 'jo-l', state: 'requested' }])]);
+  failOnce(env, (method, path) => method === 'POST' && path.endsWith('/issue/TEAM-11/comment'));
+  assert.equal((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo'])).code, 1);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.equal(handOffs(env, 'TEAM-11').length, 1);
+
+  // The remedy: round one's identical comment predates the item's latest
+  // entry into review, so it does not count.
+  minute(env, 4);
+  const remedy = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo']);
+  assert.equal(remedy.code, 0, remedy.stderr);
+  assert.match(remedy.stdout, /^asked Jo Lindqvist on TEAM-11$/m);
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+  minute(env, 5);
+  assert.match((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo'])).stdout, /already handed to Jo Lindqvist/);
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+});
+
+test('in review: when the status history cannot be read, the hand-off comment is posted, with a warning', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44With([])]) });
+  assert.equal((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo'])).code, 0);
+  failOnce(env, (method, path) => method === 'GET' && path.endsWith('/issue/TEAM-11/changelog'));
+  const r = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /could not read the status history of TEAM-11 \(socket hang up\): posting the hand-off comment, which may repeat one already there/);
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+});
+
+test('--part after a hand-back of the same request posts again; an immediate part re-run reads no history and posts nothing', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44With([])]) });
+  minute(env, 1);
+  assert.equal((await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--part'])).code, 0);
+  minute(env, 2);
+  assert.equal((await env.jac(['comment', 'TEAM-11', '--text', `@sam Changes requested by Jo Lindqvist on [PR #44](${PR44_URL})`])).code, 0);
+  minute(env, 3);
+  const r = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--part']);
+  assert.doesNotMatch(r.stdout, /already handed/);
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+  const reads = env.calls.length;
+  const again = await env.jac(['link', 'TEAM-11', '44', '--hand-to', 'jo', '--part']);
+  assert.match(again.stdout, /already handed to Jo Lindqvist \(one part\)/);
+  assert.ok(!env.calls.slice(reads).some((c) => c.path.endsWith('/changelog')), 'a part reads no status history');
+  assert.equal(handOffs(env, 'TEAM-11').length, 2);
+});
+
+test('--hand-to: a hand-off comment that timed out says the jac link re-run (which checks first), not jac comment', async () => {
+  const env = githubEnv();
+  const inner = env.deps.transport;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      if (method === 'POST' && p.endsWith('/issue/TEAM-10/comment')) {
+        await inner.request(method, p, opts);
+        const err = new Error('timed out');
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      return inner.request(method, p, opts);
+    },
+  };
+  const r = await env.jac(['link', 'TEAM-10', '41', '--hand-to', 'jo']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^outcome unknown: /m);
+  assert.deepEqual(toFinish(r.stdout), ["jac link TEAM-10 'example/app#41' --hand-to jo"]);
+  env.deps.transport = inner;
+  const again = await env.jac(argvOf(toFinish(r.stdout)[0]));
+  assert.match(again.stdout, /already handed to Jo Lindqvist/);
+  assert.equal(commentTexts(env, 'TEAM-10').length, 1);
 });

@@ -14,6 +14,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir, cr, fakeHost } = require('../helpers');
 
+// A move with a comment is two writes, the transition first, then the
+// comment on its own (never `update.comment` on the transition).
+const MOVE_THEN_COMMENT = (key) => new RegExp(`DRY RUN POST /rest/api/3/issue/${key}/transitions\\n[\\s\\S]*DRY RUN POST /rest/api/3/issue/${key}/comment\\n`);
+const NO_UPDATE = /"update"/;
 const READ_POSTS = new Set(['/rest/api/3/search/jql', '/rest/api/3/search/approximate-count']);
 const file = path.join(tmpDir('jac-e2e-'), 'findings.md');
 fs.writeFileSync(file, '# findings');
@@ -91,13 +95,13 @@ const ENTRIES = [
   { argv: ['start', 'TEAM-19'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-19\/transitions/] },
   // start --resume moves TEAM-11 back from In Review, with no comment.
   { argv: ['start', 'TEAM-11', '--resume'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/] },
-  { argv: ['done', 'TEAM-12', '--note', 'merged'] },
+  { argv: ['done', 'TEAM-12', '--note', 'merged'], expect: [MOVE_THEN_COMMENT('TEAM-12')], reject: [NO_UPDATE] },
   { argv: ['done', 'TEAM-10', '--force'] },
   // done TEAM-13 unblocks TEAM-17 (jac's flag): the ping and the flag clear stay dry too.
   { argv: ['done', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
   { argv: ['done', 'TEAM-18', '--note', 'checked'] },
-  { argv: ['done', 'TEAM-18', '--changes', 'rename the field'] },
-  { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Use the hosted checkout'] },
+  { argv: ['done', 'TEAM-18', '--changes', 'rename the field'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-18\/transitions/, MOVE_THEN_COMMENT('TEAM-11')], reject: [NO_UPDATE] },
+  { argv: ['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Use the hosted checkout'], expect: [MOVE_THEN_COMMENT('TEAM-14'), /Decided by Alex Rivera/], reject: [NO_UPDATE] },
   { argv: ['decide', 'TEAM-20', '--by', 'alex', '--answer', 'Not needed', '--wont-do'] },
   // A workflow that reaches Done only from In Review: done on a need and
   // decide show the first move only (the next depend on the workflow).
@@ -108,7 +112,7 @@ const ENTRIES = [
   { argv: ['unblock', 'TEAM-17', '--from', 'TEAM-13'], mutate: jacFlag17, expect: [PROPERTY_DELETE('TEAM-17')] },
   { argv: ['unblock', 'TEAM-10', '--from', '#57'], mutate: waitingOn57, codeHost: pr57(), expect: [PROPERTY_DELETE('TEAM-10')] },
   { argv: ['link', 'TEAM-10', '41'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/remotelink/] },
-  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
+  { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo'], codeHost: pr41(), expect: [MOVE_THEN_COMMENT('TEAM-10'), /please review /], reject: [NO_UPDATE] },
   // One part of several: the hand-off comment alone, no transition.
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--part'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/], reject: [/\/transitions/] },
   { argv: ['link', 'TEAM-10', '41', '--hand-to', 'jo', '--for', 'verify', '--env', 'staging'], codeHost: pr41(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/] },
@@ -124,8 +128,8 @@ const ENTRIES = [
   },
   { argv: ['sync-reviews', '--apply'], codeHost: pr41Requested(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/transitions/] },
   // Hand-backs of an item in review: by hand (naming its one PR), and by sync-reviews.
-  { argv: ['done', 'TEAM-11', '--changes', 'rename the field'], codeHost: pr44(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/] },
-  { argv: ['sync-reviews', '--apply'], codeHost: pr44Changes(), expect: [/DRY RUN POST \/rest\/api\/3\/issue\/TEAM-11\/transitions/, /Changes requested by Jo Lindqvist on /] },
+  { argv: ['done', 'TEAM-11', '--changes', 'rename the field'], codeHost: pr44(), expect: [MOVE_THEN_COMMENT('TEAM-11')], reject: [NO_UPDATE] },
+  { argv: ['sync-reviews', '--apply'], codeHost: pr44Changes(), expect: [MOVE_THEN_COMMENT('TEAM-11'), /Changes requested by Jo Lindqvist on /], reject: [NO_UPDATE] },
   { argv: ['done', 'TEAM-11', '--changes', 'the total is wrong'], mutate: (seed, config) => { statusMode(seed, config); seed.issues.find((i) => i.key === 'TEAM-11').status = 'Verifying'; } },
   // split: the new items, the split links, the order (Blocks links, no flag) and the rename.
   { argv: ['split', 'TEAM-10', 'Wallet buttons', 'Saved cards'], expect: [/DRY RUN POST \/rest\/api\/3\/issue\n/, /DRY RUN POST \/rest\/api\/3\/issue\/TEAM-10\/comment/] },
