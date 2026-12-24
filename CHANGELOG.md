@@ -18,9 +18,10 @@ is a minor bump. See "Releasing" in the README.
     `--part`) were posted;
   - the closing note of `jac done --note` and the answer of `jac decide`
     (`Decided by …`) (since 0.2.0);
-  - the hand-back comment of `jac done <Verify step> --changes` (since 0.2.0),
-    `jac done <item> --changes` on an item in review or verifying (since 0.4.0)
-    and `jac sync-reviews --apply` (since 0.4.0);
+  - the hand-back comment of `jac done <Verify step> --changes` and of
+    `jac done <item> --changes` on a verifying item in verify.mode "status"
+    (since 0.2.0), of `jac done <item> --changes` on an item in review (since
+    0.4.0), and of `jac sync-reviews --apply` (since 0.4.0);
   - the note or answer of a need or decision closed by way of review (since
     0.5.0).
 
@@ -29,29 +30,49 @@ is a minor bump. See "Releasing" in the README.
   is never posted on an issue that did not move. When the move lands and the
   comment fails, `written:` names the move, `to finish:` gives the exact
   `jac comment <key> --text …` to run, and jac exits 1 (a timeout keeps the
-  "outcome unknown" line). `sync-reviews --apply` reports such an item on its
-  line with the command; a later run does not move it again.
+  "outcome unknown" line; for a `link` hand-off it gives the `jac link`
+  re-run, which checks first). `sync-reviews --apply` reports such an item on
+  its line with the command; a later run does not move it again.
+- **A re-run of `link --hand-to` on an item in review posts a hand-off that is
+  missing from the current round.** A hand-off counts as already made only
+  when it was posted at or after the item's latest move into review (one read
+  of its status history, on this path only; when that read fails, the comment
+  is posted, with a warning) and after the latest hand-back naming the
+  request. Before, round one's identical comment made the re-run say
+  `already handed to …` and post nothing. An immediate re-run, several
+  reviewers on one request, and plain and part hand-offs behave as before; a
+  `--part` hand-off reads no history and its round ends only at a hand-back.
 
   **For items already affected:**
   - An item in review whose reviewer was never asked: re-run
     `jac link <item> <ref> --hand-to <person>`. The item is in review, so it
-    posts the hand-off comment once; a second re-run posts nothing.
+    posts the hand-off comment once, even when an identical hand-off from an
+    earlier round is on the item (it predates the item's latest move into
+    review); a second re-run posts nothing.
   - Decisions closed with `jac decide` and notes given to `jac done`: those
     answers and notes were not recorded. Check the issues; `jac decide` or
     `jac done` with the same `--answer` or `--note` now says
     `the answer was not posted` (or `the note`) with the `jac comment` to run.
   - Items handed back by `done --changes` or `sync-reviews --apply` left review
     with no comment saying why; tell the owner, or post the hand-back with
-    `jac comment`.
+    `jac comment`. Until a hand-back comment is on the item, `sync-reviews
+    --apply` cannot tell it was handed back: if such an item is dragged back
+    into review while the same changes stand, it is handed back again.
 
 ### Changed
 
 - `done`, `decide` and the close by way of review, on an issue that is already
   closed, check for your note or answer: when that comment from you is not on
   the issue, the "already closed" / "already decided" line adds `; the note
-  was not posted: jac comment …` (`the answer` for decide, `the hand-back` for
-  a Verify step, checked on its item). jac never posts it on a closed issue
-  by itself.
+  was not posted: jac comment …` (`the hand-back` for a Verify step, checked
+  on its item, `Verified by <you>.` with no flags; when its item was never
+  moved back, the move comes first). `decide` prints the command only when no
+  `Decided by` comment is on the decision; when one with another answer is,
+  it says who decided per that comment and that this answer was not
+  recorded. jac never posts on a closed issue by itself.
+- `done <item> --changes` refused because the item already sits in the
+  request-changes status (a hand-back whose comment failed) gives the
+  `jac comment` in its hint when your hand-back is not on the item.
 - `--dry-run` of a move with a comment lists both writes: the transition, then
   `POST /issue/{key}/comment`.
 - The written lines name the move and the comment separately (`TEAM-10 → In

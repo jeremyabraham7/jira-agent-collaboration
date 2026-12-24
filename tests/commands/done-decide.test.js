@@ -632,3 +632,61 @@ test('a verifier with an open Verify step on the item is sent to the step, befor
   assert.equal((await env.jac(['done', 'TEAM-11', '--changes', 'total wrong'])).code, 0);
   assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
 });
+
+// ---- fix round 1: re-runs after a failed hand-back comment ---------------------
+
+test('done <item> --changes after the move landed and the comment failed: the refusal hint gives the jac comment', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/comment'));
+  assert.equal((await env.jac(['done', 'TEAM-11', '--changes', 'rename the field'])).code, 1);
+  const again = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.equal(again.code, 1);
+  assert.match(again.stderr, /TEAM-11 is In Progress \(stage developing\)/);
+  assert.match(again.stderr, /the hand-back was not posted: jac comment TEAM-11 --text '@sam Changes requested by Alex Rivera: rename the field'/);
+  // Once posted, the refusal has no such hint.
+  assert.equal((await env.jac(['comment', 'TEAM-11', '--text', '@sam Changes requested by Alex Rivera: rename the field'])).code, 0);
+  const third = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field']);
+  assert.doesNotMatch(third.stderr, /not posted/);
+  assert.equal(commentTexts(env, 'TEAM-11').length, 1);
+});
+
+test('a closed Verify step re-run with no flags says when its Verified by comment is missing', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/comment'));
+  const r = await env.jac(['done', 'TEAM-18']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^to finish: jac comment TEAM-11 --text '@sam Verified by Alex Rivera\.'$/m);
+  const again = await env.jac(['done', 'TEAM-18']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^TEAM-18 is already closed \(Done\); the hand-back was not posted: jac comment TEAM-11 --text '@sam Verified by Alex Rivera\.'$/m);
+  assert.equal((await env.jac(['comment', 'TEAM-11', '--text', '@sam Verified by Alex Rivera.'])).code, 0);
+  assert.match((await env.jac(['done', 'TEAM-18'])).stdout, /^TEAM-18 is already closed \(Done\)$/m);
+});
+
+test('done <Verify step> --changes: the step closed and the move back failed: the move comes before the comment, on the run and on the re-run', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/transitions'));
+  const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(r.code, 1);
+  const finish = r.stdout.split('\n').filter((l) => l.startsWith('to finish: '));
+  assert.deepEqual(finish, [
+    'to finish: move TEAM-11 to In Progress in Jira (transition "Back to work")',
+    "to finish: jac comment TEAM-11 --text '@sam Changes requested by Alex Rivera: rename the field'",
+  ]);
+  const again = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^TEAM-18 is already closed \(Done\); TEAM-11 was not moved back and the hand-back was not posted: move TEAM-11 to In Progress in Jira, then jac comment TEAM-11 --text '@sam Changes requested by Alex Rivera: rename the field'$/m);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Review');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
+});
+
+test('decide on a decision decided with another answer: says who decided it and that this answer was not recorded', async () => {
+  const env = epicEnv();
+  assert.equal((await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Vendor A'])).code, 0);
+  const other = await env.jac(['decide', 'TEAM-14', '--by', 'alex', '--answer', 'Vendor B']);
+  assert.equal(other.code, 0, other.stderr);
+  assert.match(other.stdout, /^TEAM-14 already decided \(Done\) by Sam Okafor, per its Decided by comment; this answer was not recorded$/m);
+  assert.doesNotMatch(other.stdout, /jac comment/);
+  assert.match((await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Vendor A'])).stdout, /^TEAM-14 already decided \(Done\)$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-14'), ['Decided by Sam Okafor: Vendor A']);
+});

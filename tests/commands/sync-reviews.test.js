@@ -524,6 +524,25 @@ test('--apply hands back: the item moves with request-changes and one pointer co
   assert.match(again.stdout, /1 no review requested/);
 });
 
+test('--apply hand-back: a comment that timed out may not have been posted, and says so', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]) });
+  const inner = env.deps.transport;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      if (method === 'POST' && p.endsWith('/issue/TEAM-11/comment')) {
+        const err = new Error('timed out');
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      return inner.request(method, p, opts);
+    },
+  };
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^PR #44: moved TEAM-11 back to In Progress; the comment for Sam Okafor may not have been posted \(timed out\): jac comment TEAM-11 /m);
+  assert.match(r.stdout, /^outcome unknown: /m);
+});
+
 test('--apply hand-back: the move lands and the comment fails: said with the jac comment, exit 1; a later run neither moves nor counts it handed back', async () => {
   const env = epicEnv({ codeHost: fakeHost([pr44Changes()]) });
   failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/comment'));
