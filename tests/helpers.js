@@ -1,4 +1,5 @@
 'use strict';
+const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -121,7 +122,7 @@ function epicEnv({ branch = null, remote = 'git@github.com:example/app.git', env
   };
   const deps = {
     env: { JAC_TODAY: '2026-11-23', JAC_NOW: '2026-11-23T12:00:00.000Z', JAC_CACHE_DIR: cacheDir, ...env },
-    cwd, stdout: io.stdout, stderr: io.stderr, transport: fake.transport, exec, codeHost: codeHost || fakeHost([]),
+    cwd, stdout: io.stdout, stderr: io.stderr, transport: noTransitionComment(fake.transport), exec, codeHost: codeHost || fakeHost([]),
   };
   const result = { ...fake, io, deps, cwd, cacheDir, config };
   result.jac = async (argv) => {
@@ -132,6 +133,21 @@ function epicEnv({ branch = null, remote = 'git@github.com:example/app.git', env
     return { code, ...out.text() };
   };
   return result;
+}
+
+// Fails the test on any transition request that carries `update.comment`:
+// Jira Cloud drops it on a transition without a screen (the fake drops it
+// too), so jac must post a move's comment as its own request.
+function noTransitionComment(transport) {
+  return {
+    request: async (method, p, opts) => {
+      const body = opts && opts.body;
+      if (/\/transitions$/.test(String(p).split('?')[0]) && body && body.update && Object.hasOwn(body.update, 'comment')) {
+        throw new assert.AssertionError({ message: `update.comment sent on ${method} ${p}: post the comment with addComment after the move` });
+      }
+      return transport.request(method, p, opts);
+    },
+  };
 }
 
 // Makes the env's transport throw (like a dropped connection) on the first

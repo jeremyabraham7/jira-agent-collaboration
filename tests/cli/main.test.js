@@ -219,7 +219,7 @@ test('createContext takes the request base only from JIRA_BASE_URL or the creden
 
 // Stale-copy guard (tool.minVersion). Reads are whatever lib/transport/dry-run's
 // isReadRequest says, so these tests count writes the same way.
-const { epicEnv, writes } = require('../helpers');
+const { epicEnv, writes, commentTexts } = require('../helpers');
 const { isReadRequest } = require('../../lib/transport/dry-run');
 const INSTALLED = require('../../package.json').version;
 const staleEnv = (extra = {}) => epicEnv({ mutate: (seed, config) => { config.tool = { minVersion: '99.0.0' }; }, ...extra });
@@ -266,6 +266,20 @@ test('--allow-stale lets the write through', async () => {
   assert.doesNotMatch(r.stderr, /refused/);
   assert.equal(writes(env).length, 1);
   assert.equal(env.state.issueByKey('TEAM-10').comments.length > 0, true);
+});
+
+test('a stale copy: a move with a comment is refused at the move (nothing sent); --allow-stale sends the move and then the comment', async () => {
+  const refused = staleEnv();
+  const r = await refused.jac(['done', 'TEAM-12', '--note', 'merged']);
+  assert.equal(r.code, 3, r.stderr);
+  assert.equal(sent(refused).length, 0);
+  assert.doesNotMatch(r.stdout, /written:/);
+
+  const allowed = staleEnv();
+  const ok = await allowed.jac(['done', 'TEAM-12', '--note', 'merged', '--allow-stale']);
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.deepEqual(writes(allowed).map((c) => c.path.replace('/rest/api/3', '')), ['/issue/TEAM-12/transitions', '/issue/TEAM-12/comment']);
+  assert.deepEqual(commentTexts(allowed, 'TEAM-12'), ['merged']);
 });
 
 test('a stale copy under --dry-run still prints the write and sends nothing', async () => {

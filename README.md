@@ -755,8 +755,16 @@ A hand-set stage is never overwritten by a later `discover --write`.
 
 - **Resolution on close.** jac reads transitions with their screen fields. When
   the closing screen has the resolution field, jac sends `resolutions.done`
-  (`resolutions.wontDo` for `decide --wont-do`) in the same request as the
-  closing comment; when it has none, jac sends none (Jira sets it).
+  (`resolutions.wontDo` for `decide --wont-do`) with the transition; when it
+  has none, jac sends none (Jira sets it).
+- **A move with a comment is two requests.** The transition goes first; the
+  comment that goes with it (the closing note, `Decided by …`, a hand-off or
+  hand-back) follows as its own `POST /issue/{key}/comment`, the call
+  `jac comment` makes. jac never sends a comment inside a transition request:
+  on a transition without a screen Jira Cloud performs the move, answers
+  success and creates no comment. When the move lands and the comment fails,
+  jac prints the move under `written:` and the `jac comment <key> --text …` to
+  post it under `to finish:`, and exits 1.
 - **Validators and conditions.** When Jira refuses a transition, jac prints the
   transition, the issue, Jira's messages and "Nothing else was written."
   Commands that need several transitions resolve all of them before the first
@@ -812,16 +820,16 @@ comments only for these, and never to record a link:
 
 | Comment | Posted by |
 |---|---|
-| `@sam please review PR #41: <title> (<url>)`: the code-review hand-off, on the move to review | `link --hand-to` (review) |
+| `@sam please review PR #41: <title> (<url>)`: the code-review hand-off, posted after the move to review | `link --hand-to` (review) |
 | The same, ending `One part of the item: its status stays as it is.`: a hand-off of one request of several, with no move | `link --hand-to --part` |
 | `@sam PR #41 changed: <what changed>` | `link --notify --note` |
 | `Flagged by jac: <reason>`: the flag reason | `block`, `link --hold` |
 | `Self-reviewed PR #41: <why>` / `PR #41 reviewed with <how>.`: a review outcome | `link --self-review`, `link --reviewed` |
 | `@alex Verified by <name>.` / `@alex Changes requested by <name>: <what>`: the hand-back to the owner | `done` on a Verify step (or `done --changes` in status mode) |
-| `@alex Changes requested by <name> on PR #41: <what>`: the code-review hand-back, on the move back | `done <item in review> --changes` (the pull/merge request named when the item has exactly one open one) |
-| `@alex Changes requested by <reviewer> on PR #41 (<url>)`: the same hand-back, from the code host's review state, on the move back | `sync-reviews --apply` (its one comment; a hand-off it applies writes none) |
-| `Decided by <name>: <answer>`: a decision's answer, on the closing transition | `decide` |
-| The closing note, on the closing transition | `done --note` |
+| `@alex Changes requested by <name> on PR #41: <what>`: the code-review hand-back, posted after the move back | `done <item in review> --changes` (the pull/merge request named when the item has exactly one open one) |
+| `@alex Changes requested by <reviewer> on PR #41 (<url>)`: the same hand-back, from the code host's review state, posted after the move back | `sync-reviews --apply` (its one comment; a hand-off it applies writes none) |
+| `Decided by <name>: <answer>`: a decision's answer, posted after the closing transition | `decide` |
+| The closing note, posted after the closing transition | `done --note` |
 | `@alex Unblocked: TEAM-13 (<summary>) is done.` | `done` / `decide` closing an issue's last open blocker (in scope only; for an outside issue the text is printed instead) |
 | `Updates (<Name>)`: one comment per person per Epic, edited in place | `note` |
 | `@alex @sam: <summary>`: the one ask comment for a need or decision | `add --with` |
@@ -971,6 +979,7 @@ held, under `Assumptions`.
 | The Agile board API reports `scrum` or `kanban` for the project's board | Only `init` uses it; `dating.mode` is a plain config value. |
 | Scoped tokens work with Basic auth at the `api.atlassian.com/ex/jira/<cloudId>` base | `baseUrl` comes from `JIRA_BASE_URL` or the credentials file (never `.jira-agent.json`); `doctor` reports the 401 with that hint. |
 | The resolution field appears in `expand=transitions.fields` when the screen has it | When Jira rejects a close for a missing resolution, the refusal message names `resolutions.done` and the transition. |
+| Jira ignores `update.comment` on a transition without a screen (observed: the move succeeds and no comment is created), so jac never uses it | A move with a comment is two requests, the transition then `POST /issue/{key}/comment`, built in one place (`transitionSteps` in `lib/commands/steps.js`); `doTransition` takes no comment, and the fake Jira drops `update.comment` as Jira does. |
 | `glab api` output and `glab auth status` exit codes behave as documented | All GitLab parsing is in `lib/codehost/gitlab.js`, tested against hand-written fixtures (`"recorded": false`), not output captured from a real run; record real output before calling the adapter verified. |
 | `gh` JSON fields `reviewDecision`, `mergeStateStatus`, `statusCheckRollup`, `autoMergeRequest` have the documented shapes | Same, in `lib/codehost/github.js`. |
 | GitLab links by an uppercase key in branch and title; GitHub's app is case-insensitive | `link` requires the uppercase key in the title on both providers. |
@@ -1058,8 +1067,9 @@ The implementation adds these assumptions, each made in one place:
   without the mark and warns).
 - Setting the reviewer user-picker field with `PUT /issue/{key}` and
   `{ accountId }` needs the field on the edit screen (status mode).
-- A transition request carries its comment in `update.comment` alongside the
-  screen `fields`.
+- A transition request carries only the transition and its screen `fields`;
+  the comment that goes with a move is a separate request after it (Jira drops
+  `update.comment` on a transition with no screen).
 - Edit metadata (`editmeta`) is empty for fields in a status whose workflow
   step is not editable, so a status-mode re-run there refuses rather than
   converges; doctor uses editmeta as the proxy for "can edit Flagged and the

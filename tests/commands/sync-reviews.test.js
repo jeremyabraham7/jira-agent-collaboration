@@ -482,6 +482,7 @@ test('gitlab: reviewer states not read (the /reviewers call failed) means unread
 
 // ---- hand-back: changes requested on the code host ------------------------------
 // TEAM-11 is In Review (Sam's), with the open Verify step TEAM-18. PR #44 names it.
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const changesBy = (...logins) => logins.map((login) => ({ login, state: 'changes_requested' }));
 const pr44Changes = (o = {}) => cr({ id: 44, title: 'TEAM-11 address autocomplete', reviewers: changesBy('jo-l'), ...o });
 // The name is a link, so the text read back shows the URL once.
@@ -504,13 +505,13 @@ test('--apply hands back: the item moves with request-changes and one pointer co
   assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
   assert.equal(env.state.issueByKey('TEAM-11').assignee, 'acc-sam', 'never reassigned');
   assert.equal(env.state.issueByKey('TEAM-18').status, 'To Do', 'the Verify step is left alone');
-  // The comment rides on the transition: one request, and no other write.
-  assert.deepEqual(shortWrites(env), ['POST /issue/TEAM-11/transitions']);
-  const post = writes(env)[0];
-  assert.equal(post.body.transition.id, '23');
+  // The move, then the comment as its own request, and no other write.
+  assert.deepEqual(shortWrites(env), ['POST /issue/TEAM-11/transitions', 'POST /issue/TEAM-11/comment']);
+  const [move, post] = writes(env);
+  assert.deepEqual(move.body, { transition: { id: '23' } });
   assert.equal(env.state.issueByKey('TEAM-11').comments.length, 1);
   assert.match(commentTexts(env, 'TEAM-11')[0], handBackText);
-  assert.match(JSON.stringify(post.body.update), /"type":"mention","attrs":\{"id":"acc-sam"/);
+  assert.match(JSON.stringify(post.body.body), /"type":"mention","attrs":\{"id":"acc-sam"/);
   assert.match(r.stdout, /^PR #44: moved TEAM-11 back to In Progress; told Sam Okafor that Jo Lindqvist requested changes$/m);
   assert.match(r.stdout, /^checked 1 pull request: 1 moved back$/m);
 
@@ -521,6 +522,33 @@ test('--apply hands back: the item moves with request-changes and one pointer co
   assert.equal(writes(env).length, before);
   assert.equal(env.state.issueByKey('TEAM-11').comments.length, 1);
   assert.match(again.stdout, /1 no review requested/);
+});
+
+test('--apply hand-back: the move lands and the comment fails: said with the jac comment, exit 1; a later run neither moves nor counts it handed back', async () => {
+  const env = epicEnv({ codeHost: fakeHost([pr44Changes()]) });
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/comment'));
+  const r = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(r.code, 1);
+  assert.equal(statusOf(env, 'TEAM-11'), 'In Progress');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
+  const command = "jac comment TEAM-11 --text '@sam Changes requested by Jo Lindqvist on [PR #44](https://github.com/example/app/pull/44)'";
+  assert.match(r.stdout, new RegExp(`^PR #44: moved TEAM-11 back to In Progress; the comment for Sam Okafor was not posted \\(socket hang up\\): ${escape(command)}$`, 'm'));
+  assert.match(r.stdout, /^written: moved TEAM-11 back to In Progress$/m);
+  assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('to finish: ')), [`to finish: ${command}`]);
+
+  // A later run: the item left review, so it is not moved again, and the
+  // missing comment is not taken for a hand-back (it was never posted).
+  const before = writes(env).length;
+  const again = await env.jac(['sync-reviews', '--apply']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(writes(env).length, before);
+  assert.doesNotMatch(again.stdout, /already handed back/);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
+
+  // Posting the printed command records the hand-back.
+  const argv = ['comment', 'TEAM-11', '--text', '@sam Changes requested by Jo Lindqvist on [PR #44](https://github.com/example/app/pull/44)'];
+  assert.equal((await env.jac(argv)).code, 0);
+  assert.match(commentTexts(env, 'TEAM-11')[0], handBackText);
 });
 
 test('an item moved back into review by hand while the same changes stand is not handed back twice', async () => {

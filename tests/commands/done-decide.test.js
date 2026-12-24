@@ -14,20 +14,75 @@ const issue = (seed, key) => seed.issues.find((i) => i.key === key);
 const transitionPosts = (env, key) => writes(env).filter((c) => c.path.endsWith(`/issue/${key}/transitions`));
 const categoryOf = (env, key) => env.state.statusByRef(env.state.issueByKey(key).status).category.key;
 const writeOrder = (env) => writes(env).map((c) => `${c.method} ${c.path.replace('/rest/api/3', '')}`);
+const commentPosts = (env, key) => writes(env).filter((c) => c.method === 'POST' && c.path.endsWith(`/issue/${key}/comment`));
 
-test('done closes with the resolution and the note in one transition request', async () => {
+test('done closes with the resolution on the transition, then posts the note as its own comment', async () => {
   const env = epicEnv();
   const r = await env.jac(['done', 'TEAM-10', '--note', 'merged', '--force']);
   assert.equal(r.code, 0, r.stderr);
   const posts = transitionPosts(env, 'TEAM-10');
   assert.equal(posts.length, 1);
-  assert.deepEqual(posts[0].body.fields, { resolution: { id: '10000' } });
-  assert.match(adfToText(posts[0].body.update.comment[0].add.body), /merged/);
+  assert.deepEqual(posts[0].body, { transition: { id: '31' }, fields: { resolution: { id: '10000' } } });
   assert.equal(env.state.issueByKey('TEAM-10').resolution.name, 'Done');
   assert.equal(categoryOf(env, 'TEAM-10'), 'done');
-  // The note travels with the transition: no separate comment request.
-  assert.equal(writes(env).filter((c) => c.path.endsWith('/comment')).length, 0);
+  // Two writes for the item, the close first; the note is read back from Jira.
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-19/transitions', 'POST /issue/TEAM-10/transitions', 'POST /issue/TEAM-10/comment']);
+  assert.deepEqual(commentTexts(env, 'TEAM-10'), ['merged']);
   assert.match(r.stdout, /^done TEAM-10$/m);
+});
+
+test('done: the close lands and the note fails: written names the close, to finish is the jac comment, exit 1', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-12/comment'));
+  const r = await env.jac(['done', 'TEAM-12', '--note', "it's merged"]);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: closed TEAM-12$/m);
+  assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('to finish: ')).join('\n'), `to finish: jac comment TEAM-12 --text 'it'\\''s merged'`);
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(categoryOf(env, 'TEAM-12'), 'done');
+  assert.deepEqual(commentTexts(env, 'TEAM-12'), []);
+
+  // A re-run finds it closed: says the note is missing, posts nothing.
+  const again = await env.jac(['done', 'TEAM-12', '--note', "it's merged"]);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^TEAM-12 is already closed \(Done\); the note was not posted: jac comment TEAM-12 --text 'it'\\''s merged'$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-12'), []);
+  // Posted with the printed command, a re-run is quiet.
+  assert.equal((await env.jac(['comment', 'TEAM-12', '--text', "it's merged"])).code, 0);
+  const third = await env.jac(['done', 'TEAM-12', '--note', "it's merged"]);
+  assert.match(third.stdout, /^TEAM-12 is already closed \(Done\)$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-12'), ["it's merged"]);
+});
+
+test('done: a note that timed out after the close keeps the outcome-unknown wording', async () => {
+  const env = epicEnv();
+  const inner = env.deps.transport;
+  env.deps.transport = {
+    request: async (method, p, opts) => {
+      if (method === 'POST' && p.endsWith('/issue/TEAM-12/comment')) {
+        const err = new Error('timed out');
+        err.outcomeUnknown = true;
+        throw err;
+      }
+      return inner.request(method, p, opts);
+    },
+  };
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'merged']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: closed TEAM-12$/m);
+  assert.match(r.stdout, /^outcome unknown: the next write timed out/m);
+  assert.match(r.stdout, /^to finish: jac comment TEAM-12 --text merged$/m);
+});
+
+test('done --dry-run lists both writes: the close, then the note', async () => {
+  const env = epicEnv();
+  const r = await env.jac(['done', 'TEAM-12', '--note', 'merged', '--dry-run']);
+  assert.equal(r.code, 0, r.stderr);
+  const close = r.stdout.indexOf('DRY RUN POST /rest/api/3/issue/TEAM-12/transitions');
+  const note = r.stdout.indexOf('DRY RUN POST /rest/api/3/issue/TEAM-12/comment');
+  assert.ok(close >= 0 && note > close, r.stdout);
+  assert.doesNotMatch(r.stdout, /"update"/);
+  assert.equal(writes(env).length, 0);
 });
 
 test('done --force closes the open steps first, preflighted with the item', async () => {
@@ -61,7 +116,8 @@ test('done on an already closed item exits 0, writes nothing and still reports a
   });
   const r = await env.jac(['done', 'TEAM-16', '--note', 'again']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^TEAM-16 is already closed \(Done\)$/m);
+  // The note is not on TEAM-16 from the caller: said, never posted on a closed issue.
+  assert.match(r.stdout, /^TEAM-16 is already closed \(Done\); the note was not posted: jac comment TEAM-16 --text again$/m);
   assert.match(r.stdout, /^ {2}open step: TEAM-23 Update the help page — Jo Lindqvist$/m);
   assert.equal(writes(env).length, 0);
 });
@@ -208,9 +264,26 @@ test('done --changes on a verify step closes it and moves the item back to devel
   assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
   assert.equal(env.state.issueByKey('TEAM-11').assignee, 'acc-sam');
   assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
-  // The comment rides on the request-changes transition: one request for the item.
-  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-18/transitions', 'POST /issue/TEAM-11/transitions']);
+  // The item's move, then the comment as its own request.
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-18/transitions', 'POST /issue/TEAM-11/transitions', 'POST /issue/TEAM-11/comment']);
+  assert.equal(transitionPosts(env, 'TEAM-11')[0].body.update, undefined);
   assert.match(r.stdout, /^changes requested on TEAM-11 \(closed TEAM-18\)$/m);
+});
+
+test('done --changes on a verify step: the item moves and the comment fails, then a re-run says the hand-back is missing', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-11/comment'));
+  const r = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: closed TEAM-18; TEAM-11 → In Progress$/m);
+  assert.match(r.stdout, /^to finish: jac comment TEAM-11 --text '@sam Changes requested by Alex Rivera: rename the field'$/m);
+  assert.equal(env.state.issueByKey('TEAM-11').status, 'In Progress');
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
+
+  const again = await env.jac(['done', 'TEAM-18', '--changes', 'rename the field']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^TEAM-18 is already closed \(Done\); the hand-back was not posted: jac comment TEAM-11 --text '@sam Changes requested by Alex Rivera: rename the field'$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-11'), []);
 });
 
 test('done --changes preflights both transitions: if the item cannot go back, nothing is written', async () => {
@@ -369,7 +442,9 @@ test('decide records the answer, resolves Done, and --wont-do resolves with reso
   const posts = transitionPosts(env, 'TEAM-14');
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].body.fields, { resolution: { id: '10000' } });
-  assert.equal(writes(env).length, 1);
+  assert.equal(posts[0].body.update, undefined);
+  // The close, then the answer as its own comment, read back from Jira.
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-14/transitions', 'POST /issue/TEAM-14/comment']);
   assert.deepEqual(commentTexts(env, 'TEAM-14'), ['Decided by Sam Okafor: Use the hosted checkout']);
   assert.equal(env.state.issueByKey('TEAM-14').resolution.name, 'Done');
   assert.equal(categoryOf(env, 'TEAM-14'), 'done');
@@ -407,7 +482,8 @@ test('decide on a non-decision is an error; on a closed decision it exits 0', as
   assert.match(work.stderr, /TEAM-10 is not a decision \(kind: work\)/);
   const closed = await env.jac(['decide', 'TEAM-14', '--by', 'alex', '--answer', 'x']);
   assert.equal(closed.code, 0, closed.stderr);
-  assert.match(closed.stdout, /^TEAM-14 already decided \(Won't Do\)$/m);
+  // No `Decided by` comment from the caller with this answer: said, not posted.
+  assert.match(closed.stdout, /^TEAM-14 already decided \(Won't Do\); the answer was not posted: jac comment TEAM-14 --text 'Decided by Alex Rivera: x'$/m);
   const missing = await env.jac(['decide', 'TEAM-20', '--answer', 'x']);
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /--by/);
@@ -445,8 +521,8 @@ test('done <item in review> --changes moves it back with one comment mentioning 
   assert.equal(env.state.issueByKey('TEAM-11').assignee, 'acc-sam', 'never reassigned');
   assert.equal(categoryOf(env, 'TEAM-18'), 'new', 'the open Verify step is left alone');
   assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera: rename the field']);
-  // One request: the comment rides on the request-changes transition.
-  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-11/transitions']);
+  // Two requests, the move first: the comment is its own request.
+  assert.deepEqual(writeOrder(env), ['POST /issue/TEAM-11/transitions', 'POST /issue/TEAM-11/comment']);
   assert.equal(transitionPosts(env, 'TEAM-11')[0].body.transition.id, '23');
   assert.match(r.stdout, /^changes requested on TEAM-11$/m);
   assert.doesNotMatch(r.stdout, /done TEAM-11/);
@@ -457,9 +533,11 @@ test('done <item in review> --changes names its one open pull request, as the ha
   const r = await env.jac(['done', 'TEAM-11', '--changes', 'rename the field', '--note', 'see the thread']);
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(commentTexts(env, 'TEAM-11'), ['@Sam Okafor Changes requested by Alex Rivera on PR #41 (https://github.com/example/app/pull/41): rename the field see the thread']);
-  // `PR #41` is a link in the comment (lib/adf.js), so the text read back shows its URL.
-  const posted = transitionPosts(env, 'TEAM-11')[0].body.update.comment[0].add.body;
+  // `PR #41` is a link and the owner a mention in the separately posted
+  // comment (lib/adf.js), so the text read back shows its URL.
+  const posted = commentPosts(env, 'TEAM-11')[0].body.body;
   assert.match(JSON.stringify(posted), /"href":"https:\/\/github.com\/example\/app\/pull\/41"/);
+  assert.deepEqual(posted.content[0].content[0], { type: 'mention', attrs: { id: 'acc-sam', text: '@Sam Okafor' } });
 });
 
 test('done <item in review> --changes names no pull request when two are open or the code host cannot be read', async () => {

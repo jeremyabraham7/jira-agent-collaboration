@@ -99,13 +99,17 @@ test('editIssue sends fields and update as given', async () => {
   assert.equal(lastCall(calls).method, 'PUT');
 });
 
-test('transitions: list and do, with a comment', async () => {
+test('transitions: list and do; doTransition takes no comment', async () => {
   const { jira, calls } = make();
   const list = await jira.getTransitions('TEAM-2');
   assert.deepEqual(list.map((t) => t.id), ['21', '31', '12']);
-  await jira.doTransition('TEAM-2', '21', { commentMd: 'Ready for review' });
-  assert.equal(lastCall(calls).body.transition.id, '21');
-  assert.equal(lastCall(calls).body.update.comment[0].add.body.type, 'doc');
+  // A comment is refused before anything is sent: Jira drops update.comment
+  // on a transition without a screen, so jac posts it with addComment.
+  const sent = calls.length;
+  assert.throws(() => jira.doTransition('TEAM-2', '21', { commentMd: 'Ready for review' }), /doTransition takes only \{ fields \}.*addComment/);
+  assert.equal(calls.length, sent);
+  await jira.doTransition('TEAM-2', '21');
+  assert.deepEqual(lastCall(calls).body, { transition: { id: '21' } });
   assert.equal((await jira.getIssue('TEAM-2', { fields: ['status'] })).fields.status.name, 'In Review');
   await jira.doTransition('TEAM-2', '23');
   assert.equal('update' in lastCall(calls).body, false);
@@ -264,16 +268,15 @@ test('getTransitions with fields expands the transition screens; without, it doe
   assert.deepEqual(full.find((t) => t.id === '21').fields, {});
 });
 
-test('doTransition sends fields beside the transition and comment in one request', async () => {
+test('doTransition sends fields beside the transition, and never an update', async () => {
   const fake = createFakeJira(loadFixture('epic-board'));
   const jira = createJira(fake.transport, epicConfig());
   const before = fake.calls.length;
-  await jira.doTransition('TEAM-10', '31', { commentMd: 'Shipped.', fields: { resolution: { id: '10000' } } });
+  await jira.doTransition('TEAM-10', '31', { fields: { resolution: { id: '10000' } } });
   assert.equal(fake.calls.length - before, 1);
   const body = lastCall(fake.calls).body;
-  assert.deepEqual(body.transition, { id: '31' });
-  assert.deepEqual(body.fields, { resolution: { id: '10000' } });
-  assert.equal(body.update.comment[0].add.body.type, 'doc');
+  assert.deepEqual(body, { transition: { id: '31' }, fields: { resolution: { id: '10000' } } });
+  assert.throws(() => jira.doTransition('TEAM-11', '23', { comment: 'x' }), /doTransition takes only/);
   await jira.doTransition('TEAM-11', '23', { fields: {} });
   assert.equal('fields' in lastCall(fake.calls).body, false);
 });

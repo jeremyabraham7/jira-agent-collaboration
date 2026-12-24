@@ -44,7 +44,7 @@ function restrictive({ status, mutate, codeHost } = {}) {
   });
 }
 
-test('done on a need in To Do goes by way of In Progress and In Review; the note and resolution ride only on the close', async () => {
+test('done on a need in To Do goes by way of In Progress and In Review; the resolution rides on the close and the note is posted after it', async () => {
   const env = restrictive();
   const r = await env.jac(['done', 'TEAM-13', '--note', 'Sent the copy']);
   assert.equal(r.code, 0, r.stderr);
@@ -55,7 +55,10 @@ test('done on a need in To Do goes by way of In Progress and In Review; the note
     assert.equal(p.body.fields, undefined);
   }
   assert.deepEqual(posts[2].body.fields, { resolution: { id: '10000' } });
-  assert.equal(adfToText(posts[2].body.update.comment[0].add.body), 'Sent the copy');
+  assert.equal(posts[2].body.update, undefined);
+  // The note is its own request, after the close.
+  const own = writes(env).filter((c) => c.path.includes('/issue/TEAM-13/')).map((c) => c.path.replace('/rest/api/3', ''));
+  assert.deepEqual(own.slice(-2), ['/issue/TEAM-13/transitions', '/issue/TEAM-13/comment']);
   assert.equal(statusOf(env, 'TEAM-13'), 'Done');
   assert.equal(env.state.issueByKey('TEAM-13').assignee, 'acc-sam');
   assert.match(r.stdout, /^done TEAM-13 \(by way of In Progress, In Review\)$/m);
@@ -90,7 +93,7 @@ test('a workflow with a direct close keeps one request and no path', async () =>
   assert.match(r.stdout, /^done TEAM-13$/m);
 });
 
-test('decide on a decision in To Do goes by way of review; Decided by and --wont-do ride only on the close', async () => {
+test('decide on a decision in To Do goes by way of review; --wont-do rides on the close and Decided by is posted after it', async () => {
   const env = restrictive();
   const r = await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Not this quarter', '--wont-do']);
   assert.equal(r.code, 0, r.stderr);
@@ -106,6 +109,41 @@ test('decide on a decision in To Do goes by way of review; Decided by and --wont
   const p = await plain.jac(['decide', 'TEAM-20', '--by', 'sam', '--answer', 'Vendor A']);
   assert.equal(p.code, 0, p.stderr);
   assert.match(p.stdout, /^decided TEAM-20 \(Done; by way of In Review\)$/m);
+});
+
+test('the way round: the close lands and the note fails: written names every move and the close, to finish is the jac comment, exit 1', async () => {
+  const env = restrictive();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-13/comment'));
+  const r = await env.jac(['done', 'TEAM-13', '--note', 'Sent the copy']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: TEAM-13 → In Progress; TEAM-13 → In Review; closed TEAM-13$/m);
+  assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('to finish: ')), ["to finish: jac comment TEAM-13 --text 'Sent the copy'"]);
+  assert.match(r.stderr, /stopped partway: socket hang up/);
+  assert.equal(statusOf(env, 'TEAM-13'), 'Done');
+  assert.deepEqual(commentTexts(env, 'TEAM-13'), []);
+
+  // A re-run finds it closed: the missing note is said, never posted.
+  const again = await env.jac(['done', 'TEAM-13', '--note', 'Sent the copy']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^TEAM-13 is already closed \(Done\); the note was not posted: jac comment TEAM-13 --text 'Sent the copy'$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-13'), []);
+});
+
+test('decide: the close lands and the answer fails: to finish is the jac comment; a re-run says the answer is missing', async () => {
+  const env = epicEnv();
+  failOnce(env, (method, p) => method === 'POST' && p.endsWith('/issue/TEAM-14/comment'));
+  const r = await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Vendor A']);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /^written: decided TEAM-14$/m);
+  assert.match(r.stdout, /^to finish: jac comment TEAM-14 --text 'Decided by Sam Okafor: Vendor A'$/m);
+  assert.equal(env.state.statusByRef(statusOf(env, 'TEAM-14')).category.key, 'done');
+  const again = await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Vendor A']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /^TEAM-14 already decided \(Done\); the answer was not posted: jac comment TEAM-14 --text 'Decided by Sam Okafor: Vendor A'$/m);
+  assert.deepEqual(commentTexts(env, 'TEAM-14'), []);
+  // Once posted (by the printed command), the re-run is quiet.
+  assert.equal((await env.jac(['comment', 'TEAM-14', '--text', 'Decided by Sam Okafor: Vendor A'])).code, 0);
+  assert.match((await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', 'Vendor A'])).stdout, /^TEAM-14 already decided \(Done\)$/m);
 });
 
 test('a run that stops partway prints written and to finish, and the same command finishes the job', async () => {
@@ -354,7 +392,7 @@ test('closed by someone else on the way: already closed, exit 0, and the note to
   assert.deepEqual(commentTexts(env, 'TEAM-13'), []);
 });
 
-test('a close that timed out but went through is reported decided, not as a stop', async () => {
+test('a close that timed out but went through is reported decided, not as a stop, with the answer to post', async () => {
   const env = restrictive();
   const inner = env.deps.transport;
   let n = 0;
@@ -371,6 +409,10 @@ test('a close that timed out but went through is reported decided, not as a stop
   };
   const r = await env.jac(['decide', 'TEAM-14', '--by', 'sam', '--answer', "it's B", '--wont-do']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^TEAM-14 already decided \(Won't Do\)$/m);
-  assert.doesNotMatch(r.stdout, /not posted|to finish/);
+  // The answer is its own request after the close, so a close whose answer
+  // timed out left it unposted: said, with the command, never posted by jac.
+  const said = r.stdout.split('\n').find((l) => l.startsWith('TEAM-14 already decided'));
+  assert.equal(said, `TEAM-14 already decided (Won't Do); the answer was not posted: jac comment TEAM-14 --text 'Decided by Sam Okafor: it'\\''s B'`);
+  assert.doesNotMatch(r.stdout, /to finish/);
+  assert.deepEqual(commentTexts(env, 'TEAM-14'), []);
 });

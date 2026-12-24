@@ -122,6 +122,16 @@ test('transition not available from current status → 400', async () => {
   assert.equal(after.fields.status.statusCategory.key, 'indeterminate');
 });
 
+test('a transition moves the issue and drops update.comment, as Jira Cloud does on a transition with no screen', async () => {
+  const { req } = make();
+  const answer = await req('POST', '/issue/TEAM-3/transitions', {
+    body: { transition: { id: '11' }, update: { comment: [{ add: { body: adf('please review') } }] } },
+  });
+  assert.equal(answer, null);
+  assert.equal((await req('GET', '/issue/TEAM-3')).fields.status.name, 'In Progress');
+  assert.deepEqual((await req('GET', '/issue/TEAM-3/comment')).comments, []);
+});
+
 test('transition can set a known resolution and rejects an unknown one', async () => {
   const { req } = make();
   await rejects(req('POST', '/issue/TEAM-2/transitions', { body: { transition: { id: '31' }, fields: { resolution: { name: 'Nope' } } } }), 400);

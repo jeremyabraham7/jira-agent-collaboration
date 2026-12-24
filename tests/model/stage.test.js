@@ -112,17 +112,17 @@ test('a close hidden by a workflow condition is reported before any write', asyn
   assert.equal(writesOf(calls).length, 0);
 });
 
-test('doTransition sends fields and the comment in one request', async () => {
+test('doTransition sends the transition and its fields in one request, with no comment', async () => {
   const { jira, calls } = make();
   const r = await resolveAction(jira, 'TEAM-10', 'work', 'close', epicConfig());
-  await jira.doTransition('TEAM-10', r.transition.id, { commentMd: 'Shipped.', fields: r.fields });
+  await jira.doTransition('TEAM-10', r.transition.id, { fields: r.fields });
   const posts = writesOf(calls);
   assert.equal(posts.length, 1);
   assert.equal(posts[0].method, 'POST');
   assert.equal(posts[0].path, '/rest/api/3/issue/TEAM-10/transitions');
   assert.deepEqual(posts[0].body.transition, { id: '31' });
   assert.deepEqual(posts[0].body.fields, { resolution: { id: '10000' } });
-  assert.equal(posts[0].body.update.comment[0].add.body.type, 'doc');
+  assert.equal(posts[0].body.update, undefined);
   assert.equal(await statusOf(jira, 'TEAM-10'), '10103');
 });
 
@@ -132,7 +132,7 @@ test('Jira refusing a close for a validator writes nothing else and names the tr
   const r = await resolveAction(jira, 'TEAM-12', 'work', 'close', epicConfig());
   let refusal;
   try {
-    await jira.doTransition('TEAM-12', r.transition.id, { commentMd: 'Shipped.', fields: r.fields });
+    await jira.doTransition('TEAM-12', r.transition.id, { fields: r.fields });
   } catch (err) {
     refusal = explainRefusal(err, { key: 'TEAM-12', transition: r.transition });
   }
@@ -148,7 +148,7 @@ test('Jira refusing a close for a missing resolution names resolutions.done', as
   const r = await resolveAction(jira, 'TEAM-10', 'work', 'close', epicConfig());
   let refusal;
   try {
-    await jira.doTransition('TEAM-10', r.transition.id, { commentMd: 'Shipped.' });
+    await jira.doTransition('TEAM-10', r.transition.id);
   } catch (err) {
     refusal = explainRefusal(err, { key: 'TEAM-10', transition: r.transition });
   }
